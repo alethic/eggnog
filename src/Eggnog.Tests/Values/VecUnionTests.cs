@@ -175,10 +175,8 @@ namespace Eggnog.Tests.Values
             Assert.True(other.Merged);
         }
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void AChildUnionsVectors(bool frozen)
+        [Fact]
+        public void AChildUnionsVectors()
         {
             // Probe vec-union-child.egg, which egglog at 5e655cae runs clean: lines 45-62 of vec.egg, each block in a
             // push of its own: (set (u) (vec-union (p) (q))), the bare (vec-union (p) (q)) and a rule's (set (u)
@@ -201,8 +199,7 @@ namespace Eggnog.Tests.Values
             });
             t.Root.Assume(two.Of().Is(Primitives.VecOf<Node>().Of(t.B.Of(), t.A.Of())));
             var (a, b) = (t.Root.Make(t.A.Of()), t.Root.Make(t.B.Of()));
-            if (frozen)
-                t.Root.Freeze();
+            t.Root.Freeze();
 
             bool Merged(Scope scope) => scope.AreEqual(a, b);
 

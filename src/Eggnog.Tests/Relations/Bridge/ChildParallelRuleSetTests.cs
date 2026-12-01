@@ -10,13 +10,14 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// A child's parallel rule sets. Under inherited heuristics a child's rule set can go parallel once its own rows
-    /// pass <see cref="ParallelHeuristics.DbLevelThreshold"/>, and the layers its parallel action tasks create are
-    /// created safely. Exercised through the bridge's <see cref="EGraphContext.Saturate"/>: with the child's rule sets
-    /// forced parallel (<see cref="Database.ParallelRuleSetsOverride"/>), so that the test need not grow a child past
-    /// the threshold; and in children past the threshold that run concurrently, each on a task of its own, whose rule
-    /// sets go parallel by the heuristics. Each child must end equal to a serial run of its program and pass its
-    /// invariant checks. That a child given the force runs its rules on two threads at once is checked by
+    /// A child's parallel rule sets. Under heuristics of its own (<see cref="ContextOptions.Parallelism"/>) a child's
+    /// rule set can go parallel once its own rows pass <see cref="ParallelHeuristics.DbLevelThreshold"/>, and the
+    /// layers its parallel action tasks create are created safely. Exercised through the bridge's
+    /// <see cref="EGraphContext.Saturate"/>: with the child's rule sets forced parallel
+    /// (<see cref="Database.ParallelRuleSetsOverride"/>), so that the test need not grow a child past the threshold;
+    /// and in children past the threshold that run concurrently, each on a task of its own, whose rule sets go parallel
+    /// by the heuristics. Each child must end equal to a serial run of its program and pass its invariant checks. That
+    /// a child given the force runs its rules on two threads at once is checked by
     /// <see cref="ChildForcedParallelRuleSetTests"/>.
     /// </summary>
     public class ChildParallelRuleSetTests
@@ -25,15 +26,13 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// A chain of 40 ids, half its edges at the root and half in a child: the child's transitive closure, run with
         /// parallel rule sets (its layers for <c>path</c> created by the parallel action tasks), equals the serial run.
-        /// The child inherits a writable root's heuristics, or is given its own under a frozen root.
+        /// The child is given its own heuristics under the frozen root.
         /// </summary>
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void AChildsParallelRuleSetsEqualItsSerialRun(bool freezeRoot)
+        [Fact]
+        public void AChildsParallelRuleSetsEqualItsSerialRun()
         {
-            var serial = Run(parallel: false, freezeRoot);
-            var parallel = Run(parallel: true, freezeRoot);
+            var serial = Run(parallel: false);
+            var parallel = Run(parallel: true);
             Assert.Equal(40 * 39 / 2, serial.Length);
             Assert.Equal(serial, parallel);
         }
@@ -41,7 +40,7 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// Runs the program and returns the child's <c>path</c> keys.
         /// </summary>
-        static string[] Run(bool parallel, bool freezeRoot)
+        static string[] Run(bool parallel)
         {
             var g = new ContextGraph(parallel ? new ParallelHeuristics(4) : ParallelHeuristics.Serial);
             var ids = Enumerable.Range(0, 40).Select(_ => g.Root.FreshId()).ToArray();
@@ -51,10 +50,9 @@ namespace Eggnog.Relations.Tests
             g.Root.FlushUpdates();
             var rules = new[] { g.EdgeToPath(), g.Transitive() };
             g.Root.Saturate(rules, 100);
-            if (freezeRoot)
-                g.Root.Freeze();
+            g.Root.Freeze();
 
-            var options = freezeRoot && parallel ? new ContextOptions { Parallelism = new ParallelHeuristics(4) } : null;
+            var options = parallel ? new ContextOptions { Parallelism = new ParallelHeuristics(4) } : null;
             using var child = g.Root.CreateChild(options);
             Assert.Equal(parallel ? 4 : 1, child.Parallelism.DegreeOfParallelism);
             child.Context.Database.ParallelRuleSetsOverride = parallel;

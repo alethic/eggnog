@@ -80,8 +80,7 @@ namespace Eggnog
         /// another thread; or the call comes from a run observer or a user delegate the engine invoked.</exception>
         /// <exception cref="RuleEvaluationException">A primitive had no result or threw, or a merge failed, as egglog's
         /// failed command: while planning a fact, which keeps what it staged before, the facts before it standing; or
-        /// while merging, and what the facts staged stands. The scope is not faulted. Or a lattice merge threw in the
-        /// catch-up the call makes first, and the scope is faulted.</exception>
+        /// while merging, and what the facts staged stands. The scope is not faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and the
         /// scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the epochs
         /// ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the scope's reads
@@ -129,8 +128,7 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is frozen (write in a child of it) or faulted, or in use on
         /// another thread; or the call comes from a run observer or a user delegate the engine invoked.</exception>
         /// <exception cref="RuleEvaluationException">A merge failed, and the union stands, as egglog's failed command
-        /// keeps it; or a lattice merge threw in the catch-up the call makes first, here or in a writable ancestor: the
-        /// scope is faulted, and so is the ancestor.</exception>
+        /// keeps it.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and the
         /// scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the epochs
         /// ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the scope's reads
@@ -271,20 +269,19 @@ namespace Eggnog
         /// evaluated as egglog's top-level action evaluates them: a constructor term among them that does not exist yet
         /// is made, and a function read must find a value. A key with no row deletes nothing; when every term of it
         /// exists already, the call moves neither <see cref="Version"/> nor any extractor. A deletion is no change for
-        /// a run's saturation, as in egglog. The root, and any scope without live descendants under a frozen parent,
-        /// may delete; a scope with live descendants and a child of a writable parent may not (the descendants would
-        /// not see the deletion). Delete is a call of its own: a <see cref="ScopeWriter"/> batch does not delete.
+        /// a run's saturation, as in egglog. Delete is a call of its own: a <see cref="ScopeWriter"/> batch does not
+        /// delete.
         /// </summary>
         /// <typeparam name="T">The application's type.</typeparam>
         /// <param name="term">The application: <c>f.Of(k)</c> of a function or a constructor.</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
         /// <exception cref="ArgumentException">The term is not an application of a function or a constructor, or a
         /// term in its keys is a variable or holds a class value this scope cannot use.</exception>
-        /// <exception cref="InvalidOperationException">The scope may not delete (it has live descendants or a writable
-        /// parent, or the function's merge is not a lattice and the scope is not the root); the scope is frozen or
-        /// faulted, or in use on another thread; a function read in the keys has no value, and the terms the keys made
-        /// before it stand, as egglog's failed command keeps them; or the call comes from a run observer or a user delegate
-        /// the engine invoked, and nothing is written.</exception>
+        /// <exception cref="InvalidOperationException">The function's merge is not a lattice and the scope is not the
+        /// root, so it may not delete there; the scope is frozen or faulted, or in use on another thread; a function
+        /// read in the keys has no value, and the terms the keys made before it stand, as egglog's failed command keeps
+        /// them; or the call comes from a run observer or a user delegate the engine invoked, and nothing is
+        /// written.</exception>
         /// <exception cref="RuleEvaluationException">A primitive in the keys threw or has no result, and the terms the keys
         /// made before it stand; or a merge failed, and what the call staged stands.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), as
@@ -318,8 +315,7 @@ namespace Eggnog
         /// <summary>
         /// Deletes ground relation rows (<c>r.Of(a, b)</c>) as one batch: egglog's <c>(delete (r a b))</c>, one command
         /// per row. A row that does not exist deletes nothing. The rows' terms are evaluated as for
-        /// <see cref="Delete{T}"/>, and the same scopes may delete. A row that fails deletes nothing, and the rows before it
-        /// stand.
+        /// <see cref="Delete{T}"/>. A row that fails deletes nothing, and the rows before it stand.
         /// </summary>
         /// <param name="rows">The rows.</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
@@ -384,11 +380,9 @@ namespace Eggnog
         /// merge makes meet with different values, is found in the fact that causes it, at its end, as the rebuild's
         /// passes will compare the rows: the batch flushes and rebuilds the fact, after its earlier calls when they merged
         /// classes, so that the rebuild keeps the row egglog's keeps, and the fact then fails, everything it staged
-        /// standing, as egglog's command fails after its rebuild. While the batch is open, the scopes it
-        /// reads through (its writable ancestors) refuse writes and runs, which would change what the batch's calls were checked against. Other calls of the thread
-        /// domain are allowed, reads and queries of the ancestors and writes into descendants and siblings included; the
-        /// batch is brought up to date with them before each of its calls and before it commits, without moving
-        /// <see cref="Version"/>.
+        /// standing, as egglog's command fails after its rebuild. While the batch is open, the scope's own members
+        /// refuse calls; calls into other scopes are allowed, reads and queries of its ancestors included, which are
+        /// frozen and so cannot change what the batch's calls were checked against.
         /// </remarks>
         /// <param name="write">Makes the batch's calls through its <see cref="ScopeWriter"/>.</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>

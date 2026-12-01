@@ -12,8 +12,8 @@ namespace Eggnog.Tests.Scopes
 
     /// <summary>
     /// Disposal: <see cref="Scope.Dispose"/> never throws and makes a scope unusable at once; its engine state and
-    /// local rules are released once no live child (transient query children included) and no call on another thread of
-    /// its domain defers it. The identity members of a disposed scope still answer.
+    /// local rules are released once no live child (transient query children included) and no call in progress on it
+    /// defers it. The identity members of a disposed scope still answer.
     /// </summary>
     public sealed class DisposeTests
     {
@@ -22,9 +22,11 @@ namespace Eggnog.Tests.Scopes
         public void DisposeNeverThrowsAndASecondCallDoesNothing()
         {
             var t = new ScopeTheory();
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
-            var grandchild = child.CreateChild();
             child.Assume(t.Fact.Of("a"));
+            child.Freeze();
+            var grandchild = child.CreateChild();
 
             // A scope with a live child: disposal never throws; the release waits for the child.
             child.Dispose();
@@ -36,7 +38,6 @@ namespace Eggnog.Tests.Scopes
             Assert.Throws<ObjectDisposedException>(() => child.Assume(t.Fact.Of("b")));
             Assert.Throws<ObjectDisposedException>(() => child.Run(t.Rules));
             Assert.Throws<ObjectDisposedException>(() => child.CreateChild());
-            Assert.Throws<ObjectDisposedException>(child.Freeze);
             Assert.Equal(child.Path, child.ToString());
 
             // The grandchild still works: its parent's state is kept for it.
@@ -45,6 +46,11 @@ namespace Eggnog.Tests.Scopes
             Assert.True(child.Engine.IsDisposed);
             Assert.Empty(t.Root.Children);
             Assert.Equal(0, t.Root.Engine.Context.Context.ChildCount);
+
+            // A disposed writable scope refuses a freeze as well.
+            var writable = t.Root.CreateChild();
+            writable.Dispose();
+            Assert.Throws<ObjectDisposedException>(writable.Freeze);
         }
 
         [Fact]
@@ -70,6 +76,7 @@ namespace Eggnog.Tests.Scopes
             var child = t.Root.CreateChild();
             var a = child.Make(t.A.Of());
             var b = child.Make(t.B.Of());
+            child.Freeze();
             var grandchild = child.CreateChild();
             var sibling = t.Root.CreateChild();
 
@@ -208,13 +215,14 @@ namespace Eggnog.Tests.Scopes
             using var entered = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             t.DefineBlocking(entered, release);
-            t.Root.Assume(t.Fact.Of("a"));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
+            child.Assume(t.Fact.Of("a"));
 
-            var run = Task.Factory.StartNew(() => t.Root.Run(t.Rules), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var run = Task.Factory.StartNew(() => child.Run(t.Rules), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             Assert.True(entered.Wait(TimeSpan.FromSeconds(30)));
 
-            // The child shares the root's domain, which the run holds on another thread: the release waits for it.
+            // The child's own run holds its domain on another thread: the release waits for it.
             child.Dispose();
             Assert.True(child.IsDisposed);
             Assert.False(child.Engine.IsDisposed);
@@ -230,6 +238,7 @@ namespace Eggnog.Tests.Scopes
         {
             var t = new ScopeTheory();
             var all = t.Graph.DefineQuery("all", q => q.When(t.Fact.Of(q.Var<string>("x"))));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Assume(t.Fact.Of("a"), t.Fact.Of("b"));
 
@@ -262,6 +271,7 @@ namespace Eggnog.Tests.Scopes
                 });
                 r.Then(t.Seen.Of(x));
             });
+            t.Root.Freeze();
             child = t.Root.CreateChild();
             child.Assume(t.Fact.Of("a"));
 
@@ -280,6 +290,7 @@ namespace Eggnog.Tests.Scopes
         public void TheIdentityOfAReleasedScopeStillAnswers()
         {
             var t = new ScopeTheory();
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Dispose();
 
@@ -297,45 +308,13 @@ namespace Eggnog.Tests.Scopes
         }
 
         /// <summary>
-        /// A child of the running scope disposed from a run observer is released at once, mid-run: the observer runs on
-        /// the thread that holds the domain's guard and between engine calls, so nothing defers the release.
-        /// </summary>
-        [Fact]
-        public void ADisposeFromARunObserverReleasesAChildAtOnce()
-        {
-            var t = new ScopeTheory();
-            t.Rules.DefineRule("seen", r =>
-            {
-                var x = r.Var<string>("x");
-                r.When(t.Fact.Of(x));
-                r.Then(t.Seen.Of(x));
-            });
-            var scope = t.Root.CreateChild();
-            var child = scope.CreateChild();
-            scope.Assume(t.Fact.Of("a"));
-            bool? releasedInObserver = null;
-            scope.Run(Schedule.Saturate(t.Rules), new RunOptions
-            {
-                Observer = _ =>
-                {
-                    if (releasedInObserver is not null)
-                        return;
-
-                    child.Dispose();
-                    releasedInObserver = child.Engine.IsDisposed;
-                },
-            });
-
-            Assert.True(releasedInObserver);
-        }
-
-        /// <summary>
         /// The identity and tree members of a disposed, released scope answer without throwing.
         /// </summary>
         [Fact]
         public void TheIdentityMembersOfAReleasedScopeAnswer()
         {
             var t = new ScopeTheory();
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Assume(t.Fact.Of("a"));
             child.Dispose();

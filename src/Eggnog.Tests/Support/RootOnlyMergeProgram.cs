@@ -14,11 +14,11 @@ namespace Eggnog.Tests.Support
     /// of functions with a merge keyed by such containers, by classes, or holding a vector, unions, and twins: a holder
     /// and a row of one kind of container, of two classes of their own, which a union of the two makes meet, the row's
     /// container made at times by another type of its layout, a pair of a class and an <c>i32</c> or a map of classes to
-    /// <c>bool</c>s, as the key of a constructor's term or of a plain function's row; then three batches of merges, two
-    /// in a child of the root and one in a grandchild, each a union, often a twin's, a constructor write that gives an
-    /// existing term another class, or a <c>vec-union</c> of two rows' vectors; and, under a writable root, root writes
-    /// between the child's two batches. The same seed and freezing build the same program, with the same ids, in a new
-    /// graph each time.
+    /// <c>bool</c>s, as the key of a constructor's term or of a plain function's row; then, the root frozen, three
+    /// batches of merges, two in a child of the root and one in a grandchild, made of the child once it has frozen,
+    /// each a union, often a twin's, a constructor write that gives an existing term another class, or a
+    /// <c>vec-union</c> of two rows' vectors. The same seed builds the same program, with the same ids, in a new graph
+    /// each time.
     /// </summary>
     public sealed class RootOnlyMergeProgram
     {
@@ -30,16 +30,14 @@ namespace Eggnog.Tests.Support
         readonly List<Node> made = new();
         readonly List<Node> wrapped = new();
         readonly List<(int Kind, int A, int B)[]> batches = new();
-        readonly List<Action> between = new();
         readonly StringBuilder log = new();
         int vectorRows;
 
         /// <summary>
-        /// Builds the program of <paramref name="seed"/> in a new graph, its root frozen when <paramref name="frozen"/>.
+        /// Builds the program of <paramref name="seed"/> in a new graph, and freezes its root.
         /// </summary>
         /// <param name="seed">The seed.</param>
-        /// <param name="frozen">Whether the root is frozen before the batches.</param>
-        public RootOnlyMergeProgram(int seed, bool frozen)
+        public RootOnlyMergeProgram(int seed)
         {
             var rng = new Random(seed);
             var graph = new EGraph();
@@ -261,26 +259,7 @@ namespace Eggnog.Tests.Support
                 batches.Add(merges);
             }
 
-            // A writable root writes on after the child's first batch, which the child catches up with at its second.
-            if (frozen == false && rng.Next(2) == 0)
-            {
-                for (var i = rng.Next(1, 4); i > 0; i--)
-                {
-                    var vector = V();
-                    var key = next++;
-                    between.Add(rng.Next(5) switch
-                    {
-                        0 => () => root.Assume(vectors.Of(vectorRows++).Is(vector)),
-                        1 => () => root.Assume(rows.Vectors.Of(vector).Is(1L)),
-                        2 => () => root.Assume(holders.VectorsOfVectors.Of(key).Is(vecOfVecs.Of(vector))),
-                        3 => () => root.Assume(rows.VectorsOfVectors.Of(vecOfVecs.Of(vector)).Is(1L)),
-                        _ => () => root.Assume(Fact.Exists(vector)),
-                    });
-                }
-            }
-
-            if (frozen)
-                root.Freeze();
+            root.Freeze();
 
             // The classes of the leaves mostly, which the containers hold.
             int Class() => rng.Next(4) > 0 ? rng.Next(leaves) : rng.Next(made.Count);
@@ -315,33 +294,28 @@ namespace Eggnog.Tests.Support
         public IReadOnlyList<(int Kind, int A, int B)[]> Batches => batches;
 
         /// <summary>
-        /// Gets whether the root writes between the child's two batches.
-        /// </summary>
-        public bool WritesBetween => between.Count > 0;
-
-        /// <summary>
         /// Gets the program's root writes, in order, for a failure's report.
         /// </summary>
         public string Description => log.ToString();
 
         /// <summary>
-        /// Gets the scope of batch <paramref name="batch"/>, creating it, and writing the root as the program does before
-        /// it: a child of the root for the first two, a child of that for the third.
+        /// Gets the scope of batch <paramref name="batch"/>, creating it: a child of the root for the first two, and
+        /// for the third a child of that child, which freezes once its two batches are written, before the grandchild
+        /// is made of it.
         /// </summary>
         /// <param name="scopes">The scopes made so far, the child then the grandchild, which the caller disposes.</param>
         /// <param name="batch">The batch.</param>
         /// <returns>The scope.</returns>
         public Scope ScopeOf(List<Scope> scopes, int batch)
         {
-            if (batch == 1)
-                foreach (var write in between)
-                    write();
-
             if (scopes.Count == 0)
                 scopes.Add(Root.CreateChild());
 
             if (batch == 2 && scopes.Count == 1)
+            {
+                scopes[0].Freeze();
                 scopes.Add(scopes[0].CreateChild());
+            }
 
             return scopes[^1];
         }
@@ -370,14 +344,12 @@ namespace Eggnog.Tests.Support
         /// <summary>
         /// Gets the unions of classes a merge makes in <paramref name="scope"/>, canonical there: its two classes, the
         /// <c>Wrap</c> term's class and the other, or the vectors' elements pairwise, none when they differ in length.
-        /// The scope's read brings it up to date with its ancestors first, as a write's entry does.
         /// </summary>
         /// <param name="scope">The scope.</param>
         /// <param name="merge">The merge.</param>
         /// <returns>The unions.</returns>
         public List<(uint, uint)> Unions(Scope scope, (int Kind, int A, int B) merge)
         {
-            scope.CountRows(vectors);
             uint Cell(Node node) => scope.Engine.Find(ClassChecks.Require(scope, node.Id, nameof(node)));
             var unions = new List<(uint, uint)>();
             switch (merge.Kind)

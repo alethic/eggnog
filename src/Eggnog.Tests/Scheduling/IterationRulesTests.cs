@@ -9,8 +9,8 @@ namespace Eggnog.Tests.Scheduling
 
     /// <summary>
     /// The rules of an iteration below a scope with local rules: the ruleset's global rules, then its local rules from
-    /// the root down, and a rule defined since, in the ruleset or on the path, joins the next iteration. A run's
-    /// statistics sum every report of a variant and list every rule that ran.
+    /// the root down, and a global rule defined since joins the next query. A run's statistics sum every report of a
+    /// variant and list every rule that ran.
     /// </summary>
     public sealed class IterationRulesTests
     {
@@ -36,6 +36,7 @@ namespace Eggnog.Tests.Scheduling
         public void TheLocalRulesComeFromTheRootDown()
         {
             var (t, outer, upper) = Container();
+            outer.Freeze();
             using var anchor = outer.CreateChild();
             var lower = anchor.DefineRule(t.Rules, "seen is best", r =>
             {
@@ -43,6 +44,7 @@ namespace Eggnog.Tests.Scheduling
                 r.When(t.Seen.Of(x));
                 r.Then(t.Best.Of(x).Is(2L));
             });
+            anchor.Freeze();
             using var query = anchor.CreateChild();
 
             Assert.Equal([upper, lower], ScheduleExecutor.RulesFor([t.Rules], query).Select(r => r.Rule));
@@ -118,63 +120,6 @@ namespace Eggnog.Tests.Scheduling
             second.Assume(t.Fact.Of("a"));
             second.Run(Schedule.Saturate(t.Rules));
             Assert.True(second.Check(t.Best.Of("a").Is(1L)));
-        }
-
-        [Fact]
-        public void ALocalRuleDefinedOnTheAnchorJoinsTheNextIteration()
-        {
-            var (t, container, _) = Container();
-            using var child = container.CreateChild();
-            child.Assume(t.Fact.Of("a"));
-            child.Run(Schedule.Saturate(t.Rules));
-
-            container.DefineRule(t.Rules, "seen is best", r =>
-            {
-                var x = r.Var<string>("x");
-                r.When(t.Seen.Of(x));
-                r.Then(t.Best.Of(x).Is(2L));
-            });
-            child.Run(Schedule.Saturate(t.Rules));
-
-            Assert.True(child.Check(t.Best.Of("a").Is(2L)));
-        }
-
-        /// <summary>
-        /// The rules of a query below the nearest scope with local rules (the anchor) also hold the local rules of the
-        /// scopes above it: one defined there after a query below the anchor ran joins the next query. <c>best</c> is a
-        /// max lattice, so the outer rule's value wins only if it ran.
-        /// </summary>
-        [Fact]
-        public void ALocalRuleDefinedAboveTheAnchorJoinsTheNextQuery()
-        {
-            var (t, outer, _) = Container();
-            using var anchor = outer.CreateChild();
-            anchor.DefineRule(t.Rules, "seen is best", r =>
-            {
-                var x = r.Var<string>("x");
-                r.When(t.Seen.Of(x));
-                r.Then(t.Best.Of(x).Is(2L));
-            });
-
-            using (var first = anchor.CreateChild())
-            {
-                first.Assume(t.Fact.Of("a"));
-                first.Run(Schedule.Saturate(t.Rules));
-                Assert.True(first.Check(t.Best.Of("a").Is(2L)));
-            }
-
-            outer.DefineRule(t.Rules, "seen is better", r =>
-            {
-                var x = r.Var<string>("x");
-                r.When(t.Seen.Of(x));
-                r.Then(t.Best.Of(x).Is(5L));
-            });
-
-            using var second = anchor.CreateChild();
-            second.Assume(t.Fact.Of("b"));
-            second.Run(Schedule.Saturate(t.Rules));
-            Assert.True(second.Check(t.Best.Of("b").Is(5L)));
-            Assert.Equal(3, ScheduleExecutor.RulesFor([t.Rules], second).Count);
         }
 
         [Fact]

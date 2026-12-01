@@ -38,20 +38,22 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// A root state, its clone and a child's state each read the clock as their own epoch while a sibling advances
-        /// the clock on another thread; other counters read live, and a database without a store pins nothing.
+        /// the clock on another thread; other counters read live, and a database without a store pins nothing. The root
+        /// takes its epoch and creates its state before it freezes, and its children are created after.
         /// </summary>
         [Fact]
         public void ReadingTheClockReturnsTheStatesEpochWhileASiblingAdvancesIt()
         {
             var store = new Store();
             var root = store.Root;
-            var child = root.CreateChild();
-            var sibling = root.CreateChild();
             var clock = store.ClockCounter;
 
             var epoch = root.BeginEpoch();
             var state = root.Database.CreateExecutionState(epoch);
             var clone = state.Clone();
+            root.Freeze();
+            var child = root.CreateChild();
+            var sibling = root.CreateChild();
             var childEpoch = child.BeginEpoch();
             var childState = child.Database.CreateExecutionState(childEpoch);
 
@@ -88,7 +90,7 @@ namespace Eggnog.Relations.Tests
             }
 
             // Other counters read live, and a database without a store pins nothing.
-            store.Root.NewId();
+            child.NewId();
             Assert.Equal(root.Database.ReadCounter(store.IdCounter), state.ReadCounter(store.IdCounter));
             var bare = new Database();
             var bareClock = bare.AddCounter();
@@ -111,6 +113,7 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(3u, db.CreateExecutionState().Timestamp);
             Assert.Equal(3u, db.WithExecutionState(s => s.Timestamp));
             Assert.Equal(5u, db.CreateExecutionState(5).Timestamp);
+            store.Root.Freeze();
             Assert.Equal(3u, store.Root.CreateChild().Database.CreateExecutionState().Timestamp);
         }
 
@@ -170,11 +173,11 @@ namespace Eggnog.Relations.Tests
             var num = store.AddTable(Num(uf, p), [], [uf], "num");
             var seen = store.AddTable(new SortedWritesTable(1, 3, C(2), [], new KeepCurrentMerge(), p), name: "seen");
 
-            // A sibling that advances the clock from inside the run: every call of the external moves it on.
-            var sibling = root.CreateChild();
+            // The external advances the store's clock from inside the run, as another context's epochs would: every
+            // call moves it on.
             var tick = db.AddExternalFunction(ExternalFunction.Create((ExecutionState state, ReadOnlySpan<uint> args, out uint result) =>
             {
-                sibling.EndEpoch();
+                store.AdvanceClock();
                 result = args[0];
                 return true;
             }));

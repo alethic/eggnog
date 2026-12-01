@@ -23,9 +23,9 @@ Eggnog brings that to .NET:
   join body and a head, subsumption, deletion, rulesets, schedules (`Run`, `Repeat`, `Saturate`, `Sequence`,
   `Until`), queries and extraction, all as C# generics checked by the compiler. No text frontend to embed and no
   strings to parse.
-- **Scopes.** A child scope starts as a copy of its parent and costs in proportion to what it touches. Freeze a scope
-  that holds a schema or a theory, and any number of threads can query it and extend it in children of their own, one
-  per request. Rules can be local to a scope.
+- **Scopes.** A child of a frozen scope starts as a copy of it and costs in proportion to what it touches. Freeze a
+  scope that holds a schema or a theory, and any number of threads can query it and extend it in children of their
+  own, one per request. Rules can be local to a scope.
 - **Extraction** of the cheapest equivalent term under a cost model you can change per call.
 - **egglog's engine, in C#.** The engine is a faithful reimplementation of egglog's Rust engine (tables with
   functional dependencies, Free Join planning and execution, semi-naive evaluation, union-find with rebuilding).

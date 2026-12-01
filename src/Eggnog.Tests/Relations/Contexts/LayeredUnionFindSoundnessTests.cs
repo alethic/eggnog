@@ -9,83 +9,15 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// Soundness tests for the layered union-find: the precondition that the root's displaced ids only grow while it
-    /// has live descendants, a nested rebuild inside a write batch, random programs run concurrently under a frozen
-    /// chain against the naive model, and the checker of a frozen context while its children come and go.
+    /// Soundness tests for the layered union-find: random programs run concurrently under a frozen chain against the
+    /// naive model, and the checker of a frozen context while its children come and go.
     /// </summary>
     public class LayeredUnionFindSoundnessTests
     {
 
         /// <summary>
-        /// A parent's displaced count only grows while it has live descendants, because a child's cursor indexes the
-        /// parent's displaced ids. Clearing the root's union-find under a live child must be refused; otherwise the
-        /// child's cursor points past the parent's rows and its catch-up silently skips every later displacement.
-        /// </summary>
-        [Fact]
-        public void ClearingTheRootUnionFindUnderALiveChildIsRefused()
-        {
-            var store = new Store();
-            var root = store.Root;
-            var ids = Enumerable.Range(0, 6).Select(_ => root.NewId()).ToArray();
-            root.Union(ids[1], ids[0]);
-            root.Union(ids[2], ids[0]);
-            root.Rebuild();
-            var child = root.CreateChild();
-            Assert.Equal(ids[0], child.Find(ids[2]));
-
-            var clear = Record.Exception(() => root.Database.ClearTable(store.UnionFindTable));
-            if (clear is InvalidOperationException)
-                return;
-
-            // The clear went through: the child must at least stay a copy of its parent.
-            root.Union(ids[4], ids[3]);
-            root.Rebuild();
-            var rebuild = Record.Exception(() => child.Rebuild());
-            Assert.True(rebuild is null, $"the child's rebuild failed after the root's union-find was cleared: {rebuild?.Message}");
-            Assert.Equal(root.Find(ids[4]), child.Find(ids[4]));
-        }
-
-        /// <summary>
-        /// A context's epochs never decrease, because its operations run one at a time in its domain. A write batch
-        /// whose action rebuilds the same context (catching up with a parent that changed) would run a nested epoch and
-        /// journal imports at a later timestamp than the batch's own; the batch's union, stamped with the batch's
-        /// earlier epoch, would then trip the journal's order check and fault the child. Either the nested operation
-        /// must be refused, leaving the child usable, or the batch must succeed.
-        /// </summary>
-        [Fact]
-        public void ANestedRebuildInsideAWriteDoesNotFaultTheChild()
-        {
-            var store = new Store();
-            var root = store.Root;
-            var ids = Enumerable.Range(0, 6).Select(_ => root.NewId()).ToArray();
-            var child = root.CreateChild();
-
-            Exception? nested = null;
-            var error = Record.Exception(() => child.Write(state =>
-            {
-                // The parent changes (it shares the domain), and the child catches up inside its own batch.
-                nested = Record.Exception(() =>
-                {
-                    root.Union(ids[1], ids[0]);
-                    child.Rebuild();
-                });
-
-                Span<uint> row = stackalloc uint[3];
-                row[0] = ids[3];
-                row[1] = ids[2];
-                row[2] = state.Timestamp;
-                state.StageInsert(store.UnionFindTable, row);
-                return 0;
-            }));
-
-            Assert.True(
-                child.IsFaulted == false,
-                $"the child was faulted by its own write batch (nested: {nested?.Message ?? "allowed"}; batch: {error?.Message})");
-        }
-
-        /// <summary>
-        /// Children of a frozen chain run random union programs concurrently, each with a grandchild sharing its domain
-        /// and a freeze half-way, and every find is checked against the naive model of the chain.
+        /// Children of a frozen chain run random union programs concurrently, each with a grandchild under it once it
+        /// has frozen, and every find is checked against the naive model of the chain.
         /// </summary>
         [Fact]
         public void ConcurrentProgramsUnderAFrozenChainAgreeWithTheModel()
@@ -98,7 +30,7 @@ namespace Eggnog.Relations.Tests
                 model.Mint(root.NewId());
 
             var rootIds = model.VisibleIds();
-            for (var i = 0; i < 150; i++)
+            for (var i = 0; i < 190; i++)
             {
                 var a = rootIds[setup.Next(rootIds.Length)];
                 var b = rootIds[setup.Next(rootIds.Length)];
@@ -106,6 +38,7 @@ namespace Eggnog.Relations.Tests
             }
 
             root.Rebuild();
+            root.Freeze();
             var middle = root.CreateChild();
             var middleModel = model.CreateChild();
             for (var i = 0; i < 20; i++)
@@ -119,16 +52,6 @@ namespace Eggnog.Relations.Tests
                 Assert.Equal(middleModel.Union(a, b), middle.Union(a, b));
             }
 
-            // The root changes after its child exists, so the middle context re-keys before both freeze.
-            for (var i = 0; i < 40; i++)
-            {
-                var a = rootIds[setup.Next(rootIds.Length)];
-                var b = rootIds[setup.Next(rootIds.Length)];
-                Assert.Equal(model.Union(a, b), root.Union(a, b));
-            }
-
-            root.Rebuild();
-            root.Freeze();
             middle.Freeze();
             middle.CheckInvariants();
 
@@ -192,8 +115,9 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Runs a random union program in a new child of <paramref name="parent"/> and, from some step on, in a
-        /// grandchild, freezing the child at a random step; every check compares each find with the model.
+        /// Runs a random union program in a new child of <paramref name="parent"/>, freezing the child at a random
+        /// step, and, from a random step after the freeze on, in a grandchild of the frozen child; every check compares
+        /// each find with the model.
         /// </summary>
         static void RunChild(Context parent, ReferenceUnionFindContext parentModel, int seed)
         {
@@ -220,8 +144,16 @@ namespace Eggnog.Relations.Tests
                 var roll = random.Next(100);
                 if (context.IsFrozen)
                 {
-                    if (roll < 20)
+                    // The grandchild is created only under the frozen child.
+                    if (roll >= 75 && roll < 80 && grandchild is null)
+                    {
+                        grandchild = child.CreateChild();
+                        grandModel = model.CreateChild();
+                    }
+                    else if (roll < 20)
+                    {
                         Check(context, m);
+                    }
 
                     continue;
                 }
@@ -239,12 +171,7 @@ namespace Eggnog.Relations.Tests
                     var b = ids[random.Next(ids.Length)];
                     Assert.Equal(m.Union(a, b), context.Union(a, b));
                 }
-                else if (roll < 80 && grandchild is null)
-                {
-                    grandchild = child.CreateChild();
-                    grandModel = model.CreateChild();
-                }
-                else if (roll < 82 && context == child && child.IsFrozen == false)
+                else if (roll >= 80 && roll < 82 && context == child && child.IsFrozen == false)
                 {
                     child.Freeze();
                     model.IsFrozen = true;

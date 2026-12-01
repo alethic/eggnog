@@ -10,9 +10,8 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// Tests for one rebuild pass of a child: only rows naming its losers are copied, the epochs of copies and
-    /// rewrites, congruence through the layered merge, the examination of exactly the uses of the own losers and none
-    /// of an import's, the rows written since the last rebuild, own rewrites merged, the incremental path on a large
-    /// own layer, and a parent union over the child's own rows.
+    /// rewrites, congruence through the layered merge, the examination of exactly the uses of the own losers, the rows
+    /// written since the last rebuild, own rewrites merged, and the incremental path on a large own layer.
     /// </summary>
     public class ChildRebuildTests
     {
@@ -167,39 +166,6 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// An import is not probed: the writable parent's union of <c>a</c> and <c>b</c> hid and copied the root's row
-        /// naming <c>b</c> in the parent, so its child, which imports the displacement, examines and copies no ancestor
-        /// row, and reads the parent's merged row at the winner.
-        /// </summary>
-        [Fact]
-        public void AnImportedDisplacementIsNotProbed()
-        {
-            var store = new Store(ParallelHeuristics.Serial);
-            var f = store.AddTable(MaxFunction(1), name: "f");
-            var root = store.Root;
-            var a = root.NewId();
-            var b = root.NewId();
-            Insert(root, f, a, 1, 0);
-            Insert(root, f, b, 2, 0);
-            root.Freeze();
-
-            var parent = root.CreateChild();
-            var child = parent.CreateChild();
-            parent.Union(a, b);
-            parent.Rebuild();
-            child.Rebuild();
-
-            Assert.Equal(a, child.Find(b));
-            Assert.False(child.IsOwnDisplacement(b));
-            var statistics = child.Tables!.Statistics;
-            Assert.Equal(0, statistics.AncestorRowsExamined);
-            Assert.Equal(0, statistics.RowsCopied);
-            Assert.Equal(2u, Row(child, f, a)![1]);
-            Assert.Null(Row(child, f, b));
-            LookupPaths.Check(child);
-        }
-
-        /// <summary>
         /// The own rows written since the layer's last rebuild are rewritten with the rest: a row written before a
         /// union and one written after the previous rebuild both end canonical.
         /// </summary>
@@ -305,65 +271,6 @@ namespace Eggnog.Relations.Tests
 
             // The root's rule would have taken the full path on 5000 rows.
             Assert.False(SortedWritesTable.ShouldRebuildIncrementally(1, Rows, false));
-        }
-
-        /// <summary>
-        /// A child under a parent that is not frozen: the parent's own union and the child's own union in one rebuild
-        /// of the child (imports and own losers together), against a copy.
-        /// </summary>
-        [Fact]
-        public void ImportsAndOwnLosersInOneRebuild()
-        {
-            var store = new Store(ParallelHeuristics.Serial);
-            var f = store.AddTable(MaxFunction(1), name: "f");
-            var root = store.Root;
-            var ids = Enumerable.Range(0, 6).Select(_ => root.NewId()).ToArray();
-            for (var i = 0; i < ids.Length; i++)
-                Insert(root, f, ids[i], (uint)(10 + i), 0);
-
-            var child = root.CreateChild();
-            Insert(child, f, ids[4], 50, 0);
-            child.Union(ids[2], ids[3]);
-            root.Union(ids[0], ids[4]);
-            child.Rebuild();
-
-            Assert.True(child.IsClean);
-            Assert.Equal(50u, Row(child, f, ids[0])![1]);
-            Assert.Equal(13u, Row(child, f, ids[2])![1]);
-            Assert.Null(Row(child, f, ids[3]));
-            Assert.Null(Row(child, f, ids[4]));
-            Assert.Equal(14u, Row(root, f, ids[0])![1]);
-            Assert.Equal(12u, Row(root, f, ids[2])![1]);
-            child.CheckInvariants();
-            LookupPaths.Check(child, ids.Select(id => new[] { id }));
-        }
-
-        /// <summary>
-        /// A union-find import over the child's own rows: the root unions a and b after the child wrote g(b); no root
-        /// table changed. The child's rebuild rewrites its row: a clean child that answered g(b) and missed g(a) would
-        /// hold an own row naming a displaced id, and would not be a copy of the context.
-        /// </summary>
-        [Fact]
-        public void AParentUnionOverAnOwnRowNeverLeavesACleanStaleChild()
-        {
-            var store = new Store(ParallelHeuristics.Serial);
-            var g = store.AddTable(MaxFunction(1), name: "g");
-            var root = store.Root;
-            var a = root.NewId();
-            var b = root.NewId();
-            var child = root.CreateChild();
-            Insert(child, g, b, 1, 0);
-
-            // The root (not frozen, same domain) unions a and b: b loses. No root row mentions either id.
-            root.Union(a, b);
-
-            child.Rebuild();
-            Assert.True(child.IsClean);
-            Assert.Equal(a, child.Find(b));
-
-            // A copy (the root's rows plus the child's write, replayed with the union) holds g(a) = 1 and no g(b).
-            Assert.NotNull(Row(child, g, a));
-            Assert.Null(Row(child, g, b));
         }
 
     }

@@ -32,9 +32,9 @@ namespace Eggnog.Relations
     /// <see cref="FlushUpdates"/>, <see cref="CreateChild"/>, <see cref="Freeze"/>).
     /// </para>
     /// <para>
-    /// Threading: a context that is not frozen and every descendant created under it are one thread domain; every
-    /// operation enters it, so a second thread fails fast. Children of a frozen context get their own domains and may run
-    /// concurrently; a frozen context is read from any thread.
+    /// Threading: a context that is not frozen is one thread domain; every operation enters it, so a second thread
+    /// fails fast. Only a frozen context has children, and each gets a domain of its own, so they may run concurrently;
+    /// a frozen context is read from any thread.
     /// </para>
     /// </remarks>
     internal sealed partial class EGraphContext : IDisposable
@@ -160,38 +160,31 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Creates a child: a context that starts as a copy of this one.
+        /// Creates a child of this frozen context: a context that starts as a copy of this one, with a thread domain of
+        /// its own, so that the children of a context may run on threads of their own at once.
         /// </summary>
         /// <remarks>
         /// <para>
-        /// A context that is not frozen is brought up to date first (<see cref="EnsureClean"/>: its host writes and its
-        /// ancestors' are flushed, and it is rebuilt), so the child starts from what this context holds; the storage
-        /// context then rebuilds and, at the root, settles. The child shares this context's thread domain unless
-        /// this context is frozen, in which case it gets its own and may run on another thread.
+        /// A context that is not frozen has no children: the storage context refuses the call before anything is
+        /// flushed, rebuilt or created (<see cref="Relations.Context.CreateChild"/>), and this context stays as it was,
+        /// usable.
         /// </para>
         /// <para>
-        /// A failure that this context's rebuild or the root's settle recorded during the creation, or that was pending
-        /// on it, is taken right after: the new child is disposed and <see cref="PanicException"/> is thrown, as a run
-        /// that observed the failure would throw it. This context stays usable.
+        /// A failure pending on this context is taken right after the child is created: the new child is disposed and
+        /// <see cref="PanicException"/> is thrown, as a run that observed the failure would throw it. This context
+        /// stays usable.
         /// </para>
         /// </remarks>
         /// <param name="options">The child's options; <see cref="ContextOptions.Default"/> if <c>null</c>.</param>
         /// <returns>The child.</returns>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The context is faulted; the call comes from inside another operation
-        /// of the same thread domain; or the domain is held by another thread.</exception>
-        /// <exception cref="PanicException">A failure was recorded on this context (by the flush, the rebuild or the
-        /// settle, or before the call).</exception>
+        /// <exception cref="InvalidOperationException">The context is faulted or not frozen; or the call comes from
+        /// inside another operation of the same thread domain.</exception>
+        /// <exception cref="PanicException">A failure was recorded on this context and not taken.</exception>
         public EGraphContext CreateChild(ContextOptions? options = null)
         {
             context.ThrowIfDisposed();
             context.ThrowIfFaulted();
-            if (context.IsFrozen == false)
-            {
-                ThrowIfReentrant(nameof(CreateChild));
-                EnsureClean();
-            }
-
             var child = context.CreateChild(options);
             if (TakeFailure(out var message))
             {

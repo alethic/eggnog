@@ -1,6 +1,5 @@
 using System;
-using System.Linq;
-using System.Threading.Tasks;
+using System.Runtime.CompilerServices;
 
 using Xunit;
 
@@ -11,9 +10,9 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// Tests for <see cref="Context.Dispose"/> in full: the rules (the root and a context with live children refuse, a
-    /// second call does nothing, every later call throws <see cref="ObjectDisposedException"/>), what it releases, the
-    /// gates it exits (which release compaction and retraction above it), the root's container log cleared with the
-    /// last descendant, disposing faulted and frozen contexts, and the refusal of a dispose from inside a write batch.
+    /// second call does nothing, every later call throws <see cref="ObjectDisposedException"/>), what it releases, its
+    /// container layers' own environments included, the gates it exits, disposing faulted and frozen contexts, and the
+    /// refusal of a dispose from inside a write batch.
     /// </summary>
     public class DisposeTests
     {
@@ -29,6 +28,7 @@ namespace Eggnog.Relations.Tests
             var f = store.AddTable(MaxFunction(1), name: "f");
             var root = store.Root;
             var a = root.NewId();
+            root.Freeze();
             var child = root.CreateChild();
             Insert(child, f, a, 1, 0);
             child.Dispose();
@@ -56,7 +56,9 @@ namespace Eggnog.Relations.Tests
         {
             var store = new Store(ParallelHeuristics.Serial);
             var root = store.Root;
+            root.Freeze();
             var child = root.CreateChild();
+            child.Freeze();
             var grandchild = child.CreateChild();
             Assert.Throws<InvalidOperationException>(() => root.Dispose());
             Assert.Throws<InvalidOperationException>(() => child.Dispose());
@@ -67,8 +69,7 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Disposing releases the context's structures and host, and exits every ancestor's gate, which lets the root
-        /// retract and compact again.
+        /// Disposing releases the context's structures and host, and exits every ancestor's gate.
         /// </summary>
         [Fact]
         public void DisposeReleasesAndExitsTheGates()
@@ -78,13 +79,14 @@ namespace Eggnog.Relations.Tests
             var root = store.Root;
             var a = root.NewId();
             Insert(root, f, a, 1, 0);
+            root.Freeze();
             var child = root.CreateChild();
+            child.Freeze();
             var grandchild = child.CreateChild();
             grandchild.Host = new object();
             Insert(grandchild, f, a, 2, 0);
             Assert.Equal(2, root.Gate.LiveDescendants);
             Assert.Equal(1, child.Gate.LiveDescendants);
-            Assert.Throws<InvalidOperationException>(() => Remove(root, f, a));
 
             grandchild.Dispose();
             Assert.Null(grandchild.Host);
@@ -93,10 +95,43 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(0, child.Gate.LiveDescendants);
             child.Dispose();
             Assert.Equal(0, root.Gate.LiveDescendants);
+        }
 
-            // The root may retract again.
-            Remove(root, f, a);
-            Assert.Null(Row(root, f, a));
+        /// <summary>
+        /// Disposing a child drops its container layers, and with them their own environments, which can then be
+        /// collected while the child is still referenced.
+        /// </summary>
+        [Fact]
+        public void ADisposedChildLetsGoOfItsContainerLayersEnvironments()
+        {
+            var store = new Store(ParallelHeuristics.Serial);
+            var root = store.Root;
+            var values = root.Database.Containers;
+            values.RegisterType<VecContainer>(store.IdCounter, new UnionContainerMerge(store.UnionFindTable, store.ClockCounter));
+            var env = values.GetEnvironment<VecContainer>();
+            var a = root.NewId();
+            var x = root.Database.WithExecutionState(state => state.Containers.GetOrInsert(new VecContainer(a), state));
+            root.Freeze();
+            var child = root.CreateChild();
+            var own = PlaceAndTrackOwn(child, env, new VecContainer(a, a), x);
+            child.Dispose();
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.False(own.IsAlive);
+            GC.KeepAlive(child);
+        }
+
+        /// <summary>
+        /// Places <paramref name="container"/> under <paramref name="id"/> in <paramref name="child"/>'s layer and
+        /// returns a weak reference to the layer's own environment; apart, so that no local of the caller holds it.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference PlaceAndTrackOwn(Context child, ContainerEnv<VecContainer> env, VecContainer container, uint id)
+        {
+            child.ContainerLayers!.Place(env, container, id);
+            return new WeakReference(child.ContainerLayers.LayerOf(env)!.OwnBase);
         }
 
         /// <summary>
@@ -109,13 +144,15 @@ namespace Eggnog.Relations.Tests
             var f = store.AddTable(MaxFunction(1), name: "f");
             var root = store.Root;
             var a = root.NewId();
+            root.Freeze();
+
+            // An exception escaping a write batch faults the child.
             var faulted = root.CreateChild();
-            Assert.Throws<InvalidOperationException>(() => Remove(faulted, f, a));
+            Assert.Throws<InvalidOperationException>(() => faulted.Write<int>(_ => throw new InvalidOperationException("inside")));
             Assert.True(faulted.IsFaulted);
             Assert.Throws<InvalidOperationException>(() => faulted.Rebuild());
             faulted.Dispose();
 
-            root.Freeze();
             var frozen = root.CreateChild();
             var sibling = root.CreateChild();
             Insert(frozen, f, a, 3, 0);
@@ -149,40 +186,6 @@ namespace Eggnog.Relations.Tests
             Assert.False(child.IsDisposed);
             child.Dispose();
             Assert.True(child.IsDisposed);
-        }
-
-        /// <summary>
-        /// The root's container log is cleared and deactivated when the root's last descendant goes, from whichever
-        /// thread disposes it: children created while the root was writable activated it, the root logged a container
-        /// rebuilt in place and the ones its rebuild produced, and then froze, so each child disposes on a domain of its
-        /// own.
-        /// </summary>
-        [Fact]
-        public void TheDirtyLogIsClearedWithTheLastDescendant()
-        {
-            var store = new Store(ParallelHeuristics.Serial);
-            var root = store.Root;
-            var log = store.ContainerLog;
-            store.Root.Database.Containers.RegisterType<VecContainer>(store.IdCounter, new UnionContainerMerge(store.UnionFindTable, store.ClockCounter));
-            var k = root.NewId();
-            var w = root.NewId();
-            root.Database.WithExecutionState(state => state.Containers.GetOrInsert(new VecContainer(w), state));
-            var children = Enumerable.Range(0, 4).Select(_ => root.CreateChild()).ToArray();
-            root.Union(k, w);
-            root.Rebuild();
-            root.Freeze();
-            Assert.True(log.Active);
-            Assert.Equal(1, log.DirtyCount);
-            Assert.True(log.AddedCount > 0);
-
-            Parallel.ForEach(children.Take(3), child => child.Dispose());
-            Assert.True(log.Active);
-            Assert.Equal(1, log.DirtyCount);
-            children[3].Dispose();
-            Assert.False(log.Active);
-            Assert.Equal(0, log.DirtyCount);
-            Assert.Equal(0, log.AddedCount);
-            root.CheckInvariants();
         }
 
     }

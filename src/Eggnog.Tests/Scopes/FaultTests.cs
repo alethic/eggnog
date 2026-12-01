@@ -43,6 +43,7 @@ namespace Eggnog.Tests.Scopes
             bad.Assume(t.Fact.Of("x"));
             bad.Run(t.Rules);
             Assert.True(bad.Check(t.Seen.Of("x")));
+            bad.Freeze();
             bad.CreateChild().Dispose();
 
             // The parent and the sibling are unaffected.
@@ -58,7 +59,7 @@ namespace Eggnog.Tests.Scopes
         }
 
         [Fact]
-        public void AWritableParentStaysUsableAfterItsChildsRunFails()
+        public void AFrozenParentStaysUsableAfterItsChildsRunFails()
         {
             var t = new ScopeTheory();
             var function = t.Graph.DefineFunction<string, long>("plain");
@@ -68,6 +69,8 @@ namespace Eggnog.Tests.Scopes
                 r.When(t.Fact.Of(x));
                 r.Then(function.Of(x).Is(1L), function.Of(x).Is(2L));
             });
+            t.Root.Assume(t.Seen.Of("root"));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Assume(t.Fact.Of("a"));
 
@@ -75,8 +78,10 @@ namespace Eggnog.Tests.Scopes
             Assert.False(child.IsFaulted);
             Assert.True(child.Check(t.Fact.Of("a")));
             Assert.False(t.Root.IsFaulted);
-            t.Root.Assume(t.Seen.Of("root"));
             Assert.True(t.Root.Check(t.Seen.Of("root")));
+            using (var other = t.Root.CreateChild())
+                Assert.True(other.Check(t.Seen.Of("root")));
+
             child.Dispose();
             Assert.Empty(t.Root.Children);
         }

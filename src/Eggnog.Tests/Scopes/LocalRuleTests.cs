@@ -109,6 +109,7 @@ namespace Eggnog.Tests.Scopes
             using var entered = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
             t.DefineBlocking(entered, release);
+            t.Root.Freeze();
             var scope = t.Root.CreateChild();
             scope.Assume(t.Fact.Of("a"));
             var run = Task.Factory.StartNew(() => scope.Run(t.Rules), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);

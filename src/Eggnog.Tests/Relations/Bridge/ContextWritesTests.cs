@@ -12,8 +12,7 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// Host writes and the bridge's action handles: terms and rows through the context API, raw states, clears, the
-    /// lattice rule in a child, <see cref="TableAction"/> reading the row the running context sees, and the flush of a
-    /// parent's staged writes when it creates a child.
+    /// lattice rule in a child, and <see cref="TableAction"/> reading the row the running context sees.
     /// </summary>
     /// <remarks>
     /// egglog's <c>clear_table</c> (egglog-bridge/src/lib.rs:409-424) drops "any rows staged for this table by an
@@ -79,26 +78,18 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A clear in a child needs a frozen parent and no live descendants, since a context may not retract rows a
-        /// writable parent or a live descendant shares; then the parent's rows of the function disappear from the
-        /// child's view only.
+        /// A clear in a child of a frozen root retracts the parent's rows of the function from the child's view only.
         /// </summary>
         [Fact]
-        public void ClearTableFollowsTheRetractionRules()
+        public void AClearInAChildHidesTheParentsRowsFromTheChildOnly()
         {
             var g = new ContextGraph();
             var a = g.Root.FreshId();
             g.Assert(g.Root, g.Mark, a);
             g.Root.FlushUpdates();
-
-            using (var underWritable = g.Root.CreateChild())
-                Assert.Throws<InvalidOperationException>(() => underWritable.ClearTable(g.Mark));
-
             g.Root.Freeze();
+
             using var child = g.Root.CreateChild();
-            var grandchild = child.CreateChild();
-            Assert.Throws<InvalidOperationException>(() => child.ClearTable(g.Mark));
-            grandchild.Dispose();
             child.ClearTable(g.Mark);
             Assert.Equal(0, child.TableSize(g.Mark));
             Assert.Equal(1, g.Root.TableSize(g.Mark));
@@ -177,32 +168,6 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The egglog-compatible root API keeps working while the root has live children, which catch up with what it
-        /// writes.
-        /// </summary>
-        [Fact]
-        public void TheRootApiWorksWithLiveChildren()
-        {
-            var g = new ContextGraph();
-            var rule = g.EdgeToPath();
-            using var child = g.Root.CreateChild();
-            var a = g.EGraph.FreshId();
-            var b = g.EGraph.FreshId();
-            g.EGraph.AddValues([(g.Edge, [a, b, g.Unit])]);
-            g.EGraph.RunRules(rule);
-            Assert.Equal(1, g.EGraph.TableSize(g.Path));
-            Assert.Equal(g.Unit, g.EGraph.LookupId(g.Path, [a, b]));
-            Union(g.EGraph, a, b);
-            Assert.Equal(a, g.EGraph.GetCanonInUf(b));
-
-            child.EnsureClean();
-            Assert.Equal([$"{a.Rep} {a.Rep}"], ContextGraph.Keys(child, g.Path));
-            Assert.Equal(a, child.Find(b));
-            child.CheckInvariants();
-            Assert.Throws<InvalidOperationException>(() => g.EGraph.ClearTable(g.Path));
-        }
-
-        /// <summary>
         /// A row staged raw at the root and not merged, then the e-graph's clear of its function, then a flush.
         /// egglog's <c>clear_table</c> drops what in-flight buffers staged for the table (lib.rs:409-424), so the
         /// function is empty.
@@ -253,29 +218,6 @@ namespace Eggnog.Relations.Tests
             child.FlushUpdates();
 
             Assert.Empty(ContextGraph.Keys(child, g.Edge));
-        }
-
-        /// <summary>
-        /// <c>CreateChild</c> of a writable context flushes the host writes staged on it first, so the child starts as
-        /// a copy of everything the parent was given, and both are readable at once.
-        /// </summary>
-        [Fact]
-        public void CreateChildFlushesTheParentsStagedWrites()
-        {
-            var g = new ContextGraph();
-            var a = g.Root.FreshId();
-            var b = g.Root.FreshId();
-            g.Assert(g.Root, g.Edge, a, b);
-            g.Root.StageUnion(a, b);
-            Assert.False(g.Root.IsClean);
-
-            using var child = g.Root.CreateChild();
-            Assert.True(g.Root.IsClean);
-            Assert.True(child.IsClean);
-            Assert.Equal(1, child.TableSize(g.Edge));
-            Assert.Equal(child.Find(a), child.Find(b));
-            Assert.Equal(1, g.Root.TableSize(g.Edge));
-            child.CheckInvariants();
         }
 
         /// <summary>

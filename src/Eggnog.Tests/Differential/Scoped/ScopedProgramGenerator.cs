@@ -8,7 +8,8 @@ namespace Eggnog.Tests.Differential
 
     /// <summary>
     /// Generates a <see cref="ScopedProgram"/> from a seed. Values come from small domains (<c>i64</c> 0 to 3, strings
-    /// a to c), so programs stay small; every rule is valid: head variables are bound by the body.
+    /// a to c), so programs stay small; every rule is valid: head variables are bound by the body. Only a frozen scope
+    /// has children, so host writes and runs go to the writable scopes, which have none.
     /// </summary>
     internal sealed class ScopedProgramGenerator
     {
@@ -70,7 +71,7 @@ namespace Eggnog.Tests.Differential
 
             scopes.Add((-1, 0, false));
             var commands = new List<ScopedCommand>();
-            var steps = random.Next(10, 17);
+            var steps = random.Next(11, 18);
             for (var step = 0; step < steps; step++)
             {
                 var writable = Enumerable.Range(0, scopes.Count).Where(s => scopes[s].Frozen == false).ToArray();
@@ -79,8 +80,8 @@ namespace Eggnog.Tests.Differential
                     case 0:
                     case 1:
                     case 2:
-                        if (scopes.Count < 6 && Create() is { } create)
-                            commands.Add(create);
+                        if (scopes.Count < 6)
+                            Create(commands);
 
                         break;
                     case 3:
@@ -97,17 +98,10 @@ namespace Eggnog.Tests.Differential
 
                         break;
                     case 8:
-                    {
-                        var freezable = writable.Where(s => scopes[s].Parent < 0 || scopes[scopes[s].Parent].Frozen).ToArray();
-                        if (freezable.Length > 0)
-                        {
-                            var scope = freezable[random.Next(freezable.Length)];
-                            scopes[scope] = (scopes[scope].Parent, scopes[scope].Depth, true);
-                            commands.Add(ScopedCommand.Of(ScopedCommandKind.Freeze, scope));
-                        }
+                        if (writable.Length > 0)
+                            commands.Add(Freeze(writable[random.Next(writable.Length)]));
 
                         break;
-                    }
                     default:
                         commands.Add(ScopedCommand.Of(ScopedCommandKind.Check, 0));
                         break;
@@ -119,15 +113,20 @@ namespace Eggnog.Tests.Differential
         }
 
         /// <summary>
-        /// A new scope under an existing one less than four deep, with up to two local rules.
+        /// Adds a new scope under an existing one less than four deep, with up to two local rules. Only a frozen scope
+        /// has children, so a writable parent is frozen first, saturated or, half the time, as it is
+        /// (<see cref="ScopedCommandKind.FreezeAsIs"/>); its own parent, if it has one, is frozen already.
         /// </summary>
-        ScopedCommand? Create()
+        void Create(List<ScopedCommand> commands)
         {
             var parents = Enumerable.Range(0, scopes.Count).Where(s => scopes[s].Depth < 4).ToArray();
             if (parents.Length == 0)
-                return null;
+                return;
 
             var parent = parents[random.Next(parents.Length)];
+            if (scopes[parent].Frozen == false)
+                commands.Add(Freeze(parent, random.Next(2) == 0 ? ScopedCommandKind.Freeze : ScopedCommandKind.FreezeAsIs));
+
             var index = scopes.Count;
             scopes.Add((parent, scopes[parent].Depth + 1, false));
             var locals = new List<ScopedRuleSpec>();
@@ -135,7 +134,17 @@ namespace Eggnog.Tests.Differential
             for (var i = 0; i < count; i++)
                 locals.Add(Rule());
 
-            return new ScopedCommand(ScopedCommandKind.Create, index, parent, Array.Empty<ScopedAtomSpec>(), locals.ToArray());
+            commands.Add(new ScopedCommand(ScopedCommandKind.Create, index, parent, Array.Empty<ScopedAtomSpec>(), locals.ToArray()));
+        }
+
+        /// <summary>
+        /// Freezes a writable scope, whose parent, if it has one, is frozen: saturated first, or as it is for
+        /// <see cref="ScopedCommandKind.FreezeAsIs"/>.
+        /// </summary>
+        ScopedCommand Freeze(int scope, ScopedCommandKind kind = ScopedCommandKind.Freeze)
+        {
+            scopes[scope] = (scopes[scope].Parent, scopes[scope].Depth, true);
+            return ScopedCommand.Of(kind, scope);
         }
 
         /// <summary>

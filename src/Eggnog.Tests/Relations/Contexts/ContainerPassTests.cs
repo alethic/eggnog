@@ -17,11 +17,10 @@ namespace Eggnog.Relations.Tests
     /// container layers, as egglog rebuilds the copy its push makes: containers that become equal anywhere in the
     /// child's view merge with egglog's tie-break, the smaller id; the rows naming a container the child rebuilt in
     /// place are re-stamped, its own by refresh and the ancestors' by hide and copy, closed over the containers that
-    /// hold it, and its descendants learn of them from its container log and close them over their own containers.
-    /// Claimed containers collide and merge as one hash-cons does, incrementally over a layer of more than 1000
-    /// containers and in full over a smaller one. Siblings under a frozen root pass concurrently, and a frozen child's
-    /// claims are read from any thread. Containers a child interned rebuild and merge in its pass as claimed ones do.
-    /// The probes the expected values come from ran on egglog's binary at the engine's pin, <c>5e655cae</c>.
+    /// hold it. Claimed containers collide and merge as one hash-cons does, incrementally over a layer of more than
+    /// 1000 containers and in full over a smaller one. Siblings under a frozen root pass concurrently, and a frozen
+    /// child's claims are read from any thread. Containers a child interned rebuild and merge in its pass as claimed
+    /// ones do. The probes the expected values come from ran on egglog's binary at the engine's pin, <c>5e655cae</c>.
     /// </summary>
     public class ContainerPassTests
     {
@@ -283,15 +282,12 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// The core of probe <c>ov1-root-row-child-dirty.egg</c>, storage part: a root row naming a root container the
         /// child rebuilds in place is copied into the child with the pass's epoch and hidden there, so the child's
-        /// semi-naive evaluation sees the row's new meaning as new, while the root's row keeps its stamp. With a live
-        /// grandchild the child's container log is active, its Dirty stream gains the container, and the grandchild's
-        /// rebuild re-stamps its own row naming it and reads the child's copy.
+        /// semi-naive evaluation sees the row's new meaning as new, while the root's row keeps its stamp.
         /// </summary>
         [Fact]
         public void ARootRowNamingAContainerTheChildRebuiltInPlaceIsRefreshedThere()
         {
             var (store, f, env) = Setup();
-            var g = store.AddTable(MaxFunction(1), name: "g");
             var root = store.Root;
             var k = root.NewId();
             var w = root.NewId();
@@ -301,9 +297,6 @@ namespace Eggnog.Relations.Tests
             var rootStamp = Row(root, f, v)![2];
 
             var child = root.CreateChild();
-            var grandchild = child.CreateChild();
-            Insert(grandchild, g, v, 6, 0);
-            var grandStamp = Row(grandchild, g, v)![2];
             child.Union(k, w);
             child.Rebuild();
 
@@ -315,55 +308,6 @@ namespace Eggnog.Relations.Tests
 #if DEBUG
             Assert.Equal(HideReason.Refreshed, child.Tables!.TryGetLayer(f)!.ReasonFor(0, RootRowOf(root, f, v)));
 #endif
-            var log = child.ContainerLayers!.Log;
-            Assert.True(log.Active);
-            Assert.Equal(1, log.DirtyCount);
-            child.CheckInvariants();
-
-            grandchild.Rebuild();
-            Assert.Equal(new VecContainer(k), ById(grandchild, env, v));
-            Assert.Equal(k, grandchild.Find(w));
-            var own = Row(grandchild, g, v)!;
-            Assert.Equal(6u, own[1]);
-            Assert.True(own[2] > grandStamp, "the grandchild's own row naming the container its parent rebuilt in place was re-stamped");
-            Assert.Equal(5u, Row(grandchild, f, v)![1]);
-            Assert.True(grandchild.ContainerLayers!.IsEmpty);
-            grandchild.CheckInvariants();
-            grandchild.Dispose();
-            Assert.False(log.Active);
-            Assert.Equal(0, log.DirtyCount);
-        }
-
-        /// <summary>
-        /// An ancestor's dirty id closes over the child's own containers: the writable root holds <c>inner = [w]</c>,
-        /// and the child interns <c>outer = [inner]</c> under an id local to it and writes a row naming it. The root's
-        /// union of <c>k</c> and <c>w</c> rebuilds <c>inner</c> in place, which its container log records; the child's
-        /// next rebuild reads it there, so <c>outer</c>, which holds <c>inner</c>, is dirty in the child too, and the
-        /// child's row naming it is re-stamped.
-        /// </summary>
-        [Fact]
-        public void AnAncestorsDirtyIdMakesTheChildsOwnContainersHoldingItDirty()
-        {
-            var (store, f, env) = Setup();
-            var root = store.Root;
-            var k = root.NewId();
-            var w = root.NewId();
-            var inner = Intern(root, w);
-            var child = root.CreateChild();
-            var outer = child.Database.WithExecutionState(state => state.Containers.GetOrInsert(new VecContainer(inner), state));
-            Assert.True(child.IsLocalId(outer));
-            Insert(child, f, outer, 5, 0);
-            child.Rebuild();
-            var stamp = Row(child, f, outer)![2];
-
-            root.Union(k, w);
-            root.Rebuild();
-            child.Rebuild();
-            Assert.Equal(new VecContainer(k), ById(child, env, inner));
-            Assert.Equal(new VecContainer(inner), ById(child, env, outer));
-            var row = Row(child, f, outer)!;
-            Assert.Equal(5u, row[1]);
-            Assert.True(row[2] > stamp, "the child's row naming its own container that holds the root's dirty id was re-stamped");
             child.CheckInvariants();
         }
 
@@ -576,15 +520,12 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// A grandchild claims from its parent's layer: the child claims <c>v = [w, u]</c> and rebuilds it to <c>[k,
-        /// u]</c>; the grandchild's union of <c>m</c> and <c>u</c> claims <c>v</c> again, reading the child's copy, the
-        /// nearest level that owns the id, and rebuilds it to <c>[k, m]</c>, and claims the root's <c>x = [u]</c> as
-        /// well. Each level sees its own copy, under a frozen or a writable parent.
+        /// u]</c>, and freezes; the grandchild's union of <c>m</c> and <c>u</c> claims <c>v</c> again, reading the
+        /// child's copy, the nearest level that owns the id, and rebuilds it to <c>[k, m]</c>, and claims the root's
+        /// <c>x = [u]</c> as well. Each level sees its own copy.
         /// </summary>
-        /// <param name="frozenParent">Whether the child is frozen before the grandchild is created.</param>
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void AGrandchildClaimsTheNearestLevelsCopy(bool frozenParent)
+        [Fact]
+        public void AGrandchildClaimsTheNearestLevelsCopy()
         {
             var (store, _, env) = Setup();
             var root = store.Root;
@@ -599,8 +540,7 @@ namespace Eggnog.Relations.Tests
             var child = root.CreateChild();
             child.Union(k, w);
             child.Rebuild();
-            if (frozenParent)
-                child.Freeze();
+            child.Freeze();
 
             var grandchild = child.CreateChild();
             grandchild.Union(m, u);

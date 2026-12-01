@@ -7,26 +7,25 @@ namespace Eggnog.Relations.Benchmarks
 
     /// <summary>
     /// What one child costs, as its root grows: a child is created, makes 100 unions, rebuilds and is disposed, over
-    /// roots of 20,000, 200,000 and 2,000,000 rows, frozen or not; the full workload also runs one rule in the child. A
-    /// child's work is proportional to what it touches, never to the root's size, so time and allocated bytes per
-    /// invocation must stay flat within 1.5× across the three sizes, and a per-child step that scans the root shows up
-    /// as growth; the child's copy, examination and match counters are identical across them, which the setups check.
+    /// frozen roots of 20,000, 200,000 and 2,000,000 rows; the full workload also runs one rule in the child. A child's
+    /// work is proportional to what it touches, never to the root's size, so time and allocated bytes per invocation
+    /// must stay flat within 1.5× across the three sizes, and a per-child step that scans the root shows up as growth;
+    /// the child's copy, examination and match counters are identical across them, which the setups check.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The root is <see cref="RootWorkload"/>: each id is named by one <c>f</c> row and two <c>r</c> rows. The
-    /// child unions the first 200 ids in pairs, so 100 of them become its own losers; its rebuild finds the 300 root rows
-    /// naming them through the root's rebuild indexes (never a scan), copies them canonically, hides the originals and
-    /// merges. A frozen root built its indexes at its freeze; a root that is not frozen brings them up to date when it
-    /// creates a child (root work, which the setup's first child absorbs; the children after it find them current).
+    /// The root is <see cref="RootWorkload"/>: each id is named by one <c>f</c> row and two <c>r</c> rows. The child
+    /// unions the first 200 ids in pairs, so 100 of them become its own losers; its rebuild finds the 300 root rows
+    /// naming them through the rebuild indexes the root built at its freeze (never a scan), copies them canonically,
+    /// hides the originals and merges.
     /// </para>
     /// <para>
     /// The full workload (<see cref="ChildUnionsRebuildAndRuleRun"/>) runs on the bridge: a
-    /// <see cref="BridgeRootWorkload"/> root of <see cref="RootRows"/> ids whose rule <c>edge(x, y) ⇒ path(x, y)</c> ran
-    /// once at the root. The child stages the same 100 unions, flushes (its rebuild copies the root rows naming its
-    /// losers) and runs the rule once. The rule is semi-naive and its actions depend on its matches alone, so the child
-    /// inherits the rule's watermark from the root, and its semi-naive variants match only the child's 200 rewritten
-    /// <c>edge</c> rows, whatever the root's size; the setup checks the match count.
+    /// <see cref="BridgeRootWorkload"/> root of <see cref="RootRows"/> ids whose rule <c>edge(x, y) ⇒ path(x, y)</c>
+    /// ran once at the root, which is then frozen. The child stages the same 100 unions, flushes (its rebuild copies
+    /// the root rows naming its losers) and runs the rule once. The rule is semi-naive and its actions depend on its
+    /// matches alone, so the child inherits the rule's watermark from the root, and its semi-naive variants match only
+    /// the child's 200 rewritten <c>edge</c> rows, whatever the root's size; the setup checks the match count.
     /// </para>
     /// <para>
     /// Each invocation creates and disposes its own child, so BenchmarkDotNet chooses the invocation count; the memory
@@ -52,36 +51,29 @@ namespace Eggnog.Relations.Benchmarks
         public int RootRows { get; set; }
 
         /// <summary>
-        /// Gets or sets whether the root is frozen.
-        /// </summary>
-        [Params(true, false)]
-        public bool FrozenRoot { get; set; }
-
-        /// <summary>
-        /// Builds (and freezes) the root, and checks that one child does exactly the expected work.
+        /// Builds and freezes the root, and checks that one child does exactly the expected work.
         /// </summary>
         /// <exception cref="InvalidOperationException">The child examined or copied other rows than the 300 naming its
-        /// losers, or caught up rows of the root.</exception>
+        /// losers.</exception>
         [GlobalSetup(Target = nameof(ChildUnionsAndRebuild))]
         public void GlobalSetup()
         {
-            workload = new RootWorkload(RootRows, FrozenRoot);
-            var (examined, copied, caughtUp) = Run(workload);
-            if (examined != 3 * Unions || copied != 3 * Unions || caughtUp != 0)
-                throw new InvalidOperationException($"A child examined {examined}, copied {copied} and caught up {caughtUp} rows; expected {3 * Unions}, {3 * Unions} and 0.");
+            workload = new RootWorkload(RootRows);
+            var (examined, copied) = Run(workload);
+            if (examined != 3 * Unions || copied != 3 * Unions)
+                throw new InvalidOperationException($"A child examined {examined} and copied {copied} rows; expected {3 * Unions} and {3 * Unions}.");
         }
 
         /// <summary>
-        /// Builds the bridge root, runs the rule there once, freezes the root when asked, and checks that one child's run
-        /// matches exactly its rewritten rows.
+        /// Builds the bridge root, runs the rule there once, freezes the root, and checks that one child's run matches
+        /// exactly its rewritten rows.
         /// </summary>
         /// <exception cref="InvalidOperationException">The child's run matched other rows than the 200 it rewrote.</exception>
         [GlobalSetup(Target = nameof(ChildUnionsRebuildAndRuleRun))]
         public void GlobalSetupFull()
         {
             graph = new BridgeRootWorkload(RootRows, runCopy: true);
-            if (FrozenRoot)
-                graph.Root.Freeze();
+            graph.Root.Freeze();
 
             var matches = RunFull(graph);
             if (matches != 2 * Unions)
@@ -121,7 +113,7 @@ namespace Eggnog.Relations.Benchmarks
         /// <summary>
         /// Runs one child over <paramref name="root"/> and returns its counters.
         /// </summary>
-        static (long Examined, long Copied, long CaughtUp) Run(RootWorkload root)
+        static (long Examined, long Copied) Run(RootWorkload root)
         {
             var child = root.Store.Root.CreateChild();
             child.Write((root.Ids, root.Store.UnionFindTable), static (state, args) =>
@@ -139,7 +131,7 @@ namespace Eggnog.Relations.Benchmarks
             });
             child.Rebuild();
             var statistics = child.Tables!.Statistics;
-            var result = (statistics.AncestorRowsExamined, statistics.RowsCopied, statistics.CatchUpRowsExamined);
+            var result = (statistics.AncestorRowsExamined, statistics.RowsCopied);
             child.Dispose();
             return result;
         }

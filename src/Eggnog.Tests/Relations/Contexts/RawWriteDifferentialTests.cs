@@ -15,6 +15,12 @@ namespace Eggnog.Relations.Tests
     /// reference's (every visible id cell canonical), and so is the root's once it is frozen, since freezing settles
     /// it. The root's own unsettled view is egglog's and is not compared.
     /// </summary>
+    /// <remarks>
+    /// Only a frozen context has children: a step that makes a child picks its parent among the context it steps and
+    /// that context's ancestors, which are frozen, and freezes the context first when it is the one picked. So a
+    /// context is written only until its first child, and every writable context is a leaf; when every live context
+    /// is frozen, the program goes on in a new child of one of them (<see cref="PickWritable"/>).
+    /// </remarks>
     public class RawWriteDifferentialTests
     {
 
@@ -115,11 +121,10 @@ namespace Eggnog.Relations.Tests
                         Check(root, schema, trace);
                     }
 
-                    var writable = live.Where(n => n.Context.IsFrozen == false).ToList();
-                    if (writable.Count == 0)
+                    if (PickWritable(random, live, trace) is not { } node)
                         break;
 
-                    Step(random, writable[random.Next(writable.Count)], live, schema, trace);
+                    Step(random, node, live, schema, trace);
                 }
 
                 foreach (var node in live)
@@ -138,8 +143,66 @@ namespace Eggnog.Relations.Tests
         static string Name(Node node) => node.Parent is null ? "r" : Name(node.Parent) + "." + node.Parent.Children.IndexOf(node);
 
         /// <summary>
-        /// One random step of <paramref name="node"/>: mints, unions, raw rows and get-or-adds, children, rebuilds,
-        /// checks, freezes and disposals.
+        /// Picks the node the next step of a program runs on: a writable node of <paramref name="live"/>, at random.
+        /// When every live node is frozen, the program goes on in a new child of one of them above the deepest level,
+        /// made after the disposal of a frozen leaf when <paramref name="live"/> is full.
+        /// </summary>
+        /// <returns>The node, or <c>null</c> when the program cannot go on.</returns>
+        static Node? PickWritable(Random random, List<Node> live, StringBuilder trace)
+        {
+            var writable = live.Where(n => n.Context.IsFrozen == false).ToList();
+            if (writable.Count > 0)
+                return writable[random.Next(writable.Count)];
+
+            if (live.Count >= 8)
+            {
+                var leaves = live.Where(n => n.Parent is not null && n.Children.Count == 0).ToList();
+                if (leaves.Count == 0)
+                    return null;
+
+                DisposeLeaf(leaves[random.Next(leaves.Count)], live, trace);
+            }
+
+            var parents = live.Where(n => n.Depth < 3).ToList();
+            return parents.Count == 0 ? null : AddChild(parents[random.Next(parents.Count)], live, trace);
+        }
+
+        /// <summary>
+        /// Makes a child of <paramref name="parent"/>, which is frozen first when it is writable, and adds it to
+        /// <paramref name="live"/>.
+        /// </summary>
+        /// <returns>The child.</returns>
+        static Node AddChild(Node parent, List<Node> live, StringBuilder trace)
+        {
+            var name = Name(parent);
+            if (parent.Context.IsFrozen == false)
+            {
+                trace.AppendLine($"{name}: freeze");
+                parent.Context.Freeze();
+            }
+
+            trace.AppendLine($"{name}: child");
+            var child = new Node(parent.Context.CreateChild(), parent.Reference.CreateChild(parent.Ids().Select(i => (ulong)i)), parent);
+            parent.Children.Add(child);
+            live.Add(child);
+            return child;
+        }
+
+        /// <summary>
+        /// Disposes <paramref name="node"/>, a leaf below the root, and removes it from <paramref name="live"/>.
+        /// </summary>
+        static void DisposeLeaf(Node node, List<Node> live, StringBuilder trace)
+        {
+            trace.AppendLine($"{Name(node)}: dispose");
+            node.Context.Dispose();
+            node.Parent!.Children.Remove(node);
+            live.Remove(node);
+        }
+
+        /// <summary>
+        /// One random step of <paramref name="node"/>, a writable node: mints, unions, raw rows and get-or-adds,
+        /// children (of the node, frozen first, or of one of its ancestors), rebuilds, checks, freezes and the disposal
+        /// of the node, a leaf.
         /// </summary>
         static void Step(Random random, Node node, List<Node> live, ContextTestSchema schema, StringBuilder trace)
         {
@@ -184,12 +247,14 @@ namespace Eggnog.Relations.Tests
                     GetOrAdd(node, schema.Named, [(uint)random.Next(4)], trace);
                     break;
                 case < 86:
-                    if (node.Depth < 3 && live.Count < 8)
+                    if (live.Count < 8)
                     {
-                        trace.AppendLine($"{name}: child");
-                        var child = new Node(node.Context.CreateChild(), node.Reference.CreateChild(ids.Select(i => (ulong)i)), node);
-                        node.Children.Add(child);
-                        live.Add(child);
+                        var parents = new List<Node>();
+                        for (var n = node; n is not null; n = n.Parent)
+                            if (n.Depth < 3)
+                                parents.Add(n);
+
+                        AddChild(parents[random.Next(parents.Count)], live, trace);
                     }
 
                     break;
@@ -204,7 +269,7 @@ namespace Eggnog.Relations.Tests
 
                     break;
                 case < 97:
-                    if (node.Parent is not null && node.Parent.Context.IsFrozen)
+                    if (node.Parent is not null)
                     {
                         trace.AppendLine($"{name}: freeze");
                         node.Context.Freeze();
@@ -213,13 +278,8 @@ namespace Eggnog.Relations.Tests
 
                     break;
                 default:
-                    if (node.Parent is not null && node.Children.Count == 0)
-                    {
-                        trace.AppendLine($"{name}: dispose");
-                        node.Context.Dispose();
-                        node.Parent.Children.Remove(node);
-                        live.Remove(node);
-                    }
+                    if (node.Parent is not null)
+                        DisposeLeaf(node, live, trace);
 
                     break;
             }

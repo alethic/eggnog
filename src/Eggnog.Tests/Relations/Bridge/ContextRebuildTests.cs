@@ -142,18 +142,21 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// <see cref="EGraphContext.EnsureClean"/> brings a writable parent up to date first, flushes, and rebuilds; at
-        /// the root it rebuilds only when the union-find grew since the last rebuild, so writes staged at the root stay
-        /// pending into the next run and merge there, as in egglog.
+        /// <see cref="EGraphContext.EnsureClean"/> flushes and rebuilds; at the root it rebuilds only when the
+        /// union-find grew since the last rebuild, so writes staged at the root stay pending into the next run and
+        /// merge there, as in egglog. The child's parent is frozen, so the root's part runs at the root of a fresh
+        /// graph that runs the commands before the child again.
         /// </summary>
         [Fact]
-        public void EnsureCleanFlushesUpTheChainAndKeepsRootStagingPending()
+        public void EnsureCleanFlushesAndKeepsRootStagingPending()
         {
             var g = new ContextGraph();
             var a = g.Root.FreshId();
             var b = g.Root.FreshId();
-            using var child = g.Root.CreateChild();
             g.Assert(g.Root, g.Edge, a, b);
+            g.Root.Freeze();
+
+            using var child = g.Root.CreateChild();
             g.Assert(child, g.Mark, a);
             child.EnsureClean();
             Assert.True(child.IsClean);
@@ -162,18 +165,23 @@ namespace Eggnog.Relations.Tests
             Assert.Empty(ContextGraph.Keys(g.Root, g.Mark));
 
             // Raw root staging stays pending through EnsureClean, and merges in the next run.
-            var edge = new TableAction(g.EGraph, g.Edge);
-            g.EGraph.WithExecutionState(state =>
+            var g2 = new ContextGraph();
+            var c = g2.Root.FreshId();
+            var d = g2.Root.FreshId();
+            g2.Assert(g2.Root, g2.Edge, c, d);
+            g2.Root.FlushUpdates();
+            var edge = new TableAction(g2.EGraph, g2.Edge);
+            g2.EGraph.WithExecutionState(state =>
             {
-                edge.Insert(state, [b.Rep, a.Rep, g.Unit.Rep]);
+                edge.Insert(state, [d.Rep, c.Rep, g2.Unit.Rep]);
                 return 0;
             });
-            var clock = g.EGraph.NextTimestamp;
-            g.Root.EnsureClean();
-            Assert.Equal(clock, g.EGraph.NextTimestamp);
-            Assert.Null(g.Root.LookupId(g.Edge, [b, a]));
-            g.Root.RunRules(g.EdgeToPath());
-            Assert.Equal(g.Unit, g.Root.LookupId(g.Edge, [b, a]));
+            var clock = g2.EGraph.NextTimestamp;
+            g2.Root.EnsureClean();
+            Assert.Equal(clock, g2.EGraph.NextTimestamp);
+            Assert.Null(g2.Root.LookupId(g2.Edge, [d, c]));
+            g2.Root.RunRules(g2.EdgeToPath());
+            Assert.Equal(g2.Unit, g2.Root.LookupId(g2.Edge, [d, c]));
         }
 
     }

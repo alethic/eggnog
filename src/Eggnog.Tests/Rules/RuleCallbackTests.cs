@@ -118,8 +118,8 @@ namespace Eggnog.Tests.Rules
 
         /// <summary>
         /// The writes a head would refuse before the run are refused when a callback makes them, failing the rule: a
-        /// function whose merge is not a lattice below the root, a deletion where the scope may not delete, a subsumption
-        /// of a table that is not subsumable, and a variable not bound before the callback.
+        /// function whose merge is not a lattice below the root, a subsumption of a table that is not subsumable, and a
+        /// variable not bound before the callback.
         /// </summary>
         [Fact]
         public void TheWritesAHeadMayNotMakeAreRefused()
@@ -128,11 +128,9 @@ namespace Eggnog.Tests.Rules
             var sum = t.Graph.DefineFunction<long, long>("sum", FunctionMerge.Of<long>("sum", (a, b) => a + b));
             var plain = t.Graph.DefineRelation<long>("plain", new RelationOptions { Subsumable = false });
             t.Root.Assume(t.Num.Of(1L), plain.Of(1L));
+            t.Root.Freeze();
 
             Assert.Contains("only the root writes it", Fail(t, t.Root.CreateChild(), (ctx, x) => ctx.Set(sum, [ctx.Get(x)], 1L)));
-            var parent = t.Root.CreateChild();
-            parent.CreateChild();
-            Assert.Contains("cannot lose a row", Fail(t, parent, (ctx, x) => ctx.Remove(t.Num, ctx.Get(x))));
             Assert.Contains("not subsumable", Fail(t, t.Root.CreateChild(), (ctx, x) => ctx.Subsume(plain, ctx.Get(x))));
 
             var unbound = t.Graph.DefineRuleset("unbound");
@@ -198,6 +196,7 @@ namespace Eggnog.Tests.Rules
             t.Root.Run(rules);
             Assert.Throws<InvalidOperationException>(() => kept!.Insert(t.Num, 5L));
 
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             var e = Assert.Throws<RuleEvaluationException>(() => child.Run(Rules(t, (_, _) => throw new FormatException("bad"))));
             Assert.Contains("callback threw FormatException: bad", e.Message, StringComparison.Ordinal);
@@ -299,6 +298,7 @@ namespace Eggnog.Tests.Rules
             var t = new NodeTheory();
             var plain = t.Graph.DefineRelation<long>("plain", new RelationOptions { Subsumable = false });
             t.Root.Assume(t.Num.Of(1L), plain.Of(1L));
+            t.Root.Freeze();
 
             var message = Fail(t, t.Root.CreateChild(), (ctx, x) =>
             {

@@ -24,9 +24,9 @@ namespace Eggnog.Relations
     /// adopted after a writable ancestor gained them.
     /// </para>
     /// <para>
-    /// Lifecycle. <see cref="CreateChild"/> makes a child; children of a context that is not frozen share its thread
-    /// domain (<see cref="Domain"/>), so a non-frozen context and everything below it behave as one thread; a second
-    /// thread entering the domain is refused. Inside an operation that runs a caller's code as a callback of the domain
+    /// Lifecycle. <see cref="CreateChild"/> makes a child of a frozen context, with a thread domain of its own
+    /// (<see cref="Domain"/>); a context that is not frozen has no children, and a second thread entering its domain is
+    /// refused. Inside an operation that runs a caller's code as a callback of the domain
     /// (a write batch's action, a child's rule search's calls into user code;
     /// <see cref="ThreadAffinityGuard.InCallback"/>), reads are allowed, but writes to a context of the same domain,
     /// rebuilds with work to do, <see cref="CreateChild"/>, <see cref="Freeze"/> and <see cref="Dispose"/> are refused
@@ -53,8 +53,8 @@ namespace Eggnog.Relations
     /// catch-up with its ancestors (union-find re-key, ancestor appends, the ancestors' dirty container ids and new
     /// containers of classes) in the first pass, then per pass its container pass over its container layers, the
     /// rewrite of its own rows, the hide-and-copy of ancestor rows naming its own losers (losers only) or a container
-    /// its pass changed in place, and the merge. Before the root is shared (a child created from it, or a freeze) it
-    /// settles the rows written since its last rebuild (<see cref="Settle"/>).
+    /// its pass changed in place, and the merge. Before the root is shared, at its freeze, it settles the rows written
+    /// since its last rebuild (<see cref="Settle"/>).
     /// </para>
     /// </remarks>
     internal sealed partial class Context : IDisposable
@@ -191,8 +191,8 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Initializes a child of <paramref name="parent"/>. Called by <see cref="CreateChild"/>, which holds the
-        /// parent's child list and, when the parent is not frozen, its domain.
+        /// Initializes a child of <paramref name="parent"/>, which is frozen. Called by <see cref="CreateChild"/>,
+        /// which holds the parent's child list.
         /// </summary>
         /// <param name="parent">The parent.</param>
         /// <param name="options">The child's options.</param>
@@ -210,8 +210,8 @@ namespace Eggnog.Relations
             var parallelism = options.Parallelism ?? (parent.IsFrozen ? ParallelHeuristics.Serial : parent.database.Parallelism);
             idBlocks = new IdBlockAllocator(store.Counters, store.IdCounter);
 
-            // The parent is current with its own parent here (CreateChild rebuilt it, or it is frozen), so its find
-            // is exact and the child starts with an empty overlay and journal over it.
+            // The parent is frozen, and so current with its own parent: its find is exact, and the child starts with an
+            // empty overlay and journal over it.
             parentFinder = parent.FinderForChildren;
             overlay = new UnionFindOverlay();
             journal = new DisplacedJournal();
@@ -224,8 +224,8 @@ namespace Eggnog.Relations
             database = new Database(store.Root.Database, this, overlayTable, idBlocks, parallelism);
             domain = parent.IsFrozen ? new ThreadAffinityGuard() : parent.Domain;
 
-            // No layer yet; cursors at the ancestors' current versions and at the end of their container logs (which
-            // CreateChild activated), the leading frozen ancestors settled.
+            // No layer yet. Every ancestor is frozen, as the parent is, so the child starts settled over all of them,
+            // from their final state.
             tables = new ContextTables(store.Schema, this);
             database.AttachLayers(tables);
 

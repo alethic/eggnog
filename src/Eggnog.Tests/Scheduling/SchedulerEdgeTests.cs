@@ -141,46 +141,64 @@ namespace Eggnog.Tests.Scheduling
         /// <summary>
         /// A child made after a failed step of its parent applies the matches the step chose but did not apply, as
         /// egglog's <c>push</c> clones the <c>decided</c> table: the child's worklist is its own, so the step stages them
-        /// there first.
+        /// there first. The child is a push of the frozen root, and the parent steps after the pop: in a second child
+        /// of the frozen root, which copies the parent's worklist as the first child's step left it, and at the root
+        /// of a fresh graph that runs the commands before the push again, the e-graph egglog's pop restores.
         /// </summary>
         [Fact]
         public void AChildAppliesWhatAFailedStepOfItsParentChoseButDidNotApply()
         {
-            var graph = new EGraph();
-            var r = graph.DefineRelation<long>("R");
-            var s = graph.DefineRelation<long>("S");
-            var failing = true;
-            var gate = Primitive.Create<long, long>("gate", x => failing && x == 3 ? throw new InvalidOperationException("three") : x);
-            var rules = graph.DefineRuleset("rules");
-            rules.DefineRule("r", rule =>
-            {
-                var x = rule.Var<long>("x");
-                rule.When(r.Of(x));
-                rule.Then(s.Of(gate.Of(x)));
-            });
-            graph.Root.Write(w =>
-            {
-                for (var x = 1L; x <= 5; x++)
-                    w.Assume(r.Of(x));
-            });
-            var all = graph.AddScheduler(new DelegateScheduler((_, matches) =>
-            {
-                matches.ChooseAll();
-                return true;
-            }));
-            Assert.Throws<RuleEvaluationException>(() => graph.Root.Run(Schedule.RunWith(all, rules)));
-            Assert.Equal(4, graph.Root.CountRows(s));
-
-            failing = false;
+            var (graph, s, rules, all) = Program();
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
             child.Run(Schedule.RunWith(all, rules));
             Assert.True(child.Check(s.Of(3L)));
             Assert.Equal(5, child.CountRows(s));
             child.Dispose();
 
-            // The parent's own next step applies the row its worklist kept.
+            // The parent's next step applies the row its worklist kept, which the first child's step did not take from
+            // it: the query's progress is past every row, so the row comes from the worklist the second child copies.
+            using var again = graph.Root.CreateChild();
+            again.Run(Schedule.RunWith(all, rules));
+            Assert.True(again.Check(s.Of(3L)));
+            Assert.Equal(5, again.CountRows(s));
+
+            // So does the step of the root after the pop.
+            (graph, s, rules, all) = Program();
             graph.Root.Run(Schedule.RunWith(all, rules));
             Assert.True(graph.Root.Check(s.Of(3L)));
+
+            // The commands before the push, in a fresh graph: R holds 1 to 5, a rule copies it into S through a
+            // primitive that fails on 3, a step of every match fails, and the primitive fails no more.
+            static (EGraph Graph, Relation<long> S, Ruleset Rules, RuleScheduler All) Program()
+            {
+                var graph = new EGraph();
+                var r = graph.DefineRelation<long>("R");
+                var s = graph.DefineRelation<long>("S");
+                var failing = true;
+                var gate = Primitive.Create<long, long>("gate", x => failing && x == 3 ? throw new InvalidOperationException("three") : x);
+                var rules = graph.DefineRuleset("rules");
+                rules.DefineRule("r", rule =>
+                {
+                    var x = rule.Var<long>("x");
+                    rule.When(r.Of(x));
+                    rule.Then(s.Of(gate.Of(x)));
+                });
+                graph.Root.Write(w =>
+                {
+                    for (var x = 1L; x <= 5; x++)
+                        w.Assume(r.Of(x));
+                });
+                var all = graph.AddScheduler(new DelegateScheduler((_, matches) =>
+                {
+                    matches.ChooseAll();
+                    return true;
+                }));
+                Assert.Throws<RuleEvaluationException>(() => graph.Root.Run(Schedule.RunWith(all, rules)));
+                Assert.Equal(4, graph.Root.CountRows(s));
+                failing = false;
+                return (graph, s, rules, all);
+            }
         }
 
         /// <summary>
@@ -193,6 +211,7 @@ namespace Eggnog.Tests.Scheduling
             var (graph, test, r, s) = Hundred();
             var scheduler = graph.AddScheduler(new FirstNScheduler(10));
             graph.Root.Run(Schedule.RunWith(scheduler, test));
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
 
             child.Run(Schedule.RunWith(scheduler, test));
@@ -240,6 +259,7 @@ namespace Eggnog.Tests.Scheduling
             var (graph, test, r, s) = Hundred();
             var scheduler = graph.AddScheduler(new FirstNScheduler(10));
             var flag = graph.DefineRelation("flag");
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
             child.DefineRule(test, "flag", rule =>
             {
@@ -293,6 +313,7 @@ namespace Eggnog.Tests.Scheduling
                 graph.AddScheduler(new FirstNScheduler(1));
                 return false;
             }));
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
 
             var e = Assert.Throws<RuleEvaluationException>(() => child.Run(Schedule.RunWith(scheduler, test)));

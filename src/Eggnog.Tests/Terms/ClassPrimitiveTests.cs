@@ -150,15 +150,14 @@ namespace Eggnog.Tests.Terms
         }
 
         /// <summary>
-        /// A primitive may return only a class the scope it runs in can use: one of a child, returned at the root, fails
-        /// the rule.
+        /// A primitive may return only a class the scope it runs in can use: one of a child, returned in its sibling,
+        /// fails the rule.
         /// </summary>
         [Fact]
         public void APrimitiveCannotReturnAClassTheScopeCannotUse()
         {
             var t = new NodeTheory();
-            var child = t.Root.CreateChild();
-            var local = child.Make(t.Lit.Of(7L));
+            var local = default(Node);
             var leak = Primitive.Create<long, Node>("leak", _ => local);
             var pick = t.Graph.DefineFunction<string, Node>("pick");
             t.Rules.DefineRule("leak", r =>
@@ -168,8 +167,12 @@ namespace Eggnog.Tests.Terms
                 r.Then(pick.Of("k").Is(leak.Of(x)));
             });
             t.Root.Assume(t.Num.Of(1L));
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+            local = child.Make(t.Lit.Of(7L));
+            var sibling = t.Root.CreateChild();
 
-            var e = Assert.Throws<RuleEvaluationException>(() => t.Root.Run(t.Rules));
+            var e = Assert.Throws<RuleEvaluationException>(() => sibling.Run(t.Rules));
 
             Assert.Contains("cannot use", e.ToString(), StringComparison.Ordinal);
             GC.KeepAlive(child);
@@ -203,6 +206,7 @@ namespace Eggnog.Tests.Terms
         public void AHostReadRefusesAClassTheScopeCannotUse()
         {
             var t = new NodeTheory();
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             var local = child.Make(t.Lit.Of(7L));
 

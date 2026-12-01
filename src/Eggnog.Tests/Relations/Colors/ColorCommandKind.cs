@@ -31,14 +31,12 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// Deletes a row of the table: the one at <see cref="ColorCommand.Arg"/> (modulo the count) among the context's
-        /// rows in rendered order, or a missing key when the table is empty. Refused, and checked to be, where the
-        /// engine's retraction rule does not allow it: in a context with live children, or in a child whose parent is
-        /// writable.
+        /// rows in rendered order, or a missing key when the table is empty.
         /// </summary>
         Delete,
 
         /// <summary>
-        /// Clears the table, with the same rule.
+        /// Clears the table.
         /// </summary>
         Clear,
 
@@ -54,7 +52,7 @@ namespace Eggnog.Relations.Tests
         Saturate,
 
         /// <summary>
-        /// Creates a child of the context: <see cref="ColorCommand.Result"/> is its context slot.
+        /// Creates a child of the context, which is frozen: <see cref="ColorCommand.Result"/> is its context slot.
         /// </summary>
         Child,
 

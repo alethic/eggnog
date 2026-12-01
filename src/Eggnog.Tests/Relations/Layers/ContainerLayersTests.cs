@@ -95,6 +95,7 @@ namespace Eggnog.Relations.Tests
             var b = root.NewId();
             var x = Intern(root, new VecContainer(a));
             var y = Intern(root, new VecContainer(a, a));
+            root.Freeze();
             var child = root.CreateChild();
             var local = child.NewId();
             child.ContainerLayers!.Place(env, new VecContainer(b), x);
@@ -143,8 +144,10 @@ namespace Eggnog.Relations.Tests
             var b = root.NewId();
             var x = Intern(root, new VecContainer(a));
             var y = Intern(root, new VecContainer(b));
+            root.Freeze();
             var middle = root.CreateChild();
             middle.ContainerLayers!.Place(env, new VecContainer(a, b), x);
+            middle.Freeze();
             var leaf = middle.CreateChild();
 
             var middleView = ContainerView.Of(middle.Database);
@@ -178,6 +181,7 @@ namespace Eggnog.Relations.Tests
             var a = root.NewId();
             var b = root.NewId();
             var x = Intern(root, new VecContainer(a));
+            root.Freeze();
             var child = root.CreateChild();
             var layers = child.ContainerLayers!;
             layers.Place(env, new VecContainer(b), x);
@@ -218,6 +222,7 @@ namespace Eggnog.Relations.Tests
             var b = root.NewId();
             var x = Intern(root, new VecContainer(a));
             var y = Intern(root, new VecContainer(a, a));
+            root.Freeze();
             var child = root.CreateChild();
             var layers = child.ContainerLayers!;
             layers.Place(env, new VecContainer(b), x);
@@ -242,20 +247,23 @@ namespace Eggnog.Relations.Tests
             var b = root.NewId();
             var x = Intern(root, new VecContainer(a));
             var y = Intern(root, new VecContainer(b));
+            root.Freeze();
             var middle = root.CreateChild();
-            middle.ContainerLayers!.Place(env, new VecContainer(a, b), x);
+            middle.ContainerLayers!.Place(env, new VecContainer(b, b), middle.NewId());
+            middle.Freeze();
             var leaf = middle.CreateChild();
+            leaf.ContainerLayers!.Place(env, new VecContainer(a, b), x);
             var view = ContainerView.Of(leaf.Database);
 
-            // The middle is writable, so its layer is read under its shard locks; with them held elsewhere, a read of y
-            // through the leaf still completes, since the middle's layer does not own y and is not touched, while a
-            // read of x, which it owns, waits for them.
-            var (holder, release) = Hold(middle.ContainerLayers.LayerOf(env)!.Own.ShardLocks);
+            // The leaf is writable, so its layer is read under its shard locks; with them held elsewhere, a read of y
+            // through the leaf still completes, since neither the leaf's layer nor the middle's owns y and neither is
+            // touched, while a read of x, which the leaf owns, waits for them.
+            var (holder, release) = Hold(leaf.ContainerLayers.LayerOf(env)!.Own.ShardLocks);
             Task<VecContainer?> owned;
             try
             {
                 var skipped = Task.Run(() => ById(view, env, y));
-                Assert.True(skipped.Wait(Patience), "a read by an id the middle cannot own touched its layer");
+                Assert.True(skipped.Wait(Patience), "a read by an id the leaf cannot own touched its layer");
                 Assert.Equal(new VecContainer(b), skipped.Result);
 
                 owned = Task.Run(() => ById(view, env, x));
@@ -395,6 +403,7 @@ namespace Eggnog.Relations.Tests
             var root = store.Root;
             var a = root.NewId();
             var x = Intern(root, new VecContainer(a));
+            root.Freeze();
             var child = root.CreateChild();
             child.ContainerLayers!.Place(env, new VecContainer(a, a), child.NewId());
             child.CheckInvariants();
@@ -414,6 +423,7 @@ namespace Eggnog.Relations.Tests
             var root = store.Root;
             var a = root.NewId();
             var x = Intern(root, new VecContainer(a));
+            root.Freeze();
             var plain = root.CreateChild();
             var holder = root.CreateChild();
             holder.ContainerLayers!.Place(env, new VecContainer(a, a), x);
@@ -462,9 +472,9 @@ namespace Eggnog.Relations.Tests
         /// A child's rule tasks interning equal containers at once, as a parallel run's actions do
         /// (<see cref="ContainerLayers.GetOrInsert{TContainer}"/>): each content gets one id, local to the child, from
         /// every thread, its own layer holds each once, and the layer's ids are minted only for contents that won, so
-        /// the child's layer and its invariants are as a serial run's would leave them. The child is one of a writable
-        /// root that runs in parallel, so its layer's own environment has several shards; the threads start together
-        /// and run to completion, so nothing waits on a bound.
+        /// the child's layer and its invariants are as a serial run's would leave them. The child runs in parallel (its
+        /// options say so), so its layer's own environment has several shards; the threads start together and run to
+        /// completion, so nothing waits on a bound.
         /// </summary>
         [Fact]
         public void EqualContainersInternedAtOnceInOneChildGetOneId()
@@ -478,7 +488,8 @@ namespace Eggnog.Relations.Tests
             for (var i = 0; i < elements.Length; i++)
                 elements[i] = root.NewId();
 
-            var child = root.CreateChild();
+            root.Freeze();
+            var child = root.CreateChild(new ContextOptions { Parallelism = new ParallelHeuristics(4) });
             var layers = child.ContainerLayers!;
             const int Threads = 8;
             var ids = new uint[Threads][];

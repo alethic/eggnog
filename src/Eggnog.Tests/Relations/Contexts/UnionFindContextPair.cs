@@ -85,11 +85,6 @@ namespace Eggnog.Relations.Tests
         public bool IsFrozen => Reference.IsFrozen;
 
         /// <summary>
-        /// Gets whether every ancestor is frozen, so the pair may be frozen.
-        /// </summary>
-        public bool CanFreeze => IsFrozen == false && (Parent is null || Parent.IsFrozen);
-
-        /// <summary>
         /// Gets the ids visible in the pair: minted in it or an ancestor.
         /// </summary>
         public uint[] VisibleIds() => Reference.VisibleIds();
@@ -126,7 +121,7 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Creates a child in both.
+        /// Creates a child in both; the pair must be frozen.
         /// </summary>
         /// <returns>The child.</returns>
         public UnionFindContextPair CreateChild()

@@ -36,8 +36,8 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A root with ids 0..9 and the unions 1 → 0 and, after the child exists, 7 → 0; a child, rebuilt clean, that
-        /// merged {2, 3} and {4, 5, 6}.
+        /// A frozen root with ids 0..9 and the unions 1 → 0 and 7 → 0; a child, rebuilt clean, that merged {2, 3} and
+        /// {4, 5, 6}.
         /// </summary>
         static (Store Store, Context Root, Context Child, uint[] Ids) Setup()
         {
@@ -45,11 +45,12 @@ namespace Eggnog.Relations.Tests
             var root = store.Root;
             var ids = Enumerable.Range(0, 10).Select(_ => root.NewId()).ToArray();
             root.Union(ids[1], ids[0]);
+            root.Union(ids[7], ids[0]);
+            root.Freeze();
             var child = root.CreateChild();
             child.Union(ids[3], ids[2]);
             child.Union(ids[5], ids[4]);
             child.Union(ids[6], ids[5]);
-            root.Union(ids[7], ids[0]);
             child.Rebuild();
             root.CheckInvariants();
             child.CheckInvariants();
@@ -57,21 +58,20 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A clean chain of three contexts passes, writable and frozen.
+        /// A clean chain of three contexts passes: the frozen root, the child frozen in turn, and a writable
+        /// grandchild.
         /// </summary>
         [Fact]
         public void ACleanChainPasses()
         {
             var (_, root, child, ids) = Setup();
+            child.Freeze();
+            child.CheckInvariants();
             var grandchild = child.CreateChild();
             grandchild.Union(ids[2], ids[4]);
             grandchild.Rebuild();
             grandchild.CheckInvariants();
-            root.Freeze();
-            child.Freeze();
             child.CheckInvariants();
-            grandchild.Rebuild();
-            grandchild.CheckInvariants();
             root.CheckInvariants();
         }
 
@@ -81,8 +81,8 @@ namespace Eggnog.Relations.Tests
         [Fact]
         public void TheCheckerNeedsACleanContext()
         {
-            var (_, root, child, ids) = Setup();
-            root.Union(ids[8], ids[9]);
+            var (_, _, child, ids) = Setup();
+            child.Union(ids[8], ids[9]);
             Assert.Contains("clean", Assert.Throws<InvalidOperationException>(() => child.CheckInvariants()).Message);
         }
 
@@ -155,28 +155,21 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A cursor into the parent's displaced ids past their count is reported.
-        /// </summary>
-        [Fact]
-        public void ACursorOutOfBoundsIsReported()
-        {
-            var (_, _, child, _) = Setup();
-            SetField(child, "parentDisplacedAtCreation", child.Parent!.DisplacedCount + 1);
-            Assert.True(child.IsClean);
-            AssertViolation(child, "cursor bounds:");
-        }
-
-        /// <summary>
         /// An id local to a context that an ancestor's overlay holds is reported.
         /// </summary>
         [Fact]
         public void ALocalIdInAnAncestorIsReported()
         {
-            // The child's overlay is made to hold an id local to the grandchild.
+            // The frozen child's overlay is made to hold an id local to the grandchild, its frozen flag lifted for the
+            // union and set again.
             var (_, _, child, ids) = Setup();
+            child.Freeze();
             var grandchild = child.CreateChild();
             var local = grandchild.NewId();
-            Assert.True(child.Overlay!.Union(ids[8], local, out _, out _));
+            var overlay = child.Overlay!;
+            SetField(overlay, "frozen", false);
+            Assert.True(overlay.Union(ids[8], local, out _, out _));
+            SetField(overlay, "frozen", true);
             Assert.True(grandchild.IsClean);
             AssertViolation(grandchild, "local ids:");
         }
@@ -199,8 +192,7 @@ namespace Eggnog.Relations.Tests
         [Fact]
         public void AFlattenedMapThatDisagreesWithTheChainIsReported()
         {
-            var (_, root, child, _) = Setup();
-            root.Freeze();
+            var (_, _, child, _) = Setup();
             child.Freeze();
             child.CheckInvariants();
             SetField(child, "flattened", null);
@@ -208,21 +200,21 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A descendant gate whose count disagrees with the live descendants is reported, at a writable and at a frozen
-        /// root.
+        /// A descendant gate whose count disagrees with the live descendants is reported, at a writable root, which has
+        /// none, and at a frozen root with a live child.
         /// </summary>
         [Fact]
         public void AGateThatMiscountsIsReported()
         {
-            var (_, root, _, _) = Setup();
-            root.Gate.Enter();
-            AssertViolation(root, "gate:");
-            root.Gate.Exit();
-            root.CheckInvariants();
+            var writable = new Store().Root;
+            writable.Gate.Enter();
+            AssertViolation(writable, "gate:");
+            writable.Gate.Exit();
+            writable.CheckInvariants();
 
             // A frozen context is checked without its domain; with no creation or disposal under way the gate is still
             // compared, so a miscount is still reported.
-            root.Freeze();
+            var (_, root, _, _) = Setup();
             root.Gate.Enter();
             AssertViolation(root, "gate:");
             root.Gate.Exit();
@@ -238,7 +230,6 @@ namespace Eggnog.Relations.Tests
         public void AGateIsNotComparedWhileAChangeIsUnderWay()
         {
             var (_, root, _, _) = Setup();
-            root.Freeze();
             root.Gate.BeginChange();
             root.Gate.Enter();
             root.CheckInvariants();
@@ -258,7 +249,6 @@ namespace Eggnog.Relations.Tests
         public void ChangesOnAnotherThreadDuringTheCheckAreNotReported()
         {
             var (_, root, _, _) = Setup();
-            root.Freeze();
             var stop = 0;
             var changer = new Thread(() =>
             {
@@ -296,7 +286,6 @@ namespace Eggnog.Relations.Tests
         public void AChangeThatBeginsDuringTheWalkIsNotReported()
         {
             var (_, root, _, _) = Setup();
-            root.Freeze();
             root.CheckInvariants();
             var children = Field<object>(root, "children");
             Exception? error = null;

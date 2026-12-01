@@ -9,8 +9,8 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// The context differential over long programs: 5000-step random programs, retractions included, compared with the
-    /// naive reference at every check. Long enough that layers fill, hidden sets turn into bitsets, catch-ups and the
-    /// rebuild's hide-and-copy step copy repeatedly, and children come and go many times.
+    /// naive reference at every check. Long enough that the rebuild's hide-and-copy step copies repeatedly, and
+    /// children come and go many times.
     /// </summary>
     public class LongContextProgramTests
     {
@@ -29,8 +29,7 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// One 5000-step program: the engine agrees with the reference at every check and at the end; no copy is ever
-        /// re-stamped, since every writer stamps rows with its state's timestamp.
+        /// One 5000-step program: the engine agrees with the reference at every check and at the end.
         /// </summary>
         [Theory]
         [MemberData(nameof(Seeds))]
@@ -52,18 +51,14 @@ namespace Eggnog.Relations.Tests
                         root.Check();
                     }
 
-                    var writable = live.Where(p => p.IsFrozen == false).ToList();
-                    if (writable.Count == 0)
+                    if (ContextDifferentialTests.PickWritable(random, live) is not { } pair)
                         break;
 
-                    ContextDifferentialTests.Step(random, writable[random.Next(writable.Count)], live, allowChildren: true, retractions: true);
+                    ContextDifferentialTests.Step(random, pair, live, allowChildren: true, retractions: true);
                 }
 
                 foreach (var pair in live)
-                {
                     pair.Check();
-                    Assert.Equal(0, pair.Engine.Tables?.Statistics.RestampedCopies ?? 0);
-                }
             }
             catch (Exception e)
             {

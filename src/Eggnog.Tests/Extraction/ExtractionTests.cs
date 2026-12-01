@@ -288,7 +288,7 @@ namespace Eggnog.Tests.Extraction
 
         /// <summary>
         /// An extractor of the root keeps working across root writes it does not read, and the root's
-        /// <see cref="Scope.Version"/> moves only with those writes: the root has no ancestor to catch up with.
+        /// <see cref="Scope.Version"/> moves only with those writes, not with an extraction.
         /// </summary>
         [Fact]
         public void TheRootsExtractorSurvivesWritesItDoesNotRead()

@@ -25,13 +25,6 @@ namespace Eggnog.Tests.Values
         public bool ReadsOnly => Op is ContainerProgramOp.Extract or ContainerProgramOp.CheckVectors
             or ContainerProgramOp.CheckConstantVector or ContainerProgramOp.GetL or ContainerProgramOp.Query;
 
-        /// <summary>
-        /// Gets whether the operation reads the scope's own facts to decide what it writes, so it runs only in a scope
-        /// without live children: the replay merges a scope's chain into one root, where the operation would also see
-        /// the facts of the scope's descendants.
-        /// </summary>
-        public bool LeafOnly => Op is ContainerProgramOp.Run or ContainerProgramOp.Saturate or ContainerProgramOp.HostVectorUnion;
-
         /// <inheritdoc />
         public override string ToString() => Kind switch
         {

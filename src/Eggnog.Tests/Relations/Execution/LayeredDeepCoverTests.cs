@@ -13,8 +13,8 @@ namespace Eggnog.Relations.Tests
     /// Free Join covers whose rows lie in layers past the 255 a frame entry's layer byte holds, which only a chain that
     /// deep has: each row's frame refines the cover to a node of that row instead, and the cover's rows are scanned,
     /// with the rows its layers hide and its probes, as a shallow layer's are. Both run at the bottom of a chain 300
-    /// below the root, whose view of <c>f</c> holds rows of the root and of two levels past 255, one of which hides the
-    /// root's row of a key it rewrote.
+    /// below the root, each level frozen before the next is made, whose view of <c>f</c> holds rows of the root and of
+    /// two levels past 255, one of which hides the root's row of a key it rewrote.
     /// </summary>
     public class LayeredDeepCoverTests
     {
@@ -22,11 +22,11 @@ namespace Eggnog.Relations.Tests
         const int Depth = 300;
 
         /// <summary>
-        /// A chain <see cref="Depth"/> below the root, whose view of <c>f(k) → v</c> holds the root's <c>f(a) = 1</c>
-        /// (hidden: level 280 wrote <c>f(a) = 5</c>), the root's <c>f(b) = 2</c> and <c>f(c) = 3</c>, level 280's
-        /// <c>f(a) = 5</c> and level 300's <c>f(d) = 4</c>; and <c>q(k)</c> holding <c>b</c> at the root, <c>a</c> at level
-        /// 270 and <c>d</c> at level 300. Returns the rows the bottom sees of <c>f</c>, as "k,v", and its keys in
-        /// <c>q</c>.
+        /// A chain <see cref="Depth"/> below the root, each level frozen before the next is made, whose view of
+        /// <c>f(k) → v</c> holds the root's <c>f(a) = 1</c> (hidden: level 280 wrote <c>f(a) = 5</c>), the root's
+        /// <c>f(b) = 2</c> and <c>f(c) = 3</c>, level 280's <c>f(a) = 5</c> and level 300's <c>f(d) = 4</c>; and
+        /// <c>q(k)</c> holding <c>b</c> at the root, <c>a</c> at level 270 and <c>d</c> at level 300. Returns the rows
+        /// the bottom sees of <c>f</c>, as "k,v", and its keys in <c>q</c>.
         /// </summary>
         static (Store Store, TableId F, TableId Q, List<Context> Chain, string[] Visible, uint[] Marked) Setup()
         {
@@ -45,6 +45,7 @@ namespace Eggnog.Relations.Tests
             var chain = new List<Context> { root };
             for (var level = 1; level <= Depth; level++)
             {
+                chain[^1].Freeze();
                 var child = chain[^1].CreateChild();
                 chain.Add(child);
                 if (level == 270)

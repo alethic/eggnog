@@ -218,13 +218,9 @@ namespace Eggnog.Tests.Values
 
         [Theory]
         [InlineData(false, "child")]
-        [InlineData(false, "writable child")]
         [InlineData(false, "grandchild")]
-        [InlineData(false, "writable grandchild")]
         [InlineData(true, "child")]
-        [InlineData(true, "writable child")]
         [InlineData(true, "grandchild")]
-        [InlineData(true, "writable grandchild")]
         public void AFailedRunBelowTheRootKeepsTheRowAtTheKeyOfASetChangedInPlace(bool atRoot, string scope)
         {
             // (function h2 (S SS) i64 :no-merge) (Z) (W) (push) (set (h2 (B) (set-of (A))) 2)
@@ -249,15 +245,11 @@ namespace Eggnog.Tests.Values
             if (atRoot)
                 root.Assume(h2.Of(z.Of(), Of(a.Of())).Is(1L));
 
-            if (scope is "child" or "grandchild" or "writable grandchild")
-                root.Freeze();
-
+            root.Freeze();
             var s = root.CreateChild();
-            if (scope is "grandchild" or "writable grandchild")
+            if (scope == "grandchild")
             {
-                if (scope == "grandchild")
-                    s.Freeze();
-
+                s.Freeze();
                 s = s.CreateChild();
             }
 

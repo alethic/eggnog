@@ -9,15 +9,24 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// The union-find context differential: random programs of id mints, unions, rebuilds, child creation (three deep),
-    /// random freezes and disposal, with ancestors changing after their children exist, run on the engine and on an
-    /// oracle at once (<see cref="UnionFindContextPair"/>): the naive <see cref="ReferenceUnionFindContext"/>, for
-    /// exact canonical ids, the merges a child made over its parent's ids, <see cref="Context.IsLocalId"/>, journal
-    /// completeness and own displacements. The engine's invariant checker runs at every check.
+    /// random freezes and disposal, run on the engine and on an oracle at once (<see cref="UnionFindContextPair"/>):
+    /// the naive <see cref="ReferenceUnionFindContext"/>, for exact canonical ids, the merges a child made over its
+    /// parent's ids, <see cref="Context.IsLocalId"/>, journal completeness and own displacements. The engine's
+    /// invariant checker runs at every check.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Only a frozen context has children: a step that makes a child of a writable context freezes it first, so a
+    /// context is written only until its first child, and every child starts as a copy of a parent that no longer
+    /// changes. A step lands on any live context, frozen ones included, which make children, rebuild and check but
+    /// write nothing; the programs run 300 steps (1200 for the long ones) so that their writable contexts still union
+    /// often.
+    /// </para>
+    /// <para>
     /// Environment variables: <c>EGGNOG_CONTEXT_SEEDS</c> sets the number of seeds (400 by default);
     /// <c>EGGNOG_CONTEXT_SOAK</c> runs <see cref="Soak"/> for at least that many steps (from
     /// <c>EGGNOG_CONTEXT_SEED_BASE</c>, or a random base).
+    /// </para>
     /// </remarks>
     public class UnionFindContextDifferentialTests
     {
@@ -36,42 +45,37 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Random programs of 150 steps agree with the reference at every check.
+        /// Random programs of 300 steps agree with the reference at every check.
         /// </summary>
         [Theory]
         [MemberData(nameof(Seeds))]
         public void RandomProgramsAgree(int seed)
         {
-            Run(seed, 150);
+            Run(seed, 300);
         }
 
         /// <summary>
-        /// Longer programs, where classes grow large, re-keying cascades through three levels, and frozen chains are
-        /// flattened on top of each other.
+        /// Longer programs, where classes grow large and frozen chains are flattened on top of each other.
         /// </summary>
         [Fact]
         public void LongProgramsAgree()
         {
             var coverage = new long[Coverage];
             for (var seed = 0; seed < 40; seed++)
-                Run(100_000 + seed, 600, coverage);
+                Run(100_000 + seed, 1200, coverage);
 
-            // The programs exercise what they are meant to: imports, re-keyed canonicals, own unions and frozen
-            // children.
-            Assert.True(coverage[0] > 0, "no context imported a parent displacement");
-            Assert.True(coverage[1] > 0, "no context re-keyed a merged class");
-            Assert.True(coverage[2] > 0, "no context made a union of its own");
-            Assert.True(coverage[3] > 0, "no child was frozen");
+            // The programs exercise what they are meant to: own unions and frozen children.
+            Assert.True(coverage[0] > 0, "no context made a union of its own");
+            Assert.True(coverage[1] > 0, "no child was frozen");
         }
 
         /// <summary>
-        /// The number of coverage counters <see cref="Run"/> accumulates: imported displacements, re-keyed members, own
-        /// unions in children, and frozen children.
+        /// The number of coverage counters <see cref="Run"/> accumulates: own unions in children, and frozen children.
         /// </summary>
-        const int Coverage = 4;
+        const int Coverage = 2;
 
         /// <summary>
-        /// A soak: programs of 600 steps from consecutive seeds until <c>EGGNOG_CONTEXT_SOAK</c> steps have run.
+        /// A soak: programs of 1200 steps from consecutive seeds until <c>EGGNOG_CONTEXT_SOAK</c> steps have run.
         /// </summary>
         [Fact]
         public void Soak()
@@ -83,7 +87,7 @@ namespace Eggnog.Relations.Tests
             var run = 0L;
             while (run < steps)
             {
-                run += Run(seed, 600);
+                run += Run(seed, 1200);
                 seed++;
             }
 
@@ -137,16 +141,13 @@ namespace Eggnog.Relations.Tests
             if (coverage is null || pair.Parent is null)
                 return;
 
-            var stats = pair.Engine.UnionFindStatistics;
-            coverage[0] += stats.ImportedDisplacements;
-            coverage[1] += stats.RekeyedMembers;
-            coverage[2] += stats.OwnUnions;
-            coverage[3] += pair.IsFrozen ? 1 : 0;
+            coverage[0] += pair.Engine.UnionFindStatistics.OwnUnions;
+            coverage[1] += pair.IsFrozen ? 1 : 0;
         }
 
         /// <summary>
-        /// One random step of <paramref name="pair"/>: a mint, a union, a child, a rebuild, a freeze, a check of every
-        /// live pair, or the disposal of a leaf.
+        /// One random step of <paramref name="pair"/>: a mint, a union, a child (of the pair, frozen first when it is
+        /// writable), a rebuild, a freeze, a check of every live pair, or the disposal of a leaf.
         /// </summary>
         static void Step(Random random, UnionFindContextPair pair, List<UnionFindContextPair> live, Dictionary<uint, ReferenceUnionFindContext> minted, long[]? coverage)
         {
@@ -168,13 +169,19 @@ namespace Eggnog.Relations.Tests
                     break;
                 case < 60:
                     if (pair.Depth < 3 && live.Count < 8)
+                    {
+                        if (pair.IsFrozen == false)
+                            pair.Freeze();
+
                         live.Add(pair.CreateChild());
+                    }
+
                     break;
                 case < 72:
                     pair.Rebuild();
                     break;
                 case < 76:
-                    if (pair.CanFreeze && random.Next(3) == 0)
+                    if (pair.IsFrozen == false && random.Next(3) == 0)
                         pair.Freeze();
                     break;
                 case < 92:

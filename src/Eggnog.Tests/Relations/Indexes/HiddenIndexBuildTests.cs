@@ -301,6 +301,7 @@ namespace Eggnog.Relations.Tests
             for (var k = 1u; k <= 40; k++)
                 LayeredTestUtil.Insert(store.Root, f, k, k, 0);
 
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             foreach (var k in new uint[] { 3, 7, 8, 21, 40 })
                 LayeredTestUtil.Insert(child, f, k, 100 + k, 0);
@@ -326,14 +327,6 @@ namespace Eggnog.Relations.Tests
             var perSubsetTuple = TupleIndex.BuildForSubset(table, all.AsRef(), Ids(0, 1), rootLayer.Hidden);
             AssertExactly(ByTuple(visible, [0, 1]), Entries(perSubsetTuple), "per-subset tuple index");
             perSubsetTuple.Dispose();
-
-            // An incremental refresh after the root appends stays hidden-agnostic too.
-            for (var k = 41u; k <= 45; k++)
-                LayeredTestUtil.Insert(store.Root, f, k, k, 0);
-
-            var grown = Visible(table, table.All().AsRef(), new HashSet<int>());
-            AssertExactly(ByValue(grown, [0]), Entries(rootLayer.Info.GetColumnIndex(C(0)).Data), "refreshed catalog column index");
-            Assert.True(hiddenRows.All(r => rootLayer.Info.GetColumnIndex(C(0)).Data.TryGetSubset(table.Rows.Data[r * table.Arity], out var rows) && ToArray(rows).Contains(r)));
 
             // The child's own layer's catalog lists its own rows.
             var own = view.Layers[1]!;

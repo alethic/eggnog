@@ -9,8 +9,8 @@ namespace Eggnog.Tests.Extraction
 
     /// <summary>
     /// Extraction over a scope's context: a child's extraction sees inherited and own rows and the child's equalities.
-    /// A change in a writable ancestor that the extractor reads makes a child's extractor stale; a query in the child,
-    /// or an ancestor's write the extractor does not read, does not.
+    /// A query in the child or its parent, a run that changes nothing, and writes that hold already leave a child's
+    /// extractor usable.
     /// </summary>
     public sealed class ContextExtractionTests
     {
@@ -40,11 +40,12 @@ namespace Eggnog.Tests.Extraction
         }
 
         [Fact]
-        public void AParentChangeMakesAChildsExtractorStaleAndAQueryDoesNot()
+        public void AQueryOrAWriteThatChangesNothingLeavesAChildsExtractorUsable()
         {
             var t = new NodeTheory();
             var lits = t.Graph.DefineQuery("lits", q => q.When(t.Lit.Of(q.Var<long>("n")).Is(q.Var<Node>("x"))));
             var one = t.Root.Make(t.Lit.Of(1L));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             var extractor = child.CreateExtractor();
             Assert.Equal("(Lit 1)", extractor.Extract(one).ToString());
@@ -56,12 +57,6 @@ namespace Eggnog.Tests.Extraction
             child.Run(t.Rules);
             child.Assume(t.Lit.Of(1L).Is(one));
             Assert.Equal("(Lit 1)", extractor.Extract(one).ToString());
-
-            // A union in the writable parent changes what the child sees.
-            var b = t.Root.Make(t.B.Of());
-            t.Root.Union(one, b);
-            Assert.Contains("changed", Assert.Throws<InvalidOperationException>(() => extractor.Extract(one)).Message);
-            Assert.Equal("(B)", child.CreateExtractor().Extract(child.Find(one)).ToString());
         }
 
         [Fact]
@@ -86,55 +81,6 @@ namespace Eggnog.Tests.Extraction
 
             for (var i = 0; i < terms.Length; i++)
                 Assert.All(rendered, r => Assert.Equal($"(Wrap (Add (Lit {i}) (Lit {i + 1})))", r[i]));
-        }
-
-        /// <summary>
-        /// Reads, queries and writes that change nothing the extractor reads never invalidate it: an ancestor's write
-        /// of a relation the extractor does not read, caught up by the extraction itself, leaves the extractor of a
-        /// plain writable grandchild usable and its <see cref="Scope.Version"/> unchanged.
-        /// </summary>
-        [Fact]
-        public void AnAncestorWriteTheExtractorDoesNotReadLeavesAPlainChildsExtractorUsable()
-        {
-            var t = new NodeTheory();
-            var a = t.Root.Make(t.A.Of());
-            var b = t.Root.Make(t.B.Of());
-            var outer = t.Root.CreateChild();
-            var inner = outer.CreateChild();
-            inner.Union(a, b);
-            var extractor = inner.CreateExtractor();
-            var first = extractor.Extract(a).ToString();
-            var version = inner.Version;
-
-            outer.Assume(t.Tag.Of(a), t.Tag.Of(b));
-
-            Assert.Equal(first, extractor.Extract(a).ToString());
-            Assert.True(extractor.TryGetCost(b, out _));
-            Assert.Equal(version, inner.Version);
-            Assert.True(inner.Check(t.Tag.Of(b)));
-        }
-
-        /// <summary>
-        /// A write in a writable ancestor that changes what the extractor reads makes it stale, with
-        /// <see cref="InvalidOperationException"/> and no fault, whether or not the extraction caught the scope up.
-        /// </summary>
-        [Fact]
-        public void AnAncestorWriteTheExtractorReadsMakesAPlainChildsExtractorStale()
-        {
-            var t = new NodeTheory();
-            var a = t.Root.Make(t.A.Of());
-            var outer = t.Root.CreateChild();
-            var inner = outer.CreateChild();
-            var extractor = inner.CreateExtractor();
-            Assert.Equal("(A)", extractor.Extract(a).ToString());
-            var version = inner.Version;
-
-            outer.Make(t.Wrap.Of(a));
-
-            Assert.Throws<InvalidOperationException>(() => extractor.Extract(a));
-            Assert.False(inner.IsFaulted);
-            Assert.Equal(version, inner.Version);
-            Assert.Equal("(A)", inner.CreateExtractor().Extract(a).ToString());
         }
 
     }

@@ -181,7 +181,8 @@ namespace Eggnog.Tests.Graph
 
         /// <summary>
         /// Once the epochs have run out, no child is created, anywhere in the graph, and a live child's write throws;
-        /// nothing is faulted.
+        /// nothing is faulted. The child below the root is frozen, so that it may have children, and its own child
+        /// writes.
         /// </summary>
         [Fact]
         public void OnceTheEpochsRunOutTheGraphCreatesNoChild()
@@ -189,17 +190,21 @@ namespace Eggnog.Tests.Graph
             var t = new NodeTheory();
             t.Root.Freeze();
             var child = t.Root.CreateChild();
+            child.Freeze();
+            var grandchild = child.CreateChild();
             LeaveEpochs(t.Graph, 0);
 
             Assert.Throws<OverflowException>(() => t.Root.CreateChild());
             Assert.Throws<OverflowException>(() => child.CreateChild());
             Assert.Single(t.Root.Children);
-            Assert.Empty(child.Children);
-            Assert.Throws<OverflowException>(() => child.Assume(t.Num.Of(1)));
+            Assert.Single(child.Children);
+            Assert.Throws<OverflowException>(() => grandchild.Assume(t.Num.Of(1)));
+            Assert.False(grandchild.IsFaulted);
             Assert.False(child.IsFaulted);
             Assert.False(t.Root.IsFaulted);
             Assert.Equal(1, t.Graph.Usage.FractionUsed);
             Assert.Equal(t.Graph.Usage.EpochLimit, t.Graph.Usage.Epochs);
+            grandchild.Dispose();
             child.Dispose();
             Assert.Empty(t.Root.Children);
         }
@@ -279,9 +284,10 @@ namespace Eggnog.Tests.Graph
         }
 
         /// <summary>
-        /// A read of a writable scope that must catch up takes an epoch: once the epochs are out, <c>Check</c>,
-        /// <c>TryGet</c>, <c>AreEqual</c>, <c>CountRows</c> and <c>Freeze</c> throw <see cref="OverflowException"/>,
-        /// unfaulted, on a scope whose own rebuild ran out before its first pass, and the scope is disposed as any other.
+        /// A read of a writable scope that must first finish a rebuild of its own takes an epoch: once the epochs are
+        /// out, <c>Check</c>, <c>TryGet</c>, <c>AreEqual</c>, <c>CountRows</c> and <c>Freeze</c> throw
+        /// <see cref="OverflowException"/>, unfaulted, on a scope whose own rebuild ran out before its first pass, and
+        /// the scope is disposed as any other.
         /// </summary>
         [Fact]
         public void AReadOfAScopeLeftUnrebuiltThrowsOverflowUnfaulted()
@@ -308,8 +314,8 @@ namespace Eggnog.Tests.Graph
 
         /// <summary>
         /// A union at the root whose rebuild runs out of epochs before its first pass leaves the root behind its own
-        /// write: its reads, whose catch-up is that rebuild, throw <see cref="OverflowException"/>, and the root is not
-        /// faulted.
+        /// write: its reads, which would finish that rebuild first, throw <see cref="OverflowException"/>, and the
+        /// root is not faulted.
         /// </summary>
         [Fact]
         public void ARootReadAfterItsRebuildRanOutThrowsOverflowUnfaulted()
@@ -324,26 +330,6 @@ namespace Eggnog.Tests.Graph
             Assert.Throws<OverflowException>(() => t.Root.Check(t.Tag.Of(t.B.Of())));
             Assert.Throws<OverflowException>(() => t.Root.AreEqual(a, b));
             Assert.Throws<OverflowException>(() => t.Root.CountRows(t.Tag));
-            Assert.False(t.Root.IsFaulted);
-        }
-
-        /// <summary>
-        /// A child of a writable root reads what the root wrote only after catching up, which takes an epoch: once the
-        /// epochs are out, the child's reads throw <see cref="OverflowException"/>, unfaulted, while the root, clean,
-        /// still reads.
-        /// </summary>
-        [Fact]
-        public void AChildThatMustCatchUpWithItsParentThrowsOverflowOnRead()
-        {
-            var t = new NodeTheory();
-            using var child = t.Root.CreateChild();
-            LeaveEpochs(t.Graph, 1);
-            t.Root.Assume(t.Num.Of(1));
-
-            Assert.True(t.Root.Check(t.Num.Of(1)));
-            Assert.Throws<OverflowException>(() => child.Check(t.Num.Of(1)));
-            Assert.Throws<OverflowException>(() => child.CountRows(t.Num));
-            Assert.False(child.IsFaulted);
             Assert.False(t.Root.IsFaulted);
         }
 

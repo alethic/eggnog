@@ -29,12 +29,12 @@ namespace Eggnog.Relations.Tests
             g.Assert(g.Root, g.Edge, a, b);
             g.Root.RunRules(rule);
             g.Root.CheckInvariants();
+            g.Root.Freeze();
+            g.Root.CheckInvariants();
             using var writable = g.Root.CreateChild();
             writable.RunRules(rule);
             writable.CheckInvariants();
             writable.Dispose();
-            g.Root.Freeze();
-            g.Root.CheckInvariants();
             using var child = g.Root.CreateChild();
             g.Assert(child, g.Edge, b, a);
             child.RunRules(rule);
@@ -103,12 +103,13 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The tree: a storage child created under a bridge context without a bridge context of its own.
+        /// The tree: a storage child created under a frozen bridge context without a bridge context of its own.
         /// </summary>
         [Fact]
         public void AChildOutsideTheBridgeIsReported()
         {
             var g = new ContextGraph();
+            g.Root.Freeze();
             var stray = g.Root.Context.CreateChild();
             var error = Assert.Throws<ContextInvariantException>(() => g.Root.CheckInvariants());
             Assert.Contains(error.Violations, v => v.StartsWith("tree:"));
@@ -124,6 +125,7 @@ namespace Eggnog.Relations.Tests
         public void StorageViolationsAreReported()
         {
             var g = new ContextGraph();
+            g.Root.Freeze();
             using var child = g.Root.CreateChild();
             g.Root.Context.Gate.Enter();
             try

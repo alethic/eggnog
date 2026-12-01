@@ -190,6 +190,7 @@ namespace Eggnog.Tests.Definitions
         {
             var t = new NodeTheory();
             var wide = t.Graph.DefineRelationN("wide", new[] { typeof(Node), typeof(long), typeof(long), typeof(long), typeof(long) });
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             var local = child.Make(t.A.Of());
 

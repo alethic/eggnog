@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 
-using Xunit;
-
 namespace Eggnog.Relations.Tests
 {
 
@@ -15,18 +13,18 @@ namespace Eggnog.Relations.Tests
     /// <para>
     /// Rows are logical (keys, then the output); the facade appends the engine's timestamp, the write batch's epoch.
     /// Every write canonicalizes its id cells first: through the context's find (<see cref="Context.UnionFind"/>),
-    /// inside the batch, where the context has caught up with its parent but may still have unions of its own to
-    /// rebuild over, so its public <see cref="Context.Find"/>, which requires a clean context, cannot be used there. A
-    /// child canonicalizes again at the merge; at the root this is what keeps the program's raw writes canonical, as
-    /// egglog's callers keep theirs.
+    /// inside the batch, where the context may still have unions of its own to rebuild over, so its public
+    /// <see cref="Context.Find"/>, which requires a clean context, cannot be used there. A child canonicalizes again at
+    /// the merge; at the root this is what keeps the program's raw writes canonical, as egglog's callers keep theirs.
     /// </para>
     /// <para>
     /// A get-or-add predicts the row
     /// (<see cref="ExecutionState.PredictRow(TableId, ReadOnlySpan{uint}, ReadOnlySpan{MergeVal}, Span{uint})"/>):
     /// before a rebuild a lookup may miss a row whose key is stale and mint a new class, which the rebuild then merges,
     /// so the answer is late rather than wrong. A retraction rebuilds first and deletes the row with the key made
-    /// canonical, so it applies to the closed view (<see cref="ReferenceContextView.Delete"/>). <see cref="Rebuild"/>
-    /// also runs the engine's invariant checker.
+    /// canonical, so it applies to the closed view (<see cref="ReferenceContextView.Delete"/>); a writable context
+    /// may always retract, since it has no children and its parent, if any, is frozen. <see cref="Rebuild"/> also runs
+    /// the engine's invariant checker.
     /// </para>
     /// </remarks>
     sealed class ContextFacade
@@ -61,12 +59,6 @@ namespace Eggnog.Relations.Tests
         /// Gets the store's clock: rows written afterwards carry a timestamp at least this large.
         /// </summary>
         public uint Clock => Context.Store.ReadClock();
-
-        /// <summary>
-        /// Gets whether the context may retract rows of a shared table: no live descendant, and the root or a child of
-        /// a frozen parent.
-        /// </summary>
-        public bool CanRetract => Context.Gate.HasLiveDescendants == false && (Context.IsRoot || Context.Parent!.IsFrozen);
 
         /// <summary>
         /// Mints an id.
@@ -124,7 +116,7 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// Retracts the row with key <paramref name="key"/>: rebuilds, then deletes the row with the key made
-        /// canonical. The caller has checked <see cref="CanRetract"/>.
+        /// canonical.
         /// </summary>
         /// <returns>The canonical key deleted.</returns>
         public uint[] Delete(LogicalTable table, ReadOnlySpan<ulong> key)
@@ -144,23 +136,7 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Asserts that a retraction from <paramref name="table"/> is refused without changing anything: a staged
-        /// removal and a clear both throw, and the context is not faulted.
-        /// </summary>
-        public void AssertRetractionRefused(LogicalTable table, ReadOnlySpan<ulong> key)
-        {
-            var cells = new uint[table.KeyCount];
-            for (var i = 0; i < cells.Length; i++)
-                cells[i] = checked((uint)key[i]);
-
-            var state = Context.Database.CreateExecutionState();
-            Assert.Throws<InvalidOperationException>(() => state.StageRemove(table.Id, cells));
-            Assert.Throws<InvalidOperationException>(() => Context.ClearTable(table.Id));
-            Assert.False(Context.IsFaulted);
-        }
-
-        /// <summary>
-        /// Clears <paramref name="table"/>; the caller has checked <see cref="CanRetract"/>.
+        /// Clears <paramref name="table"/>.
         /// </summary>
         public void Clear(LogicalTable table)
         {
@@ -263,7 +239,7 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// Rewrites the first <paramref name="count"/> cells of <paramref name="cells"/> that hold ids to their
-        /// canonical ids in the context (inside a write batch, after the context caught up with its parent).
+        /// canonical ids in the context (inside a write batch).
         /// </summary>
         void Canonicalize(LogicalTable table, uint[] cells, int count)
         {

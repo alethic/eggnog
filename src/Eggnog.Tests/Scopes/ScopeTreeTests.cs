@@ -10,8 +10,8 @@ namespace Eggnog.Tests.Scopes
 {
 
     /// <summary>
-    /// The scope tree: children, paths, freezing and per-scope parallelism; what a frozen scope refuses, and the
-    /// structural calls a run observer may not make.
+    /// The scope tree: children, paths, freezing and per-scope parallelism; that only a frozen scope has children, each
+    /// a thread domain of its own; what a frozen scope refuses, and the structural calls a run observer may not make.
     /// </summary>
     public sealed class ScopeTreeTests
     {
@@ -23,8 +23,10 @@ namespace Eggnog.Tests.Scopes
             Assert.Null(t.Root.Parent);
             Assert.False(t.Root.IsFrozen);
 
+            t.Root.Freeze();
             var outer = t.Root.CreateChild();
             var plain = t.Root.CreateChild();
+            outer.Freeze();
             var inner = outer.CreateChild();
 
             Assert.Same(t.Root, outer.Parent);
@@ -74,17 +76,15 @@ namespace Eggnog.Tests.Scopes
         }
 
         [Fact]
-        public void FreezingUnderAWritableParentThrows()
+        public void ASecondFreezeDoesNothingAndAChildOfAFrozenScopeFreezes()
         {
             var t = new ScopeTheory();
-            var child = t.Root.CreateChild();
-
-            Assert.Equal("A scope can be frozen only once its parent is", Assert.Throws<InvalidOperationException>(child.Freeze).Message);
-            Assert.False(child.IsFrozen);
-
             t.Root.Freeze();
             Assert.True(t.Root.IsFrozen);
             t.Root.Freeze();
+
+            var child = t.Root.CreateChild();
+            Assert.False(child.IsFrozen);
             child.Freeze();
             Assert.True(child.IsFrozen);
         }
@@ -106,12 +106,10 @@ namespace Eggnog.Tests.Scopes
         public void ScopeOptionsReachTheContext()
         {
             var t = new ScopeTheory(new EGraphOptions { DegreeOfParallelism = 2 });
-            var inherited = t.Root.CreateChild();
+            t.Root.Freeze();
             var own = t.Root.CreateChild(options: new ScopeOptions { DegreeOfParallelism = 3 });
-            Assert.Equal(2, inherited.Engine.Context.Parallelism.DegreeOfParallelism);
             Assert.Equal(3, own.Engine.Context.Parallelism.DegreeOfParallelism);
 
-            t.Root.Freeze();
             var serial = t.Root.CreateChild();
             var four = t.Root.CreateChild(options: new ScopeOptions { DegreeOfParallelism = 4 });
             Assert.Equal(1, serial.Engine.Context.Parallelism.DegreeOfParallelism);
@@ -126,27 +124,19 @@ namespace Eggnog.Tests.Scopes
         {
             var t = new ScopeTheory(new EGraphOptions { DegreeOfParallelism = 0 });
             Assert.Equal(Math.Max(1, Environment.ProcessorCount), t.Root.Engine.Context.Parallelism.DegreeOfParallelism);
-            Assert.Equal(Math.Max(1, Environment.ProcessorCount), t.Root.CreateChild().Engine.Context.Parallelism.DegreeOfParallelism);
             Assert.Throws<ArgumentOutOfRangeException>(() => new EGraph(new EGraphOptions { DegreeOfParallelism = -1 }));
         }
 
         [Fact]
-        public void ChildrenOfAFrozenScopeHaveTheirOwnDomainAndChildrenOfAWritableOneShareIt()
+        public void ChildrenOfAFrozenScopeHaveTheirOwnDomain()
         {
             var t = new ScopeTheory();
-            var writableChild = t.Root.CreateChild();
-            Assert.Same(t.Root.Guard, writableChild.Guard);
-
             t.Root.Freeze();
 
-            // Freezing gave the live child subtree its own domain; new children get their own too.
-            Assert.NotSame(t.Root.Guard, writableChild.Guard);
             var a = t.Root.CreateChild();
             var b = t.Root.CreateChild();
             Assert.NotSame(a.Guard, b.Guard);
-            Assert.NotSame(writableChild.Guard, a.Guard);
-            var grandchild = a.CreateChild();
-            Assert.Same(a.Guard, grandchild.Guard);
+            Assert.NotSame(t.Root.Guard, a.Guard);
 
             // Siblings under a frozen scope run on two threads at once.
             var threads = Support.DedicatedThreads.For(2, 2, i =>
@@ -168,18 +158,17 @@ namespace Eggnog.Tests.Scopes
             var t = new ScopeTheory();
             var all = t.Graph.DefineQuery("all", q => q.When(t.Fact.Of(q.Var<string>("x"))));
             t.Root.Assume(t.Fact.Of("a"));
-            var child = t.Root.CreateChild();
 
             Exception? refused = null;
-            child.ForEachMatch(all, _ =>
+            t.Root.ForEachMatch(all, _ =>
             {
                 refused = Record.Exception(t.Root.Freeze);
                 return true;
             });
 
-            Assert.IsType<InvalidOperationException>(refused);
+            Assert.Equal("Scope 'root' cannot be frozen from inside another call of its thread domain.",
+                Assert.IsType<InvalidOperationException>(refused).Message);
             Assert.False(t.Root.IsFrozen);
-            Assert.Same(t.Root.Guard, child.Guard);
         }
 
         /// <summary>
@@ -214,6 +203,7 @@ namespace Eggnog.Tests.Scopes
                 r.When(t.Fact.Of(x));
                 r.Then(t.Seen.Of(x));
             });
+            t.Root.Freeze();
             var scope = t.Root.CreateChild();
             scope.Assume(t.Fact.Of("a"));
 
@@ -231,9 +221,151 @@ namespace Eggnog.Tests.Scopes
                 },
             });
 
-            Assert.IsType<InvalidOperationException>(refused);
+            Assert.Equal("Not allowed inside a run observer", Assert.IsType<InvalidOperationException>(refused).Message);
             Assert.Empty(scope.Children);
         }
+
+        /// <summary>
+        /// A writable scope, the root or a child of a frozen root, refuses <c>CreateChild</c> before the call enters
+        /// it: it gains no child, here or in its engine context, its change stamp and the root's stay, and the call
+        /// takes no epoch. It stays usable, for a write and a run, and creates a child once it is frozen.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AWritableScopeRefusesCreateChildUntilItIsFrozen(bool atRoot)
+        {
+            var t = new ScopeTheory();
+            DefineSeen(t);
+            if (atRoot == false)
+                t.Root.Freeze();
+
+            var scope = atRoot ? t.Root : t.Root.CreateChild();
+            scope.Assume(t.Fact.Of("a"));
+            var version = scope.Version;
+            var rootVersion = t.Root.Version;
+            var epochs = t.Graph.Usage.Epochs;
+
+            var refused = Assert.Throws<InvalidOperationException>(() => scope.CreateChild());
+            Assert.Equal($"Scope '{scope.Path}' is writable; freeze it before creating a child of it.", refused.Message);
+            Assert.Empty(scope.Children);
+            Assert.Equal(0, scope.Engine.Context.Context.ChildCount);
+            Assert.Equal(version, scope.Version);
+            Assert.Equal(rootVersion, t.Root.Version);
+            Assert.Equal(epochs, t.Graph.Usage.Epochs);
+            Assert.False(scope.IsFrozen);
+            Assert.False(scope.IsFaulted);
+
+            scope.Assume(t.Fact.Of("b"));
+            scope.Run(t.Rules);
+            Assert.True(scope.Check(t.Seen.Of("a"), t.Seen.Of("b")));
+
+            scope.Freeze();
+            var child = scope.CreateChild();
+            Assert.Equal(new[] { child }, scope.Children);
+            Assert.Same(scope, child.Parent);
+            Assert.NotSame(scope.Guard, child.Guard);
+            Assert.True(child.Check(t.Seen.Of("b")));
+        }
+
+        /// <summary>
+        /// <c>CreateChild</c> on a writable scope makes the checks it makes on any scope before it refuses: a negative
+        /// degree of parallelism, a call from a filter or from a run observer, and a disposed scope each throw as they
+        /// would.
+        /// </summary>
+        [Fact]
+        public void CreateChildChecksItsArgumentsAndItsCallerBeforeItRefusesAWritableScope()
+        {
+            var t = new ScopeTheory();
+            Exception? fromFilter = null;
+            Exception? fromObserver = null;
+            t.Rules.DefineRule("filtered", r =>
+            {
+                var x = r.Var<string>("x");
+                r.When(t.Fact.Of(x));
+                r.Where(x, _ =>
+                {
+                    fromFilter ??= Record.Exception(() => t.Root.CreateChild());
+                    return true;
+                });
+                r.Then(t.Seen.Of(x));
+            });
+            t.Root.Assume(t.Fact.Of("a"));
+            t.Root.Run(t.Rules, new RunOptions { Observer = _ => fromObserver ??= Record.Exception(() => t.Root.CreateChild()) });
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => t.Root.CreateChild(new ScopeOptions { DegreeOfParallelism = -1 }));
+            Assert.Equal("Not allowed from a primitive, lattice, filter, cost function or scheduler", Assert.IsType<InvalidOperationException>(fromFilter).Message);
+            Assert.Equal("Not allowed inside a run observer", Assert.IsType<InvalidOperationException>(fromObserver).Message);
+            Assert.Empty(t.Root.Children);
+
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+            child.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => child.CreateChild());
+        }
+
+        /// <summary>
+        /// Two children of one frozen scope each have a thread domain of their own: while one thread is inside a call
+        /// of one child, another thread writes, runs and reads the other, and is refused a call into the first; then
+        /// the first thread runs its child too, and neither child sees the other's facts.
+        /// </summary>
+        [Fact]
+        public void TwoChildrenOfAFrozenScopeAreUsedOnTwoThreadsAtOnce()
+        {
+            var t = new ScopeTheory();
+            DefineSeen(t);
+            var facts = t.Graph.DefineQuery("facts", q => q.When(t.Fact.Of(q.Var<string>("x"))));
+            t.Root.Freeze();
+            var a = t.Root.CreateChild();
+            var b = t.Root.CreateChild();
+            Assert.NotSame(a.Guard, b.Guard);
+            Assert.NotSame(t.Root.Guard, a.Guard);
+            a.Assume(t.Fact.Of("a"));
+
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var other = DedicatedThread.Run(() =>
+            {
+                // The callback runs inside a call of a, so this thread holds a's domain until it is released.
+                a.ForEachMatch(facts, _ =>
+                {
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(30));
+                    return true;
+                });
+                a.Run(t.Rules);
+                return a.Check(t.Seen.Of("a"));
+            });
+
+            try
+            {
+                Assert.True(entered.Wait(TimeSpan.FromSeconds(30)));
+                b.Assume(t.Fact.Of("b"));
+                b.Run(t.Rules);
+                Assert.True(b.Check(t.Seen.Of("b")));
+                Assert.False(b.Check(t.Fact.Of("a")));
+                Assert.Contains("in use on another thread", Assert.Throws<InvalidOperationException>(() => a.Assume(t.Fact.Of("c"))).Message);
+            }
+            finally
+            {
+                release.Set();
+            }
+
+            Assert.True(other.GetAwaiter().GetResult());
+            Assert.False(a.Check(t.Fact.Of("b")));
+            Assert.False(a.Check(t.Fact.Of("c")));
+        }
+
+        /// <summary>
+        /// Defines the rule <c>fact(x) → seen(x)</c> in the theory's ruleset.
+        /// </summary>
+        static void DefineSeen(ScopeTheory t) =>
+            t.Rules.DefineRule("seen", r =>
+            {
+                var x = r.Var<string>("x");
+                r.When(t.Fact.Of(x));
+                r.Then(t.Seen.Of(x));
+            });
 
     }
 

@@ -20,7 +20,7 @@ namespace Eggnog
     /// which keeps one of the rows and everything the fact staged; and the batch's other facts stand, the call's own
     /// earlier ones included. The batch
     /// flushes before a call that needs what an earlier call's merge of classes makes, as egglog's next command runs after
-    /// the last one's rebuild (see <see cref="Scope.Write"/>). While the batch is open, the scope's writable ancestors refuse writes and runs.
+    /// the last one's rebuild (see <see cref="Scope.Write"/>).
     /// </remarks>
     public sealed class ScopeWriter
     {
@@ -53,8 +53,7 @@ namespace Eggnog
         /// and the fact that fails keeps the terms it made, but not its write; or a merge of the fact made two of its rows
         /// meet with different values or classes, and the fact stands, the rebuild keeping one of the rows.</exception>
         /// <exception cref="InvalidOperationException">The call came from another thread, or from a user delegate the
-        /// engine invoked; or a merge of the fact makes two rows conflict, which flushes the batch, while a scope under
-        /// this one has a <see cref="Scope.Write"/> batch open, and the fact writes nothing.</exception>
+        /// engine invoked.</exception>
         /// <exception cref="ObjectDisposedException">The batch has ended.</exception>
         public void Assume(params ReadOnlySpan<Fact> facts)
         {
@@ -108,8 +107,7 @@ namespace Eggnog
         /// different values, or two different classes: the union stands, flushed and rebuilt, and the rebuild keeps one of
         /// the rows, as egglog's.</exception>
         /// <exception cref="InvalidOperationException">The call came from another thread, or from a user delegate the
-        /// engine invoked; or the union makes two rows conflict, which flushes the batch, while a scope under this one
-        /// has a <see cref="Scope.Write"/> batch open, and the union writes nothing.</exception>
+        /// engine invoked.</exception>
         /// <exception cref="ObjectDisposedException">The batch has ended.</exception>
         public void Union<TSort>(TSort a, TSort b) where TSort : struct, ISort<TSort>
         {

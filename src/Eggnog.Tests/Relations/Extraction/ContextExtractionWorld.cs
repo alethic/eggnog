@@ -87,9 +87,7 @@ namespace Eggnog.Relations.Tests
             {
                 if (step.Kind == ContextExtractionStepKind.Child)
                 {
-                    if (step.Freeze)
-                        chain[step.Level].Freeze();
-
+                    chain[step.Level].Freeze();
                     chain.Add(chain[step.Level].CreateChild());
                     continue;
                 }

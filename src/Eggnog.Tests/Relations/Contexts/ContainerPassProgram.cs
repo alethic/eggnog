@@ -8,9 +8,9 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// A random program of <see cref="ContainerPassDifferentialTests"/>: how the root is built
-    /// (<see cref="ContainerPassWorld"/>), and the batches run in the child and the grandchild. A batch is a few writes,
-    /// then a few unions of classes, then a rebuild. Deterministic in its seed, so two worlds built from it hold the
-    /// same ids.
+    /// (<see cref="ContainerPassWorld"/>), and the batches run in the child of the frozen root and in the grandchild,
+    /// under the child frozen in turn. A batch is a few writes, then a few unions of classes, then a rebuild.
+    /// Deterministic in its seed, so two worlds built from it hold the same ids.
     /// </summary>
     /// <remarks>
     /// A step is <c>('u', a, b)</c>, the union of classes <c>a</c> and <c>b</c>; <c>('f', k, n)</c>, the write
@@ -26,24 +26,23 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// Initializes the program of <paramref name="seed"/>. Every fifth seed is large: 1300 vectors, nearly all of
         /// them holding the last class, which the first union of the child displaces, so the child claims more than
-        /// 1000 of them and its later rebuilds take egglog's incremental path. A small program is never large: 3 to 6
-        /// classes, 3 to 8 vectors and up to 4 sets, each of one or two elements, so that unions make containers equal
-        /// often.
+        /// 1000 of them and its later rebuilds take egglog's incremental path.
         /// </summary>
         /// <param name="seed">The seed.</param>
-        /// <param name="small">Whether the world is small.</param>
-        public ContainerPassProgram(int seed, bool small = false)
+        public ContainerPassProgram(int seed)
         {
             Seed = seed;
-            Small = small;
             var random = new Random(seed);
             var writes = new Random(seed ^ 0x77e5);
-            Large = small == false && seed % 5 == 0;
-            Classes = small ? random.Next(3, 7) : Large ? random.Next(20, 40) : random.Next(5, 16);
-            VectorCount = small ? random.Next(3, 9) : Large ? 1300 : random.Next(3, 30);
-            SetCount = small ? random.Next(0, 5) : Large ? 40 : random.Next(0, 12);
-            FreezeRoot = random.Next(2) == 0;
-            FreezeChild = random.Next(2) == 0;
+            Large = seed % 5 == 0;
+            Classes = Large ? random.Next(20, 40) : random.Next(5, 16);
+            VectorCount = Large ? 1300 : random.Next(3, 30);
+            SetCount = Large ? 40 : random.Next(0, 12);
+
+            // The root and the child are always frozen before their children are made. These two draws decide nothing;
+            // they keep each seed drawing the batches it is known by.
+            random.Next(2);
+            random.Next(2);
             Writes = writes.Next(3) == 0;
 
             var batches = random.Next(1, 4) + (Large ? 1 : 0);
@@ -69,11 +68,6 @@ namespace Eggnog.Relations.Tests
         public bool Large { get; }
 
         /// <summary>
-        /// Gets whether the program is small: a few classes, and a few containers of one or two elements.
-        /// </summary>
-        public bool Small { get; }
-
-        /// <summary>
         /// Gets the number of classes, the root's first ids.
         /// </summary>
         public int Classes { get; }
@@ -87,16 +81,6 @@ namespace Eggnog.Relations.Tests
         /// Gets the number of sets interned (some may be equal).
         /// </summary>
         public int SetCount { get; }
-
-        /// <summary>
-        /// Gets whether the root is frozen before the child is created.
-        /// </summary>
-        public bool FreezeRoot { get; }
-
-        /// <summary>
-        /// Gets whether the child is frozen before the grandchild is created.
-        /// </summary>
-        public bool FreezeChild { get; }
 
         /// <summary>
         /// Gets whether the batches write rows as well as union classes.
@@ -120,7 +104,7 @@ namespace Eggnog.Relations.Tests
         public string Describe()
         {
             var text = new StringBuilder();
-            text.AppendLine($"seed {Seed}{(Small ? " (small)" : "")}: {Classes} classes, {VectorCount} vectors, {SetCount} sets; root {(FreezeRoot ? "frozen" : "writable")}; child {(FreezeChild ? "frozen" : "writable")} under the grandchild");
+            text.AppendLine($"seed {Seed}: {Classes} classes, {VectorCount} vectors, {SetCount} sets");
             foreach (var batch in ChildBatches)
                 text.AppendLine($"  child: {Describe(batch)}");
 

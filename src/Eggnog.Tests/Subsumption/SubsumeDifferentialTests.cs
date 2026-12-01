@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 
 using Xunit;
 
@@ -9,9 +8,10 @@ namespace Eggnog.Tests.Subsumption
 {
 
     /// <summary>
-    /// Random programs that subsume in scope chains. Watermark inheritance changes nothing but the work: a program run
-    /// with the graph's <c>InheritWatermarks</c> on and off ends with the same view, with and without freezes in the
-    /// chain. 100 seeds by default; <c>EGGNOG_SEEDS</c> raises it.
+    /// Random programs that subsume in scope chains, each scope a child of the frozen scope before it. Watermark
+    /// inheritance changes nothing but the work: a program run with the graph's <c>InheritWatermarks</c> on and off
+    /// ends with the same view, in chains of up to five scopes and in chains that grow past five. 100 seeds by default;
+    /// <c>EGGNOG_SEEDS</c> raises it.
     /// </summary>
     public sealed class SubsumeDifferentialTests
     {
@@ -37,7 +37,7 @@ namespace Eggnog.Tests.Subsumption
         }
 
         [Fact]
-        public void InheritanceDoesNotChangeTheResultUnderFreezes()
+        public void InheritanceDoesNotChangeTheResultInLongerChains()
         {
             var failures = new List<string>();
             for (var seed = 0; seed < Seeds() && failures.Count < 3; seed++)
@@ -52,11 +52,12 @@ namespace Eggnog.Tests.Subsumption
         }
 
         /// <summary>
-        /// Plays one random program over a chain of up to five scopes, with makes, unions, host and rule subsumptions,
-        /// and runs; with <paramref name="freezes"/>, the first writable scope of the chain is sometimes frozen. Renders the
-        /// last scope after a final run.
+        /// Plays one random program over a chain of scopes, each a child of the frozen scope before it, with makes,
+        /// unions, host and rule subsumptions, and runs in the chain's last scope, the only writable one; a new scope,
+        /// up to the fifth, freezes the last and continues in a child of it. With <paramref name="longer"/>, a step of
+        /// a second kind does the same, past the fifth scope too. Renders the last scope after a final run.
         /// </summary>
-        static string Play(int seed, bool inherit, bool freezes)
+        static string Play(int seed, bool inherit, bool longer)
         {
             var world = new SubsumeWorld(inherit);
             var t = world.Theory;
@@ -64,16 +65,15 @@ namespace Eggnog.Tests.Subsumption
             var scopes = new List<Scope> { t.Root };
             for (var step = 0; step < 40; step++)
             {
-                var choice = random.Next(freezes ? 13 : 12);
-                var writable = scopes.Where(x => x.IsFrozen == false).ToList();
-                var scope = writable[random.Next(writable.Count)];
+                var choice = random.Next(longer ? 13 : 12);
+                var scope = scopes[^1];
                 long k = random.Next(6);
                 long k2 = random.Next(6);
                 switch (choice)
                 {
                     case 0:
                         if (scopes.Count < 5)
-                            scopes.Add(scopes[^1].CreateChild());
+                            scopes.Add(Push(scope));
 
                         break;
                     case 1:
@@ -105,17 +105,8 @@ namespace Eggnog.Tests.Subsumption
                         scope.Run(Schedule.Repeat(3, t.Rules));
                         break;
                     case 12:
-                    {
-                        var first = scopes.FirstOrDefault(x => x.IsFrozen == false);
-                        if (first is not null && (first.Parent is null || first.Parent.IsFrozen))
-                        {
-                            first.Freeze();
-                            if (ReferenceEquals(first, scopes[^1]))
-                                scopes.Add(first.CreateChild());
-                        }
-
+                        scopes.Add(Push(scope));
                         break;
-                    }
                     default:
                         scope.Subsume(t.Add.Of(t.Num.Of(k), t.Num.Of(k2)));
                         break;
@@ -125,6 +116,15 @@ namespace Eggnog.Tests.Subsumption
             var last = scopes[^1];
             last.Run(Schedule.Repeat(2, t.Rules));
             return world.Snapshot(last);
+        }
+
+        /// <summary>
+        /// Freezes the chain's last scope and returns a new child of it, the chain's next scope.
+        /// </summary>
+        static Scope Push(Scope last)
+        {
+            last.Freeze();
+            return last.CreateChild();
         }
 
         /// <summary>

@@ -7,9 +7,8 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// A random small program over a chain of contexts, for the context extraction differential: terms made and classes
-    /// unioned at each level, rule saturations in between, children created under frozen or writable parents, and
-    /// writes to a writable parent after its child was created. The same program can be run on a chain of contexts or
-    /// replayed, in order, at a fresh root.
+    /// unioned at each level, rule saturations in between, and each level frozen before its child is created. The same
+    /// program can be run on a chain of contexts or replayed, in order, at a fresh root.
     /// </summary>
     /// <remarks>
     /// The schema is one e-class sort <c>E</c> with constructors <c>L0</c>, <c>L1</c>, <c>Num(i64)</c>, <c>U(E)</c>,
@@ -39,31 +38,24 @@ namespace Eggnog.Relations.Tests
             var random = new Random(seed);
             Costs = Enumerable.Range(0, 6).Select(_ => (ulong)random.Next(0, 4)).ToArray();
             var depth = random.Next(1, 4);
-            var frozen = new bool[depth + 1];
             for (var level = 0; level <= depth; level++)
             {
                 if (level > 0)
                 {
-                    // Frozen levels are a prefix of the chain: a context freezes only under a frozen parent.
-                    frozen[level - 1] = (level == 1 || frozen[level - 2]) && random.Next(2) == 0;
-                    steps.Add(new ContextExtractionStep(level - 1, ContextExtractionStepKind.Child, frozen[level - 1], 0, 0, 0));
+                    // Up to three more steps at the parent, which then freezes for its child: only a frozen context has
+                    // children.
+                    for (var i = random.Next(0, 4); i > 0; i--)
+                        AddRandomStep(random, level - 1);
+
+                    steps.Add(new ContextExtractionStep(level - 1, ContextExtractionStepKind.Child, 0, 0, 0));
                 }
 
                 var count = random.Next(level == 0 ? 3 : 1, 12);
-                var parentWrites = level > 0 && frozen[level - 1] == false ? random.Next(0, 4) : 0;
-                for (var i = 0; i < count + parentWrites; i++)
-                {
-                    // Some writes go to the writable parent, after its child exists.
-                    var at = parentWrites > 0 && random.Next(count + parentWrites) < parentWrites ? level - 1 : level;
-                    if (at != level)
-                        parentWrites--;
-
-                    AddRandomStep(random, at);
-                }
+                for (var i = 0; i < count; i++)
+                    AddRandomStep(random, level);
             }
 
             Depth = depth;
-            Frozen = frozen;
         }
 
         /// <summary>
@@ -75,11 +67,6 @@ namespace Eggnog.Relations.Tests
         /// Gets the depth of the deepest context.
         /// </summary>
         public int Depth { get; }
-
-        /// <summary>
-        /// Gets, per level, whether it is frozen before its child is created; the deepest level never is.
-        /// </summary>
-        public bool[] Frozen { get; }
 
         /// <summary>
         /// Gets the head costs of <c>L0</c>, <c>L1</c>, <c>Num</c>, <c>U</c>, <c>W</c> and <c>B</c>.
@@ -122,14 +109,14 @@ namespace Eggnog.Relations.Tests
                         _ => 0,
                     };
                     var second = function == 5 ? Pick() : 0;
-                    steps.Add(new ContextExtractionStep(level, ContextExtractionStepKind.Make, false, function, first, second));
+                    steps.Add(new ContextExtractionStep(level, ContextExtractionStepKind.Make, function, first, second));
                     termLevels.Add(level);
                     break;
                 case ContextExtractionStepKind.Union:
-                    steps.Add(new ContextExtractionStep(level, ContextExtractionStepKind.Union, false, 0, Pick(), Pick()));
+                    steps.Add(new ContextExtractionStep(level, ContextExtractionStepKind.Union, 0, Pick(), Pick()));
                     break;
                 default:
-                    steps.Add(new ContextExtractionStep(level, ContextExtractionStepKind.Saturate, false, 0, 0, 0));
+                    steps.Add(new ContextExtractionStep(level, ContextExtractionStepKind.Saturate, 0, 0, 0));
                     break;
             }
         }

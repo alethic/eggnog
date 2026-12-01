@@ -22,12 +22,12 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
+        /// <exception cref="RuleEvaluationException">A primitive that a fact computes threw; the scope is not
+        /// faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
-        /// which is not frozen, has catch-up work, which takes one: an ancestor that changed since it last caught up, or
-        /// a rebuild of its own that ran out before it finished. The scope is not faulted. A frozen scope, and one with
-        /// nothing to catch up, reads without an epoch.</exception>
+        /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
+        /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
+        /// without an epoch.</exception>
         public bool Check(params ReadOnlySpan<Fact> facts)
         {
             var held = EnterRead();
@@ -58,12 +58,12 @@ namespace Eggnog
         /// lattice, filter or cost function.</exception>
         /// <exception cref="ArgumentException">The term is not ground, or holds a class this scope cannot
         /// use.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
+        /// <exception cref="RuleEvaluationException">A primitive that the term computes threw; the scope is not
+        /// faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
-        /// which is not frozen, has catch-up work, which takes one: an ancestor that changed since it last caught up, or
-        /// a rebuild of its own that ran out before it finished. The scope is not faulted. A frozen scope, and one with
-        /// nothing to catch up, reads without an epoch.</exception>
+        /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
+        /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
+        /// without an epoch.</exception>
         public T Get<T>(Term<T> term)
         {
             if (TryGet(term, out var value))
@@ -85,12 +85,12 @@ namespace Eggnog
         /// function.</exception>
         /// <exception cref="ArgumentException">The term is not ground, or holds a class this scope cannot
         /// use.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
+        /// <exception cref="RuleEvaluationException">A primitive that the term computes threw; the scope is not
+        /// faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
-        /// which is not frozen, has catch-up work, which takes one: an ancestor that changed since it last caught up, or
-        /// a rebuild of its own that ran out before it finished. The scope is not faulted. A frozen scope, and one with
-        /// nothing to catch up, reads without an epoch.</exception>
+        /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
+        /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
+        /// without an epoch.</exception>
         public bool TryGet<T>(Term<T> term, [MaybeNullWhen(false)] out T value)
         {
             ArgumentNullException.ThrowIfNull(term);
@@ -123,12 +123,10 @@ namespace Eggnog
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
         /// <exception cref="ArgumentException">The class value is not usable in this scope.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
-        /// which is not frozen, has catch-up work, which takes one: an ancestor that changed since it last caught up, or
-        /// a rebuild of its own that ran out before it finished. The scope is not faulted. A frozen scope, and one with
-        /// nothing to catch up, reads without an epoch.</exception>
+        /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
+        /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
+        /// without an epoch.</exception>
         public TSort Find<TSort>(TSort value) where TSort : struct, ISort<TSort>
         {
             var held = EnterRead();
@@ -155,12 +153,10 @@ namespace Eggnog
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
         /// <exception cref="ArgumentException">A class value is not usable in this scope.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
-        /// which is not frozen, has catch-up work, which takes one: an ancestor that changed since it last caught up, or
-        /// a rebuild of its own that ran out before it finished. The scope is not faulted. A frozen scope, and one with
-        /// nothing to catch up, reads without an epoch.</exception>
+        /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
+        /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
+        /// without an epoch.</exception>
         public bool AreEqual<TSort>(TSort a, TSort b) where TSort : struct, ISort<TSort>
         {
             var held = EnterRead();
@@ -188,12 +184,12 @@ namespace Eggnog
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
         /// <exception cref="ArgumentException">A class value is not usable in this scope.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
+        /// <exception cref="RuleEvaluationException">A primitive that the term computes threw; the scope is not
+        /// faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
-        /// which is not frozen, has catch-up work, which takes one: an ancestor that changed since it last caught up, or
-        /// a rebuild of its own that ran out before it finished. The scope is not faulted. A frozen scope, and one with
-        /// nothing to catch up, reads without an epoch.</exception>
+        /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
+        /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
+        /// without an epoch.</exception>
         public bool AreEqual<TSort>(TSort a, Term<TSort> b) where TSort : struct, ISort<TSort>
         {
             ArgumentNullException.ThrowIfNull(b);
@@ -219,12 +215,10 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
-        /// which is not frozen, has catch-up work, which takes one: an ancestor that changed since it last caught up, or
-        /// a rebuild of its own that ran out before it finished. The scope is not faulted. A frozen scope, and one with
-        /// nothing to catch up, reads without an epoch.</exception>
+        /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
+        /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
+        /// without an epoch.</exception>
         public long CountRows(TableHandle table)
         {
             ArgumentNullException.ThrowIfNull(table);
@@ -251,12 +245,10 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
-        /// which is not frozen, has catch-up work, which takes one: an ancestor that changed since it last caught up, or
-        /// a rebuild of its own that ran out before it finished. The scope is not faulted. A frozen scope, and one with
-        /// nothing to catch up, reads without an epoch.</exception>
+        /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
+        /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
+        /// without an epoch.</exception>
         public IReadOnlyList<TableRow> Rows(TableHandle table)
         {
             ArgumentNullException.ThrowIfNull(table);
@@ -287,10 +279,9 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
-        /// which is not frozen, has catch-up work, which takes one. The scope is not faulted.</exception>
+        /// which is not frozen, has a rebuild of its own that ran out before it finished, which the call would finish
+        /// first and which takes one. The scope is not faulted.</exception>
         public SerializedGraph Serialize(SerializeOptions? options = null)
         {
             options ??= new SerializeOptions();
@@ -326,9 +317,8 @@ namespace Eggnog
         /// use.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
-        /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays usable.
-        /// Or a lattice merge threw in the catch-up the call makes first, here or in a writable ancestor: that is a
-        /// merge into the scope, so the scope is faulted, and so is the ancestor.</exception>
+        /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
+        /// usable.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
         /// not faulted, but every later query throws the same way.</exception>
@@ -348,9 +338,8 @@ namespace Eggnog
         /// use.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
-        /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays usable.
-        /// Or a lattice merge threw in the catch-up the call makes first, here or in a writable ancestor: that is a
-        /// merge into the scope, so the scope is faulted, and so is the ancestor.</exception>
+        /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
+        /// usable.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
         /// not faulted, but every later query throws the same way.</exception>
@@ -374,9 +363,8 @@ namespace Eggnog
         /// use.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
-        /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays usable.
-        /// Or a lattice merge threw in the catch-up the call makes first, here or in a writable ancestor: that is a
-        /// merge into the scope, so the scope is faulted, and so is the ancestor.</exception>
+        /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
+        /// usable.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
         /// not faulted, but every later query throws the same way.</exception>

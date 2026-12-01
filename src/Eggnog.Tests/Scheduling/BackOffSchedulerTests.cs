@@ -5,8 +5,10 @@ namespace Eggnog.Tests.Scheduling
 
     /// <summary>
     /// <see cref="BackOffScheduler"/>, egglog-experimental's back-off: its tests of the scheduler, ported
-    /// (egglog-experimental 1.0.0, <c>tests/integration_test.rs</c>), where a <c>push</c> is a child and an e-graph's clone
-    /// a child too; a saturation after <c>tests/repro-scheduler-scopes.egg</c>; and its bans.
+    /// (egglog-experimental 1.0.0, <c>tests/integration_test.rs</c>), where a <c>push</c> is a child of the frozen root
+    /// and an e-graph's clone a child too, and the commands after a <c>pop</c>, or the original's after a clone, run in
+    /// another child of the frozen root and at the root of a fresh graph that runs the commands before it again; a
+    /// saturation after <c>tests/repro-scheduler-scopes.egg</c>; and its bans.
     /// </summary>
     public sealed class BackOffSchedulerTests
     {
@@ -44,32 +46,42 @@ namespace Eggnog.Tests.Scheduling
         }
 
         /// <summary>
-        /// test_top_level_let_scheduler_survives_egraph_clone: a clone, here a child, and the original each step their own
-        /// back-off.
+        /// test_top_level_let_scheduler_survives_egraph_clone: a clone, here a child of the frozen root, and the
+        /// original each step their own back-off. egglog's original takes commands after the clone, so here it is a
+        /// sibling of the clone, which copies the frozen root as the clone does and steps the same scheduler, and the
+        /// root of a fresh graph that runs the commands before the clone again.
         /// </summary>
         [Fact]
         public void ACloneAndItsOriginalStepTheirOwn()
         {
             var (graph, copy, s) = CopyGraph();
             var bo = graph.AddScheduler(new BackOffScheduler(matchLimit: 2, banLength: 2));
+            graph.Root.Freeze();
             var clone = graph.Root.CreateChild();
 
             clone.Run(Schedule.RunWith(bo, copy));
-            graph.Root.Run(Schedule.RunWith(bo, copy));
+            using var sibling = graph.Root.CreateChild();
+            sibling.Run(Schedule.RunWith(bo, copy));
+            var (original, originalCopy, originalS) = CopyGraph();
+            var originalBo = original.AddScheduler(new BackOffScheduler(matchLimit: 2, banLength: 2));
+            original.Root.Run(Schedule.RunWith(originalBo, originalCopy));
 
             Assert.Equal(1, clone.CountRows(s));
-            Assert.Equal(1, graph.Root.CountRows(s));
+            Assert.Equal(1, sibling.CountRows(s));
+            Assert.Equal(1, original.Root.CountRows(originalS));
         }
 
         /// <summary>
         /// test_top_level_let_scheduler_survives_pop_when_declared_before_push: a scheduler added before a push, here a
-        /// child, still steps after the pop.
+        /// child of the frozen root, still steps after the pop: in a new child of the frozen root, and at the root of a
+        /// fresh graph that runs the commands before the push again, the e-graph egglog's pop restores.
         /// </summary>
         [Fact]
         public void ASchedulerSurvivesAPop()
         {
             var (graph, copy, s) = CopyGraph();
             var bo = graph.AddScheduler(new BackOffScheduler(matchLimit: 2, banLength: 2));
+            graph.Root.Freeze();
             var pushed = graph.Root.CreateChild();
             pushed.Run(Schedule.RunWith(bo, copy));
             Assert.Equal(1, pushed.CountRows(s));
@@ -77,6 +89,12 @@ namespace Eggnog.Tests.Scheduling
             pushed.Dispose();
             Assert.Equal(0, graph.Root.CountRows(s));
 
+            using var after = graph.Root.CreateChild();
+            after.Run(Schedule.RunWith(bo, copy));
+            Assert.Equal(1, after.CountRows(s));
+
+            (graph, copy, s) = CopyGraph();
+            bo = graph.AddScheduler(new BackOffScheduler(matchLimit: 2, banLength: 2));
             graph.Root.Run(Schedule.RunWith(bo, copy));
             Assert.Equal(1, graph.Root.CountRows(s));
         }

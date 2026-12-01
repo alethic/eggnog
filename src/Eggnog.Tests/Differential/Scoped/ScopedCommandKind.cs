@@ -8,7 +8,7 @@ namespace Eggnog.Tests.Differential
     {
 
         /// <summary>
-        /// Creates a child of a scope, with local rules.
+        /// Creates a child of a frozen scope, with local rules.
         /// </summary>
         Create,
 
@@ -28,7 +28,13 @@ namespace Eggnog.Tests.Differential
         Freeze,
 
         /// <summary>
-        /// Saturates every writable scope, parents first, then compares every scope's view and every query's answer.
+        /// Freezes, without saturating it, a writable scope whose parent is frozen: its rules may not have matched its
+        /// newest rows, as egglog's push may copy an e-graph written since its last run.
+        /// </summary>
+        FreezeAsIs,
+
+        /// <summary>
+        /// Saturates every writable scope, then compares every scope's view and every query's answer.
         /// </summary>
         Check,
 

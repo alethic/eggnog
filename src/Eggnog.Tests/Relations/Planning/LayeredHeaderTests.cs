@@ -170,6 +170,7 @@ namespace Eggnog.Relations.Tests
             var p = store.AddTable(MaxFunction(1), name: "private", contextPrivate: true);
             var root = store.Root;
             Insert(root, p, root.NewId(), 1, 0);
+            root.Freeze();
             using var child = root.CreateChild();
             Assert.Equal(0u, LayerTestUtil.PresentMask(child.GetView(p)));
             var fast = new List<Constraint>();

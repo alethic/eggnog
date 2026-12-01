@@ -62,6 +62,7 @@ namespace Eggnog.Tests.Scopes
             // b loses a union at the root before the child exists; the child asserts nothing and sees what the root
             // sees.
             Assert.True(t.Root.Union(a, b));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Run(Schedule.Saturate(t.Rules));
 
@@ -70,25 +71,6 @@ namespace Eggnog.Tests.Scopes
             Assert.False(t.Root.Check(hit.Of(3L)));
             Assert.True(child.AreEqual(a, b));
             Assert.Equal(child.Find(a), child.Find(b));
-        }
-
-        [Fact]
-        public void AChildSeesWritesItsWritableParentMakesAfterItWasCreated()
-        {
-            var t = new ScopeTheory();
-            t.DefinePaths();
-            t.Root.Assume(t.Edge.Of(1L, 2L));
-            var child = t.Root.CreateChild();
-            child.Assume(t.Edge.Of(3L, 4L));
-            child.Run(Schedule.Saturate(t.Rules));
-            Assert.False(child.Check(t.Path.Of(1L, 4L)));
-
-            t.Root.Assume(t.Edge.Of(2L, 3L));
-            child.Run(Schedule.Saturate(t.Rules));
-
-            Assert.True(child.Check(t.Path.Of(1L, 4L)));
-            Assert.False(t.Root.Check(t.Edge.Of(3L, 4L)));
-            Assert.False(t.Root.Check(t.Path.Of(1L, 2L)));
         }
 
     }

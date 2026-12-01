@@ -413,10 +413,8 @@ namespace Eggnog.Tests.Values
             Assert.False(root.Check(score.Of(num.Of(2L), 1L).Is(5L)));
         }
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void AWritePrimitiveAppliesInAChild(bool frozen)
+        [Fact]
+        public void AWritePrimitiveAppliesInAChild()
         {
             // Probe fn-write-primitive-child.egg, which egglog at 5e655cae runs clean: (set (fv) (unstable-fn
             // "vec-union" (vec-of (Num 1)))) and (set (out 0) (unstable-app (fv) (vec-of (Num 2)))) union (Num 1) and
@@ -448,8 +446,7 @@ namespace Eggnog.Tests.Values
             Assert.True(root.Check(num.Of(1L).Is(num.Of(2L))));
 
             root.Assume(output.Of(1L).Is(of.Of(num.Of(3L))), output.Of(3L).Is(of.Of(num.Of(4L))));
-            if (frozen)
-                root.Freeze();
+            root.Freeze();
 
             using (var child = root.CreateChild())
             {

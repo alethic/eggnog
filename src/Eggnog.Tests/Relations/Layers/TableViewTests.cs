@@ -12,8 +12,8 @@ namespace Eggnog.Relations.Tests
     /// <summary>
     /// Tests for <see cref="TableView"/>, <see cref="LayerView"/> and <see cref="ContextTables.GetView"/>: what a child
     /// sees of a table, layer by layer; the first layer holding a key decides, even when its row is hidden; cleared and
-    /// private tables; frozen folds and live unions; caching and invalidation; and <c>LookupPathsAgree</c> on 2000
-    /// random layered states.
+    /// private tables; frozen folds; caching and invalidation; and <c>LookupPathsAgree</c> on 2000 random layered
+    /// states.
     /// </summary>
     /// <remarks>
     /// Environment variable: <c>EGGNOG_LAYERED_SEEDS</c> sets the number of random states (2000 by default).
@@ -48,8 +48,8 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The random states reach every layered path: hides, retractions, clears, canonicalized writes, live-set unions
-        /// and frozen children.
+        /// The random states reach every layered path: hides, retractions, clears, canonicalized writes, hidden-set
+        /// unions (a freezing child's fold of its parent's fold with its own hides) and frozen children.
         /// </summary>
         [Fact]
         public void RandomStatesExerciseEveryLayeredPath()
@@ -87,13 +87,11 @@ namespace Eggnog.Relations.Tests
             Insert(root, f, a, 1, 0);
             root.Freeze();
             var child = root.CreateChild();
-            var grandchild = child.CreateChild();
 
             // A context hides nothing of a table it never touched: it shares its parent's view.
             var rootView = root.GetView(f);
             Assert.Same(rootView, store.Schema.RootView(f));
             Assert.Same(rootView, child.GetView(f));
-            Assert.Same(rootView, grandchild.GetView(f));
             Assert.Null(child.Tables!.TryGetLayer(f));
             Assert.Equal(1, rootView.LayerCount);
             Assert.True(rootView.Layers[0]!.IsFrozen);
@@ -104,6 +102,11 @@ namespace Eggnog.Relations.Tests
             Assert.Null(child.Tables.TryGetLayer(f));
             Assert.Same(rootView, child.GetView(f));
             Assert.Equal(new uint[] { a, 1 }, Row(child, f, a)![..2]);
+
+            // A grandchild, which never touched the table either, shares the view too.
+            child.Freeze();
+            var grandchild = child.CreateChild();
+            Assert.Same(rootView, grandchild.GetView(f));
         }
 
         [Fact]
@@ -246,6 +249,7 @@ namespace Eggnog.Relations.Tests
             var root = store.Root;
             var a = root.NewId();
             Insert(root, p, a, 1, 0);
+            root.Freeze();
             var child = root.CreateChild();
 
             // A descendant never reads a context-private table; its view has no ancestor layer.
@@ -255,7 +259,6 @@ namespace Eggnog.Relations.Tests
             Insert(child, p, a, 0, 0);
             Assert.Equal(0u, Row(child, p, a)![1]);
             Assert.Equal(0b10u, LayerTestUtil.PresentMask(child.GetView(p)));
-            Assert.Null(child.Tables!.TryGetLayer(p)!.Own.CompactionGate);
             Assert.Equal(1u, Row(root, p, a)![1]);
             LookupPaths.Check(child);
         }
@@ -296,33 +299,6 @@ namespace Eggnog.Relations.Tests
             Assert.Null(Row(c3, f, ids[2]));
             Assert.Equal(2u, Row(c3, f, ids[3])![1]);
             LookupPaths.Check(c3);
-        }
-
-        [Fact]
-        public void LevelsThatAreNotFrozenUnionTheirLiveSets()
-        {
-            var (_, f, root) = Setup();
-            var ids = Enumerable.Range(0, 4).Select(_ => root.NewId()).ToArray();
-            foreach (var id in ids)
-                Insert(root, f, id, 1, 0);
-
-            root.Freeze();
-            var c1 = root.CreateChild();
-            Insert(c1, f, ids[0], 2, 0);
-            var c2 = c1.CreateChild();
-            Insert(c2, f, ids[1], 2, 0);
-
-            var view = c2.GetView(f);
-            var hidden = view.Layers[0]!.Hidden;
-            Assert.Null(hidden.Frozen);
-            Assert.Equal(2, hidden.Live!.Count);
-            Assert.Equal(1, c2.Tables!.Statistics.FilterMerges);
-            Assert.False(view.Layers[1]!.IsFrozen);
-            Assert.Equal(4, view.VisibleCount);
-            Assert.Equal(2u, Row(c2, f, ids[0])![1]);
-            Assert.Equal(2u, Row(c2, f, ids[1])![1]);
-            LookupPaths.Check(c1);
-            LookupPaths.Check(c2);
         }
 
         [Fact]

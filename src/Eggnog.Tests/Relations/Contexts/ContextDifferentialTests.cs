@@ -9,18 +9,23 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// The context differential, over <see cref="ContextPair"/>. Random programs of id mints, unions, constructor
-    /// get-or-adds, rows of functions, lattices and relations, rebuilds, children three deep, ancestors changing after
-    /// their children exist, random freezes, disposal and retractions run on the engine and the naive
-    /// <see cref="ReferenceContext"/> at once.
+    /// get-or-adds, rows of functions, lattices and relations, rebuilds, children three deep, random freezes, disposal
+    /// and retractions run on the engine and the naive <see cref="ReferenceContext"/> at once.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The id pool is kept small so keys collide and congruence cascades. Retractions are attempted anywhere: where the
-    /// engine's retraction rule allows them (the root without live descendants, a child of a frozen parent without live
-    /// descendants) they apply; elsewhere the engine must refuse without changing anything. Checks compare views
-    /// (exactly with the reference), lookups, column scans (in a child, from its own layer read apart from its view and
-    /// from its view's ancestor layers) and scans since a clock reading; every rebuild runs the engine's invariant
-    /// checker, and every write the lookup-path comparison.
+    /// Only a frozen context has children. A step that makes a child picks its parent among the context it steps and
+    /// that context's ancestors, which are frozen, and freezes the context first when it is the one picked; so a
+    /// context is written only until its first child, every child starts as a copy of a parent that no longer
+    /// changes, and every writable context is a leaf. When every live context is frozen, the program goes on in a new
+    /// child of one of them (<see cref="PickWritable"/>).
+    /// </para>
+    /// <para>
+    /// The id pool is kept small so keys collide and congruence cascades. Every writable context may retract, since it
+    /// has no children and its parent, if any, is frozen. Checks compare views (exactly with the reference), lookups,
+    /// column scans (in a child, from its own layer read apart from its view and from its view's ancestor layers) and
+    /// scans since a clock reading; every rebuild runs the engine's invariant checker, and every write the lookup-path
+    /// comparison.
     /// </para>
     /// <para>
     /// <c>EGGNOG_CONTEXT_SEEDS</c> sets the number of seeds (400 by default). A failing program prints itself.
@@ -54,9 +59,9 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Longer programs, where classes grow, catch-up and the rebuild's hide-and-copy step copy many rows, and deep
-        /// chains freeze on top of each other; the coverage counters show the programs reach every branch of the
-        /// child's rebuild.
+        /// Longer programs, where classes grow, the rebuild's hide-and-copy step copies many rows, and deep chains
+        /// freeze on top of each other; the coverage counters show the programs reach every branch of the child's
+        /// rebuild.
         /// </summary>
         [Fact]
         public void LongProgramsAgree()
@@ -65,7 +70,6 @@ namespace Eggnog.Relations.Tests
             for (var seed = 0; seed < 24; seed++)
                 Run(100_000 + seed, 600, rawChildWrites: seed % 3 != 0, coverage);
 
-            Assert.True(coverage.CatchUpRowsExamined > 0, "no child caught up with an ancestor's rows");
             Assert.True(coverage.RowsCopied > 0, "no ancestor row was copied into a child");
 #if DEBUG
             // Why a row was hidden is recorded in DEBUG builds of the engine only (TableLayer.ReasonFor).
@@ -75,7 +79,6 @@ namespace Eggnog.Relations.Tests
             Assert.True(coverage.AncestorRowsExamined > 0, "step 4 examined no ancestor row");
             Assert.True(coverage.Retractions > 0, "no child retracted a row");
             Assert.True(coverage.FrozenChildren > 0, "no child was frozen");
-            Assert.Equal(0, coverage.RestampedCopies);
         }
 
         /// <summary>
@@ -126,11 +129,10 @@ namespace Eggnog.Relations.Tests
                         root.Check();
                     }
 
-                    var writable = live.Where(p => p.IsFrozen == false).ToList();
-                    if (writable.Count == 0)
+                    if (PickWritable(random, live, coverage) is not { } pair)
                         break;
 
-                    Step(random, writable[random.Next(writable.Count)], live, allowChildren: true, retractions: true, coverage);
+                    Step(random, pair, live, allowChildren: true, retractions: true, coverage);
                 }
 
                 foreach (var pair in live)
@@ -146,8 +148,45 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// One random step of <paramref name="pair"/>: mints, unions, rows, children, rebuilds and checks, plus freezes
-        /// and retractions.
+        /// Picks the pair the next step of a program runs on: a writable pair of <paramref name="live"/>, at random.
+        /// When every live pair is frozen, the program goes on in a new child of one of them above the deepest level,
+        /// made after the disposal of a frozen leaf when <paramref name="live"/> is full.
+        /// </summary>
+        /// <param name="random">The program's generator.</param>
+        /// <param name="live">The live pairs the program drives; a pair whose parent is not among them is the top of
+        /// the program's tree.</param>
+        /// <param name="coverage">Accumulates what a disposed pair exercised, or <c>null</c>.</param>
+        /// <returns>The pair, or <c>null</c> when the program cannot go on.</returns>
+        internal static ContextPair? PickWritable(Random random, List<ContextPair> live, Coverage? coverage = null)
+        {
+            var writable = live.Where(p => p.IsFrozen == false).ToList();
+            if (writable.Count > 0)
+                return writable[random.Next(writable.Count)];
+
+            if (live.Count >= 8)
+            {
+                var leaves = live.Where(p => p.Children.Count == 0 && p.Parent is not null && live.Contains(p.Parent)).ToList();
+                if (leaves.Count == 0)
+                    return null;
+
+                var leaf = leaves[random.Next(leaves.Count)];
+                coverage?.Add(leaf);
+                leaf.Dispose();
+                live.Remove(leaf);
+            }
+
+            var parents = live.Where(p => p.Depth < 3).ToList();
+            if (parents.Count == 0)
+                return null;
+
+            var child = parents[random.Next(parents.Count)].CreateChild();
+            live.Add(child);
+            return child;
+        }
+
+        /// <summary>
+        /// One random step of <paramref name="pair"/>, a writable pair: mints, unions, rows, children, rebuilds and
+        /// checks, plus freezes, retractions and the disposal of the pair, a leaf.
         /// </summary>
         internal static void Step(Random random, ContextPair pair, List<ContextPair> live, bool allowChildren, bool retractions, Coverage? coverage = null)
         {
@@ -189,8 +228,8 @@ namespace Eggnog.Relations.Tests
                     pair.GetOrAdd(schema.Named, [(ulong)random.Next(4)]);
                     break;
                 case < 84:
-                    if (allowChildren && pair.Depth < 3 && live.Count < 8)
-                        live.Add(pair.CreateChild());
+                    if (allowChildren && live.Count < 8)
+                        AddChild(random, pair, live);
                     break;
                 case < 88:
                     pair.Rebuild();
@@ -200,7 +239,7 @@ namespace Eggnog.Relations.Tests
                         other.Check();
                     break;
                 case < 94:
-                    if (allowChildren && pair.CanFreeze && pair.Parent is not null)
+                    if (allowChildren && pair.Parent is not null)
                     {
                         pair.Freeze();
                         pair.Check();
@@ -212,7 +251,7 @@ namespace Eggnog.Relations.Tests
                         Retract(random, pair, schema, Pick, coverage);
                     break;
                 default:
-                    if (allowChildren && pair.Parent is not null && pair.Children.Count == 0)
+                    if (allowChildren && pair.Parent is not null)
                     {
                         coverage?.Add(pair);
                         pair.Dispose();
@@ -221,6 +260,28 @@ namespace Eggnog.Relations.Tests
 
                     break;
             }
+        }
+
+        /// <summary>
+        /// Makes a child of <paramref name="pair"/> or of one of its ancestors in <paramref name="live"/>, at random
+        /// among those above the deepest level, and adds it to <paramref name="live"/>. The ancestors are frozen; the
+        /// pair, the writable leaf of its chain, is frozen first when it is picked.
+        /// </summary>
+        static void AddChild(Random random, ContextPair pair, List<ContextPair> live)
+        {
+            var parents = new List<ContextPair>();
+            for (var p = pair; p is not null && live.Contains(p); p = p.Parent)
+                if (p.Depth < 3)
+                    parents.Add(p);
+
+            if (parents.Count == 0)
+                return;
+
+            var parent = parents[random.Next(parents.Count)];
+            if (parent.IsFrozen == false)
+                parent.Freeze();
+
+            live.Add(parent.CreateChild());
         }
 
         /// <summary>
@@ -247,7 +308,7 @@ namespace Eggnog.Relations.Tests
                     key[i] = table.IsId[i] ? pick() : (ulong)random.Next(4);
             }
 
-            if (pair.Facade.CanRetract && pair.Parent is not null && coverage is not null)
+            if (pair.Parent is not null && coverage is not null)
                 coverage.Retractions++;
 
             pair.Delete(table, key);

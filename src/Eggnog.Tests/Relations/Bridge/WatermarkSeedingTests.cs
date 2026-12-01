@@ -24,7 +24,8 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// A grandchild C of the root G whose parent P never ran the rule seeds from G's progress, bounded by P's
-        /// creation: <c>min(W_G, c_P)</c>. With G's run after P's creation the bound decides.
+        /// creation: <c>min(W_G, c_P)</c>. G ran before it froze, and P was created after, so the bound is above W_G
+        /// and C seeds with W_G itself, as P does.
         /// </summary>
         [Fact]
         public void APNeverRanSeedsFromTheGrandparentBoundedByThePathsCreation()
@@ -34,36 +35,25 @@ namespace Eggnog.Relations.Tests
             var a = g.Root.FreshId();
             var b = g.Root.FreshId();
             g.Root.AddValues([(g.Edge, [a, b, g.Unit])]);
+            g.Root.RunRules(rule);
+            var wg = g.Root.CommittedLastRunAt(rule, g.EGraph.GetRuleInfo(rule).Generation);
+            var early = g.Transitive();
+            g.Root.Freeze();
 
             using var p = g.Root.CreateChild();
             var createdP = p.CreatedAt;
-
-            // The root runs after P exists, at a later epoch: W_G > c_P.
-            g.Assert(g.Root, g.Mark, a);
-            g.Root.FlushUpdates();
-            g.Root.RunRules(rule);
-            var wg = g.Root.CommittedLastRunAt(rule, g.EGraph.GetRuleInfo(rule).Generation);
-            Assert.True(wg > createdP);
-
+            p.Freeze();
             using var c = p.CreateChild();
-            Assert.Equal(createdP, Watermark(c, rule));
-            Assert.Equal(createdP, Watermark(p, rule));
+            Assert.True(wg < createdP);
+            Assert.Equal(wg, Watermark(c, rule));
+            Assert.Equal(wg, Watermark(p, rule));
 
-            // A rule G ran before P existed seeds with W_G itself.
-            var early = g.Transitive();
-            var g2 = new ContextGraph();
-            var rule2 = g2.EdgeToPath();
-            g2.Root.RunRules(rule2);
-            var wg2 = g2.Root.CommittedLastRunAt(rule2, g2.EGraph.GetRuleInfo(rule2).Generation);
-            using var p2 = g2.Root.CreateChild();
-            using var c2 = p2.CreateChild();
-            Assert.True(wg2 < p2.CreatedAt);
-            Assert.Equal(wg2, Watermark(c2, rule2));
+            // A rule G never ran seeds nothing.
             Assert.Equal(0u, Watermark(c, early));
 
             // C's own run replaces the seed with its own progress.
             c.RunRules(rule);
-            Assert.True(Watermark(c, rule) > createdP);
+            Assert.True(Watermark(c, rule) > wg);
             c.CheckInvariants();
             p.CheckInvariants();
         }
@@ -252,8 +242,9 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A watermark seeded through a writable parent is bounded by that parent's creation, and an intermediate
-        /// context's own progress takes precedence over the root's.
+        /// A watermark seeded from a parent's progress is bounded by the child's creation, and an intermediate
+        /// context's own progress takes precedence over the root's: a grandchild seeds from its frozen parent's run,
+        /// not from the root's earlier one.
         /// </summary>
         [Fact]
         public void TheNearestAncestorWithProgressDecides()
@@ -261,9 +252,11 @@ namespace Eggnog.Relations.Tests
             var g = new ContextGraph();
             var rule = g.EdgeToPath();
             g.Root.RunRules(rule);
+            g.Root.Freeze();
             using var p = g.Root.CreateChild();
             p.RunRules(rule);
             var wp = p.CommittedLastRunAt(rule, g.EGraph.GetRuleInfo(rule).Generation);
+            p.Freeze();
             using var c = p.CreateChild();
             Assert.Equal(Math.Min(wp, c.CreatedAt), Watermark(c, rule));
             Assert.True(Watermark(c, rule) > Watermark(g.Root, rule));

@@ -99,10 +99,8 @@ namespace Eggnog.Tests.Values
             Assert.True(t.Root.Check(Primitives.MapLength<Node, long>().Of(m.Of()).Is(2L)));
         }
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void KeysThatBecomeOneInAChildsHostMergeCollapseAndCountsAddThereOnly(bool frozen)
+        [Fact]
+        public void KeysThatBecomeOneInAChildsHostMergeCollapseAndCountsAddThereOnly()
         {
             // Probe map-child.egg, which egglog at 5e655cae runs clean: the program of
             // KeysThatBecomeOneCollapseAndCountsAdd with (union (Num 1) (Num 2)) in a push, where (m) is (map-insert
@@ -116,8 +114,7 @@ namespace Eggnog.Tests.Values
                 m.Of().Is(t.Insert(t.Insert(t.Empty, 1L, 10L), 2L, 20L)),
                 s.Of().Is(Primitives.MultiSetOf<Node>().Of(t.Num.Of(1L), t.Num.Of(2L), t.Num.Of(2L))));
             var (one, two) = (t.Make(1L), t.Make(2L));
-            if (frozen)
-                t.Root.Freeze();
+            t.Root.Freeze();
 
             using (var child = t.Root.CreateChild())
             {
@@ -281,10 +278,8 @@ namespace Eggnog.Tests.Values
             Assert.True(t.Root.AreEqual(t.Make(3L), t.Make(2L)));
         }
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void MultisetUnionValuesUnionsItsElementsInAChild(bool frozen)
+        [Fact]
+        public void MultisetUnionValuesUnionsItsElementsInAChild()
         {
             // Probe multiset-union-values.egg, which egglog at 5e655cae runs clean: web-demo/multiset.egg's block,
             // (push) (multiset-union-values $xs) (check (= (Num 1) (Num 2))) (pop), over $xs = (multiset-of (Num 1)
@@ -309,8 +304,7 @@ namespace Eggnog.Tests.Values
             t.Root.Assume(xs.Of().Is(of.Of(t.Num.Of(1L), t.Num.Of(2L), t.Num.Of(3L))), none.Of().Is(of.Of()));
             t.Root.Assume(h.Of(of.Of(t.Num.Of(1L), t.Num.Of(1L), t.Num.Of(1L))).Is(5L), h.Of(xs.Of()).Is(1L));
             var (one, two, three) = (t.Make(1L), t.Make(2L), t.Make(3L));
-            if (frozen)
-                t.Root.Freeze();
+            t.Root.Freeze();
 
             using (var child = t.Root.CreateChild())
             {

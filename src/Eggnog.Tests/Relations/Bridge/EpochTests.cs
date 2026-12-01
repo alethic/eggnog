@@ -13,8 +13,7 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// Timestamps of a store-backed e-graph's root: a program that creates no child gets egglog's numbering exactly,
-    /// and writes staged at the root merge inside the next run at its timestamp, also when the run's rule set is empty
-    /// or a child advanced the clock in between.
+    /// and writes staged at the root merge inside the next run at its timestamp, also when the run's rule set is empty.
     /// </summary>
     public class EpochTests
     {
@@ -206,40 +205,6 @@ namespace Eggnog.Relations.Tests
             Assert.True(empty.Changed);
             g.EGraph.RunRules(rule);
             g.EGraph.RunRules(rule);
-            Assert.Equal(g.Unit, g.Root.LookupId(g.Path, [a, b]));
-        }
-
-        /// <summary>
-        /// A row staged at the root through <see cref="EGraphContext.WithExecutionState{TResult}"/> stays pending and
-        /// merges inside the next root run. A child of the writable root advances the shared clock between the staging
-        /// and the run, so the run's timestamp is larger than the row's stamp; the row must still be new to a later
-        /// run, or every match over it would be lost at the root. Without the child the same program derives it
-        /// (<see cref="RootStagedWritesMergeInRun"/>).
-        /// </summary>
-        [Fact]
-        public void ARootRowStagedRawIsMatchedAfterAChildAdvancedTheClock()
-        {
-            var g = new ContextGraph();
-            var rule = g.EdgeToPath();
-            var a = g.Root.FreshId();
-            var b = g.Root.FreshId();
-            using var child = g.Root.CreateChild();
-            var edge = new TableAction(g.EGraph, g.Edge);
-            g.Root.WithExecutionState(state =>
-            {
-                edge.Insert(state, [a.Rep, b.Rep, g.Unit.Rep]);
-                return 0;
-            });
-
-            var staged = g.EGraph.NextTimestamp;
-            child.FlushUpdates();
-            Assert.True(g.EGraph.NextTimestamp > staged);
-
-            // The first run merges the staged edge after its search; the second must see it as new.
-            g.Root.RunRules(rule);
-            Assert.Equal(g.Unit, g.Root.LookupId(g.Edge, [a, b]));
-            g.Root.RunRules(rule);
-            g.Root.RunRules(rule);
             Assert.Equal(g.Unit, g.Root.LookupId(g.Path, [a, b]));
         }
 

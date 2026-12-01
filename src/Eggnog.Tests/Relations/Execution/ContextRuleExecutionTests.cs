@@ -273,10 +273,10 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Random chains of real contexts (frozen and writable ancestors, unions, local ids, deletes where allowed,
-        /// parent writes after a child exists), then one random conjunctive rule run in the deepest context: its
-        /// distinct matches are a nested-loop join's over the rows the context's view shows, with Id constants in their
-        /// canonical form there, serially and on the parallel executor.
+        /// Random chains of real contexts (writes, unions, local ids and deletes at every level, each level frozen
+        /// before its child is made), then one random conjunctive rule run in the deepest context: its distinct matches
+        /// are a nested-loop join's over the rows the context's view shows, with Id constants in their canonical form
+        /// there, serially and on the parallel executor.
         /// </summary>
         [Theory]
         [InlineData(false, false)]
@@ -329,28 +329,25 @@ namespace Eggnog.Relations.Tests
             var chain = new List<Context> { root };
             for (var level = 0; ; level++)
             {
-                var allowRemove = level == 0 || chain[level - 1].IsFrozen;
-                RandomOps(rng, current, ids, f, r, g, rng.Next(1, 14), allowRemove, trace, level, large);
+                RandomOps(rng, current, ids, f, r, g, rng.Next(1, 14), true, trace, level, large);
                 current.Rebuild();
                 if (level == depth)
                     break;
 
-                if ((level == 0 || chain[level - 1].IsFrozen) && rng.Next(2) == 0)
-                {
-                    current.Freeze();
-                    trace.Add($"L{level} freeze");
-                }
-
-                var options = parallel ? new ContextOptions { Parallelism = new ParallelHeuristics(4) } : null;
-                var child = current.CreateChild(options);
-                if (parallel)
-                    child.Database.ParallelRuleSetsOverride = true;
-
-                if (current.IsFrozen == false && rng.Next(2) == 0)
+                // Sometimes a second, smaller batch without deletes; then the level freezes, as only a frozen context
+                // has children.
+                if (rng.Next(2) == 0)
                 {
                     RandomOps(rng, current, ids, f, r, g, rng.Next(1, 6), false, trace, level, large);
                     current.Rebuild();
                 }
+
+                current.Freeze();
+                trace.Add($"L{level} freeze");
+                var options = parallel ? new ContextOptions { Parallelism = new ParallelHeuristics(4) } : null;
+                var child = current.CreateChild(options);
+                if (parallel)
+                    child.Database.ParallelRuleSetsOverride = true;
 
                 chain.Add(child);
                 current = child;

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Eggnog.Tests.Values
 {
@@ -20,7 +19,6 @@ namespace Eggnog.Tests.Values
         {
             Id = id;
             Parent = parent;
-            parent?.Children.Add(this);
         }
 
         /// <summary>Gets the scope's number.</summary>
@@ -28,9 +26,6 @@ namespace Eggnog.Tests.Values
 
         /// <summary>Gets the parent's model; <c>null</c> for the root.</summary>
         public ContainerProgramScopeModel? Parent { get; }
-
-        /// <summary>Gets the children's models.</summary>
-        public List<ContainerProgramScopeModel> Children { get; } = new();
 
         /// <summary>Gets or sets whether the scope is frozen.</summary>
         public bool Frozen { get; set; }
@@ -40,13 +35,11 @@ namespace Eggnog.Tests.Values
 
         /// <summary>
         /// Gets the first key of the scope's range: a write takes a key no other scope's range holds, so no write
-        /// conflicts with another in any view, at the root or in the replay, but for an echo
-        /// (<see cref="ContainerProgramGenerator"/>), which writes a descendant's key with a value equal to the
-        /// descendant's in every view that sees both.
+        /// conflicts with another in any view, at the root or in the replay.
         /// </summary>
         public long Base => 100L * Id;
 
-        /// <summary>Gets the keys the scope's writes gave a container in any function, an echo's included.</summary>
+        /// <summary>Gets the keys the scope's writes gave a container in any function.</summary>
         public List<long> Keys { get; } = new();
 
         /// <summary>Gets the keys the scope's writes gave a vector in <c>fv</c>.</summary>
@@ -54,11 +47,6 @@ namespace Eggnog.Tests.Values
 
         /// <summary>Gets or sets the next fresh key, past the base; key 0 is the setup's.</summary>
         public int NextKey { get; set; } = 1;
-
-        /// <summary>
-        /// Gets whether a descendant of the scope is live.
-        /// </summary>
-        public bool HasLiveDescendants => Children.Any(child => child.Disposed == false || child.HasLiveDescendants);
 
         /// <summary>
         /// Gets the scope's chain, from the root to the scope.

@@ -8,12 +8,41 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// Tests for the lifecycle of contexts in non-frozen chains: creation, disposal rules, descendant gates, chains of
-    /// any depth and what testing them costs, the shared thread domain, and the refusal of a second thread and of
-    /// re-entrant structural calls; and the domains of children under frozen parents.
+    /// Tests for the lifecycle of contexts: creation, disposal rules, descendant gates, chains of any depth, the
+    /// refusal of a second thread and of re-entrant structural calls, that only a frozen context has children, and the
+    /// domains of children under frozen parents.
     /// </summary>
     public class ContextLifecycleTests
     {
+
+        /// <summary>
+        /// Runs <paramref name="body"/> on the calling thread while another thread holds <paramref name="context"/>'s
+        /// thread domain, and releases it afterwards.
+        /// </summary>
+        static void WhileAnotherThreadHolds(Context context, Action body)
+        {
+            using var held = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var owner = ConcurrencyTestThread.Start(() =>
+            {
+                using (context.Domain.Enter())
+                {
+                    held.Set();
+                    release.Wait();
+                }
+            });
+
+            held.Wait();
+            try
+            {
+                body();
+            }
+            finally
+            {
+                release.Set();
+                owner.Join();
+            }
+        }
 
         /// <summary>
         /// Children link to their parents with depths, ancestors, options and creation epochs; each context owns its
@@ -25,7 +54,18 @@ namespace Eggnog.Relations.Tests
             var store = new Store();
             var root = store.Root;
             store.AdvanceClock();
+            root.Freeze();
             var child = root.CreateChild();
+
+            // CreatedAt is the clock at creation; the root's is 0, and the semi-naive floor starts there.
+            Assert.Equal(0u, root.CreatedAt);
+            Assert.Equal(2u, child.CreatedAt);
+            Assert.Equal(2u, child.SemiNaiveFloor);
+            child.NoteRuleRun(5);
+            child.NoteRuleRun(3);
+            Assert.Equal(5u, child.SemiNaiveFloor);
+
+            child.Freeze();
             var options = new ContextOptions { InheritWatermarks = false };
             var grandchild = child.CreateChild(options);
 
@@ -47,38 +87,34 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(1, root.ChildCount);
             Assert.Equal(1, child.ChildCount);
 
-            // CreatedAt is the clock at creation; the root's is 0, and the semi-naive floor starts there.
-            Assert.Equal(0u, root.CreatedAt);
-            Assert.Equal(2u, child.CreatedAt);
-            Assert.Equal(2u, child.SemiNaiveFloor);
-            child.NoteRuleRun(5);
-            child.NoteRuleRun(3);
-            Assert.Equal(5u, child.SemiNaiveFloor);
-
-            // Each context owns its database; a child's shares the root's counters, functions, strata and containers.
+            // Each context owns its database; a child's shares the root's counters, functions, strata and containers,
+            // and runs serially under its frozen parent.
             Assert.Same(child, child.Database.Owner);
             Assert.NotSame(root.Database, child.Database);
             Assert.Same(root.Database.Counters, child.Database.Counters);
             Assert.Same(root.Database.ExternalFunctions, grandchild.Database.ExternalFunctions);
             Assert.Same(root.Database.Dependencies, grandchild.Database.Dependencies);
             Assert.Same(root.Database.Containers, grandchild.Database.Containers);
-            Assert.Same(root.Database.Parallelism, child.Database.Parallelism);
+            Assert.Same(ParallelHeuristics.Serial, child.Database.Parallelism);
             Assert.Equal(store.ClockCounter.Rep, grandchild.Database.ClockCounterRep);
-            Assert.False(child.IsFrozen);
+            Assert.True(child.IsFrozen);
             Assert.False(child.IsFaulted);
+            Assert.False(grandchild.IsFrozen);
         }
 
         /// <summary>
-        /// A child uses the parallelism its options name, or else its parent's.
+        /// A child of a frozen context uses the parallelism its options name, or else runs serially, as its siblings
+        /// may run at once.
         /// </summary>
         [Fact]
-        public void AChildTakesItsParallelismFromItsOptionsOrItsParent()
+        public void AChildTakesItsParallelismFromItsOptionsOrRunsSerially()
         {
             var store = new Store(new ParallelHeuristics(3));
-            var inherit = store.Root.CreateChild();
+            store.Root.Freeze();
+            var serial = store.Root.CreateChild();
             var custom = new ParallelHeuristics(2);
             var own = store.Root.CreateChild(new ContextOptions { Parallelism = custom });
-            Assert.Same(store.Root.Database.Parallelism, inherit.Database.Parallelism);
+            Assert.Same(ParallelHeuristics.Serial, serial.Database.Parallelism);
             Assert.Same(custom, own.Database.Parallelism);
         }
 
@@ -91,7 +127,9 @@ namespace Eggnog.Relations.Tests
         {
             var store = new Store();
             var root = store.Root;
+            root.Freeze();
             var child = root.CreateChild();
+            child.Freeze();
             var grandchild = child.CreateChild();
 
             Assert.Throws<InvalidOperationException>(() => root.Dispose());
@@ -124,6 +162,7 @@ namespace Eggnog.Relations.Tests
         public void HostIsSetOnceAndReleasedOnDispose()
         {
             var store = new Store();
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             var host = new object();
             child.Host = host;
@@ -136,7 +175,7 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// Each context's gate counts its live descendants as they are created and disposed, and a database can be
-        /// cloned only at a root without live descendants.
+        /// cloned at a root and not in a child.
         /// </summary>
         [Fact]
         public void GatesCountLiveDescendantsAndGuardClone()
@@ -144,7 +183,9 @@ namespace Eggnog.Relations.Tests
             var store = new Store();
             var root = store.Root;
             Assert.False(root.Gate.HasLiveDescendants);
+            root.Freeze();
             var a = root.CreateChild();
+            a.Freeze();
             var b = a.CreateChild();
             var c = root.CreateChild();
 
@@ -154,8 +195,7 @@ namespace Eggnog.Relations.Tests
             Assert.True(root.Gate.HasLiveDescendants);
             Assert.False(c.Gate.HasLiveDescendants);
 
-            // A root with live descendants, and any child, cannot be cloned.
-            Assert.Throws<InvalidOperationException>(() => root.Database.Clone());
+            // A child cannot be cloned.
             Assert.Throws<InvalidOperationException>(() => b.Database.Clone());
 
             b.Dispose();
@@ -183,7 +223,10 @@ namespace Eggnog.Relations.Tests
             var store = new Store();
             var chain = new List<Context> { store.Root };
             for (var i = 0; i < Depth; i++)
+            {
+                chain[^1].Freeze();
                 chain.Add(chain[^1].CreateChild());
+            }
 
             Assert.Equal(Depth, chain[^1].Depth);
             Assert.Equal(Depth, store.Root.Gate.LiveDescendants);
@@ -200,118 +243,45 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A chain's catch-up tests go by the store's change clock: building a 200-deep chain reads each level's cursors
-        /// into its ancestors a bounded number of times, O(depth²) reads in all rather than O(depth³), and rebuilding,
-        /// testing and extending the chain once nothing changed reads none; after a write at the root, one rebuild of the
-        /// leaf reads each level's cursors at most a few times and shows the row at the leaf.
-        /// </summary>
-        [Fact]
-        public void TestingAChainThatDidNotChangeReadsNoAncestorCursor()
-        {
-            const int Depth = 200;
-            const long Bound = 2L * Depth * (Depth + 1);
-            var store = new Store();
-            var f = store.AddTable(LayeredTestUtil.MaxFunction(1), name: "f");
-            var chain = new List<Context> { store.Root };
-            for (var i = 0; i < Depth; i++)
-                chain.Add(chain[^1].CreateChild());
-
-            long Reads()
-            {
-                long reads = 0;
-                for (var i = 1; i < chain.Count; i++)
-                    reads += chain[i].Tables!.Statistics.AncestorCursorReads;
-
-                return reads;
-            }
-
-            var leaf = chain[^1];
-            Assert.False(leaf.Rebuild());
-            Assert.InRange(Reads(), 0, Bound);
-            Assert.True(leaf.IsClean);
-            var before = Reads();
-            Assert.False(leaf.Rebuild());
-            Assert.True(leaf.IsClean);
-            Assert.True(leaf.IsViewCurrent);
-            leaf.CreateChild().Dispose();
-            Assert.True(leaf.IsClean);
-            Assert.Equal(before, Reads());
-
-            LayeredTestUtil.Insert(store.Root, f, 1, 1, 0);
-            Assert.False(leaf.IsClean);
-            before = Reads();
-            leaf.Rebuild();
-            Assert.True(leaf.IsClean);
-            Assert.InRange(Reads() - before, 1, Bound);
-            Assert.Equal(1, leaf.GetView(f).VisibleCount);
-
-            for (var i = chain.Count - 1; i > 0; i--)
-                chain[i].Dispose();
-        }
-
-        /// <summary>
-        /// Every context of a chain with no frozen context shares the root's thread domain.
-        /// </summary>
-        [Fact]
-        public void ANonFrozenChainSharesOneDomain()
-        {
-            var store = new Store();
-            var child = store.Root.CreateChild();
-            var grandchild = child.CreateChild();
-            var sibling = store.Root.CreateChild();
-            Assert.Same(store.Root.Domain, child.Domain);
-            Assert.Same(store.Root.Domain, grandchild.Domain);
-            Assert.Same(store.Root.Domain, sibling.Domain);
-            Assert.False(store.Root.Domain.IsHeld);
-        }
-
-        /// <summary>
-        /// While one thread holds a chain's domain, structural calls from another thread on any context of the chain
-        /// throw and change nothing; once the domain is free they succeed.
+        /// While one thread holds a context's domain, structural calls from another thread on the context throw and
+        /// change nothing: at the writable root, adding a table and freezing; in a child of the frozen root, disposing
+        /// and freezing. Once the domain is free they succeed.
         /// </summary>
         [Fact]
         public void TwoThreadsOnOneDomainThrow()
         {
             var store = new Store();
-            var child = store.Root.CreateChild();
-            var grandchild = child.CreateChild();
-            using var held = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
-
-            // One thread holds the domain through the grandchild, which shares it with the whole chain.
-            var owner = ConcurrencyTestThread.Start(() =>
+            var root = store.Root;
+            WhileAnotherThreadHolds(root, () =>
             {
-                using (grandchild.Domain.Enter())
-                {
-                    held.Set();
-                    release.Wait();
-                }
+                Assert.Throws<InvalidOperationException>(() => store.AddTable(StoreTests.Function(store)));
+                Assert.Throws<InvalidOperationException>(() => root.Freeze());
+                Assert.Equal(1, root.Database.TableCount);
+                Assert.False(root.IsFrozen);
             });
 
-            held.Wait();
-            try
-            {
-                Assert.Throws<InvalidOperationException>(() => store.Root.CreateChild());
-                Assert.Throws<InvalidOperationException>(() => child.CreateChild());
-                Assert.Throws<InvalidOperationException>(() => grandchild.Dispose());
-                Assert.Throws<InvalidOperationException>(() => store.AddTable(StoreTests.Function(store)));
-                Assert.False(grandchild.IsDisposed);
-                Assert.Equal(1, child.ChildCount);
-            }
-            finally
-            {
-                release.Set();
-                owner.Join();
-            }
-
             // Once the domain is free, the same calls succeed on this thread.
-            grandchild.Dispose();
+            store.AddTable(StoreTests.Function(store));
+            root.Freeze();
+
+            var child = root.CreateChild();
+            WhileAnotherThreadHolds(child, () =>
+            {
+                Assert.Throws<InvalidOperationException>(() => child.Dispose());
+                Assert.Throws<InvalidOperationException>(() => child.Freeze());
+                Assert.False(child.IsDisposed);
+                Assert.False(child.IsFrozen);
+                Assert.Equal(1, root.ChildCount);
+            });
+
+            child.Freeze();
             child.CreateChild().Dispose();
+            child.Dispose();
         }
 
         /// <summary>
-        /// Children of a frozen context get domains of their own, so siblings run on different threads at once;
-        /// freezing gives each live child subtree a new domain; a frozen context is read without its domain.
+        /// Children of a frozen context get domains of their own, so siblings run on different threads at once, and so
+        /// do the children of a frozen child; a frozen context keeps its domain and is read without it.
         /// </summary>
         [Fact]
         public void FrozenParentDomains()
@@ -319,62 +289,37 @@ namespace Eggnog.Relations.Tests
             var store = new Store();
             var root = store.Root;
             var ids = new[] { root.NewId(), root.NewId(), root.NewId(), root.NewId() };
-            var early = root.CreateChild();
-            var earlyChild = early.CreateChild();
             var rootDomain = root.Domain;
-            Assert.Same(rootDomain, early.Domain);
-            Assert.Same(rootDomain, earlyChild.Domain);
-
-            // Freezing gives each live child subtree a domain of its own, shared within the subtree.
             root.Freeze();
             Assert.Same(rootDomain, root.Domain);
-            Assert.NotSame(rootDomain, early.Domain);
-            Assert.Same(early.Domain, earlyChild.Domain);
 
-            // Children of a frozen context each get their own domain; a grandchild of one that is not frozen shares it.
+            // Children of a frozen context each get their own domain, and so does a child of a frozen child.
+            var early = root.CreateChild();
             var a = root.CreateChild();
             var b = root.CreateChild();
             Assert.NotSame(a.Domain, b.Domain);
             Assert.NotSame(rootDomain, a.Domain);
             Assert.NotSame(early.Domain, a.Domain);
-            var a1 = a.CreateChild();
-            Assert.Same(a.Domain, a1.Domain);
             var aDomain = a.Domain;
             a.Freeze();
             Assert.Same(aDomain, a.Domain);
+            var a1 = a.CreateChild();
             Assert.NotSame(aDomain, a1.Domain);
 
             // Siblings under a frozen parent run concurrently: while one thread holds b's domain, this thread works in
-            // early's subtree and in a1, and reads the frozen root, but b itself is refused.
-            using var held = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
-            var owner = ConcurrencyTestThread.Start(() =>
+            // early and in a1, and reads the frozen root, but b itself is refused.
+            WhileAnotherThreadHolds(b, () =>
             {
-                using (b.Domain.Enter())
-                {
-                    held.Set();
-                    release.Wait();
-                }
-            });
-
-            held.Wait();
-            try
-            {
-                Assert.True(earlyChild.Union(ids[1], ids[0]));
-                earlyChild.Rebuild();
-                Assert.Equal(ids[0], earlyChild.Find(ids[1]));
+                Assert.True(early.Union(ids[1], ids[0]));
+                early.Rebuild();
+                Assert.Equal(ids[0], early.Find(ids[1]));
                 Assert.True(a1.Union(ids[3], ids[2]));
                 a1.Rebuild();
                 Assert.Equal(ids[2], a1.Find(ids[3]));
                 Assert.Equal(ids[1], root.Find(ids[1]));
                 Assert.Throws<InvalidOperationException>(() => b.Union(ids[0], ids[2]));
-                Assert.Throws<InvalidOperationException>(() => b.CreateChild());
-            }
-            finally
-            {
-                release.Set();
-                owner.Join();
-            }
+                Assert.Throws<InvalidOperationException>(() => b.Freeze());
+            });
 
             Assert.True(b.Union(ids[0], ids[2]));
             Assert.False(b.IsFaulted);
@@ -387,24 +332,86 @@ namespace Eggnog.Relations.Tests
         public void ReentrantCreateChildAndDisposeThrow()
         {
             var store = new Store();
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
+            child.Freeze();
             var grandchild = child.CreateChild();
 
             // Inside an operation of the domain (a write, an action, a visitor) structural calls are refused.
             using (store.Root.Domain.Enter())
             {
                 Assert.Throws<InvalidOperationException>(() => store.Root.CreateChild());
+                Assert.Equal(1, store.Root.Domain.Depth);
+            }
+
+            using (child.Domain.Enter())
                 Assert.Throws<InvalidOperationException>(() => child.CreateChild());
+
+            using (grandchild.Domain.Enter())
+            {
                 Assert.Throws<InvalidOperationException>(() => grandchild.Dispose());
                 Assert.False(grandchild.IsDisposed);
-                Assert.Equal(1, store.Root.Domain.Depth);
 
                 // Reads and mints stay allowed.
                 Assert.True(grandchild.IsLocalId(grandchild.NewId()));
             }
 
             Assert.Equal(0, store.Root.Domain.Depth);
+            Assert.Equal(1, child.ChildCount);
             grandchild.Dispose();
+            child.Dispose();
+        }
+
+        /// <summary>
+        /// Only a frozen context has children: a writable root and a writable child of a frozen root each refuse
+        /// <c>CreateChild</c> before they are entered, rebuilt or settled, their pending union still pending, their
+        /// change stamps, the root's and the store's clock unmoved, and no descendant counted. Each stays usable, for a
+        /// rebuild and a write, and once frozen creates a child with a domain of its own.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AWritableContextRefusesCreateChildUntilItIsFrozen(bool atRoot)
+        {
+            var store = new Store();
+            var f = store.AddTable(LayeredTestUtil.MaxFunction(1), name: "f");
+            var root = store.Root;
+            var ids = new[] { root.NewId(), root.NewId(), root.NewId() };
+            if (atRoot == false)
+                root.Freeze();
+
+            var context = atRoot ? root : root.CreateChild();
+            LayeredTestUtil.Insert(context, f, ids[0], 1, 0);
+            context.Union(ids[1], ids[2]);
+            Assert.False(context.IsClean);
+            var version = context.Version;
+            var rootVersion = root.Version;
+            var epochs = store.EpochsUsed;
+
+            var refused = Assert.Throws<InvalidOperationException>(() => context.CreateChild());
+            Assert.Equal("The context is not frozen; freeze it before creating a child of it.", refused.Message);
+            Assert.Equal(0, context.ChildCount);
+            Assert.False(context.Gate.HasLiveDescendants);
+            Assert.False(context.IsClean);
+            Assert.Equal(version, context.Version);
+            Assert.Equal(rootVersion, root.Version);
+            Assert.Equal(epochs, store.EpochsUsed);
+            Assert.False(context.Domain.IsHeld);
+            Assert.False(context.IsFrozen);
+            Assert.False(context.IsFaulted);
+
+            context.Rebuild();
+            Assert.True(context.IsClean);
+            Assert.Equal(context.Find(ids[1]), context.Find(ids[2]));
+            LayeredTestUtil.Insert(context, f, ids[1], 2, 0);
+
+            context.Freeze();
+            var child = context.CreateChild();
+            Assert.Same(context, child.Parent);
+            Assert.Equal(1, context.ChildCount);
+            Assert.NotSame(context.Domain, child.Domain);
+            Assert.Equal(1u, LayeredTestUtil.Row(child, f, ids[0])![1]);
+            Assert.Equal(2u, LayeredTestUtil.Row(child, f, child.Find(ids[2]))![1]);
             child.Dispose();
         }
 

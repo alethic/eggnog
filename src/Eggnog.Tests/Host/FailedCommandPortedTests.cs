@@ -792,10 +792,8 @@ namespace Eggnog.Tests.Host
             Assert.False(t.Has(t.Num.Of(72L)));
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void ABatchsRowsAndTheUnionThatMakesThemMeetKeepEgglogsRowInAChild(bool frozen)
+        [Fact]
+        public void ABatchsRowsAndTheUnionThatMakesThemMeetKeepEgglogsRowInAChild()
         {
             // (W (Num 4)) (push) (set (h (W (Num 0))) 2) (set (h (W (Num 4))) 1) (union (W (Num 4)) (W (Num 0))):
             // "Illegal merge attempted for function h", and h keeps 1, the row at the key the rebuild keeps (probe
@@ -806,9 +804,7 @@ namespace Eggnog.Tests.Host
             var num = graph.DefineConstructor<long, Node>("Num");
             var w = graph.DefineConstructor<Node, Node>("W");
             var h = graph.DefineFunction<Node, long>("h");
-            if (frozen)
-                graph.Root.Freeze();
-
+            graph.Root.Freeze();
             var s = graph.Root.CreateChild();
             s.Make(w.Of(num.Of(4L)));
             s.Write(writer =>
@@ -822,10 +818,8 @@ namespace Eggnog.Tests.Host
             Assert.False(s.IsFaulted);
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void AFactsWriteAndTheUnionItsPrimitiveHeldKeepEgglogsRowInAChild(bool frozen)
+        [Fact]
+        public void AFactsWriteAndTheUnionItsPrimitiveHeldKeepEgglogsRowInAChild()
         {
             // (push) (union (Num 0) (Num 1)) (set (q (Num 5)) (Num 4))
             // (set (q (Num 0)) (vec-get (vec-union (vec-of (Num 5)) (vec-of (Num 1))) 0)): "Illegal merge attempted for
@@ -836,9 +830,7 @@ namespace Eggnog.Tests.Host
             graph.Values.RegisterVec<Node>();
             var num = graph.DefineConstructor<long, Node>("Num");
             var q = graph.DefineFunction<Node, Node>("q");
-            if (frozen)
-                graph.Root.Freeze();
-
+            graph.Root.Freeze();
             var s = graph.Root.CreateChild();
             s.Union(s.Make(num.Of(0L)), s.Make(num.Of(1L)));
             s.Assume(q.Of(num.Of(5L)).Is(num.Of(4L)));
@@ -850,10 +842,8 @@ namespace Eggnog.Tests.Host
             Assert.False(s.IsFaulted);
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void AFactsWriteThatTheUnionItsPrimitiveHeldMakesEqualStandsInAChild(bool frozen)
+        [Fact]
+        public void AFactsWriteThatTheUnionItsPrimitiveHeldMakesEqualStandsInAChild()
         {
             // (push) (set (q (Num 4)) (Num 0)) (union (Num 0) (Num 5))
             // (set (q (Num 5)) (vec-get (vec-union (vec-of (Num 4)) (vec-of (Num 0))) 0)): the union makes (Num 4) one
@@ -864,9 +854,7 @@ namespace Eggnog.Tests.Host
             graph.Values.RegisterVec<Node>();
             var num = graph.DefineConstructor<long, Node>("Num");
             var q = graph.DefineFunction<Node, Node>("q");
-            if (frozen)
-                graph.Root.Freeze();
-
+            graph.Root.Freeze();
             var s = graph.Root.CreateChild();
             s.Assume(q.Of(num.Of(4L)).Is(num.Of(0L)));
             s.Union(s.Make(num.Of(0L)), s.Make(num.Of(5L)));

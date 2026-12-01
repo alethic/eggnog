@@ -13,12 +13,15 @@ namespace Eggnog.Relations.Tests
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Commands write and run rules in contexts up to three deep (four levels with the root), create children of
-    /// writable and frozen contexts, change ancestors after their children exist, freeze contexts whose parents are
-    /// frozen (the root at a random step, in two programs of three), dispose leaves, and in the history family delete
-    /// and clear rows anywhere: the generator does not ask whether the engine's retraction rule allows it, the harness
-    /// does, and checks the engine's refusal where it does not. Family A starts from a pool of root ids that rule
-    /// constants name; family B from the terms <c>num(0..3)</c>.
+    /// Commands write and run rules in contexts up to three deep (four levels with the root) and create children of
+    /// frozen contexts only: a child drawn for a context that is still writable is created right after a freeze of
+    /// that context, which, like the copy egglog's push saves, never changes again. So a context with live children is
+    /// frozen, and only leaves are written. Commands also freeze contexts (the root at a random step, in two programs
+    /// of three, unless a child froze it before), dispose leaves, and in the history family delete and clear rows,
+    /// which every writable context may do: it has no live children, and it is the root or a child of a frozen
+    /// context. A step that finds no writable context creates a child of a frozen one instead, or disposes a leaf when
+    /// no context may have another child, so every program runs its steps. Family A starts from a pool of root ids
+    /// that rule constants name; family B from the terms <c>num(0..3)</c>.
     /// </para>
     /// <para>
     /// The generator keeps a structural model (which contexts live, are frozen, how deep, which ids each may use) so
@@ -138,6 +141,45 @@ namespace Eggnog.Relations.Tests
                 return owner.Count - 1;
             }
 
+            void Freeze(int x)
+            {
+                Add(new ColorCommand(ColorCommandKind.Freeze, x, -1, [], 0, -1));
+                frozen[x] = true;
+            }
+
+            // A child of a live context less than three deep, which is frozen first if it is writable; false when no
+            // context may have another child.
+            bool TryChild()
+            {
+                var candidates = Enumerable.Range(0, parent.Count).Where(c => live[c] && depth[c] < 3).ToList();
+                if (candidates.Count == 0 || live.Count(l => l) >= MaxLive)
+                    return false;
+
+                var p = candidates[random.Next(candidates.Count)];
+                if (frozen[p] == false)
+                    Freeze(p);
+
+                parent.Add(p);
+                depth.Add(depth[p] + 1);
+                frozen.Add(false);
+                live.Add(true);
+                Add(new ColorCommand(ColorCommandKind.Child, p, -1, [], 0, parent.Count - 1));
+                return true;
+            }
+
+            // Disposes a leaf (writable or frozen); false when the root is the only live context.
+            bool TryDispose()
+            {
+                var leaves = Enumerable.Range(1, parent.Count - 1).Where(c => live[c] && LiveChildren(c) == 0).ToList();
+                if (leaves.Count == 0)
+                    return false;
+
+                var leaf = leaves[random.Next(leaves.Count)];
+                live[leaf] = false;
+                Add(new ColorCommand(ColorCommandKind.Dispose, leaf, -1, [], 0, -1));
+                return true;
+            }
+
             if (family.Minting)
             {
                 for (var v = 0; v < 4; v++)
@@ -154,14 +196,20 @@ namespace Eggnog.Relations.Tests
             {
                 if (step == freezeRootAt && frozen[0] == false)
                 {
-                    Add(new ColorCommand(ColorCommandKind.Freeze, 0, -1, [], 0, -1));
-                    frozen[0] = true;
+                    Freeze(0);
                     continue;
                 }
 
                 var writable = Enumerable.Range(0, parent.Count).Where(c => live[c] && frozen[c] == false).ToList();
                 if (writable.Count == 0)
-                    break;
+                {
+                    // Every live context is frozen: a child of one gives the program a context to write, or a disposed
+                    // leaf makes room for one.
+                    if (TryChild() == false && TryDispose() == false)
+                        break;
+
+                    continue;
+                }
 
                 var x = writable[random.Next(writable.Count)];
                 var ids = Ids(x);
@@ -216,26 +264,12 @@ namespace Eggnog.Relations.Tests
                         Add(new ColorCommand(ColorCommandKind.Saturate, x, -1, [], random.Next(3) == 0 ? 1 + random.Next((1 << rules.Count) - 1) : (1 << rules.Count) - 1, random.Next(2)));
                         break;
                     case < 73:
-                    {
-                        // A child of a writable or a frozen context.
-                        var candidates = Enumerable.Range(0, parent.Count).Where(c => live[c] && depth[c] < 3).ToList();
-                        if (candidates.Count == 0 || live.Count(l => l) >= MaxLive)
-                            break;
-
-                        var p = candidates[random.Next(candidates.Count)];
-                        parent.Add(p);
-                        depth.Add(depth[p] + 1);
-                        frozen.Add(false);
-                        live.Add(true);
-                        Add(new ColorCommand(ColorCommandKind.Child, p, -1, [], 0, parent.Count - 1));
+                        TryChild();
                         break;
-                    }
                     case < 79:
-                        if (x != 0 && frozen[parent[x]])
-                        {
-                            Add(new ColorCommand(ColorCommandKind.Freeze, x, -1, [], 0, -1));
-                            frozen[x] = true;
-                        }
+                        // A child's parent is frozen, so any writable child may be.
+                        if (x != 0)
+                            Freeze(x);
 
                         break;
                     case < 88:
@@ -249,17 +283,8 @@ namespace Eggnog.Relations.Tests
 
                         break;
                     case < 93:
-                    {
-                        // Dispose a leaf (writable or frozen).
-                        var leaves = Enumerable.Range(1, parent.Count - 1).Where(c => live[c] && LiveChildren(c) == 0).ToList();
-                        if (leaves.Count == 0)
-                            break;
-
-                        var leaf = leaves[random.Next(leaves.Count)];
-                        live[leaf] = false;
-                        Add(new ColorCommand(ColorCommandKind.Dispose, leaf, -1, [], 0, -1));
+                        TryDispose();
                         break;
-                    }
                     case < 96:
                         Add(new ColorCommand(ColorCommandKind.Rebuild, x, -1, [], 0, -1));
                         break;

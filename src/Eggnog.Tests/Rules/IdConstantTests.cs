@@ -244,18 +244,16 @@ namespace Eggnog.Tests.Rules
         }
 
         /// <summary>
-        /// The same under a writable, idle root: the child of the writable root unions the two root classes, and the
-        /// rule matches in the child and not at the root.
+        /// The same with the rule defined on a writable, idle root, which reads the two classes as different: the root
+        /// then freezes, a child of it unions the two root classes, and the rule matches in the child and not at the
+        /// root.
         /// </summary>
         [Fact]
-        public void AGlobalRulesClassConstantsUnionedInAChildOfAWritableRootMatchThere()
+        public void AGlobalRuleDefinedOnAWritableRootMatchesInAChildThatUnionsItsClassConstants()
         {
             var t = new NodeTheory();
             var a = t.Root.Make(t.A.Of());
             var b = t.Root.Make(t.B.Of());
-            var child = t.Root.CreateChild();
-            child.Union(a, b);
-            child.Assume(t.Tag.Of(a));
 
             var defined = Record.Exception(() => t.Rules.DefineRule("equated", r =>
             {
@@ -265,6 +263,10 @@ namespace Eggnog.Tests.Rules
             }));
 
             Assert.Null(defined);
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+            child.Union(a, b);
+            child.Assume(t.Tag.Of(a));
             child.Run(Schedule.Saturate(t.Rules));
             Assert.True(child.Check(t.Num.Of(7L)));
             Assert.False(t.Root.Check(t.Num.Of(7L)));
@@ -272,7 +274,8 @@ namespace Eggnog.Tests.Rules
 
         /// <summary>
         /// A local rule runs in its owner and its descendants: two classes that differ in the owner but are one class
-        /// in a descendant match in the descendant.
+        /// in a descendant match in the descendant. The owner defines the rule, then freezes, and its child unions the
+        /// classes.
         /// </summary>
         [Fact]
         public void ALocalRulesClassConstantsUnionedInADescendantMatchThere()
@@ -282,9 +285,6 @@ namespace Eggnog.Tests.Rules
             var b = t.Root.Make(t.B.Of());
             t.Root.Freeze();
             var owner = t.Root.CreateChild();
-            var inner = owner.CreateChild();
-            inner.Union(a, b);
-            inner.Assume(t.Tag.Of(a));
 
             var defined = Record.Exception(() => owner.DefineRule(t.Rules, "equated", r =>
             {
@@ -294,6 +294,10 @@ namespace Eggnog.Tests.Rules
             }));
 
             Assert.Null(defined);
+            owner.Freeze();
+            var inner = owner.CreateChild();
+            inner.Union(a, b);
+            inner.Assume(t.Tag.Of(a));
             inner.Run(Schedule.Saturate(t.Rules));
             Assert.True(inner.Check(t.Num.Of(7L)));
         }
@@ -355,53 +359,66 @@ namespace Eggnog.Tests.Rules
 
         /// <summary>
         /// A rule defined while the root is busy compares its equated constants at run time: it matches in a child that
-        /// unions the two root classes, and not at the root.
+        /// unions the two root classes, and not at the root. The child is a copy of the frozen root, and the root runs
+        /// after it at the root of a fresh graph that runs the commands before the child again, the e-graph the child
+        /// copied.
         /// </summary>
         [Fact]
         public async Task TheRunTimeComparisonMatchesInAChildThatUnionsTheClasses()
         {
-            var t = new NodeTheory();
-            var a = t.Root.Make(t.A.Of());
-            var b = t.Root.Make(t.B.Of());
-            using var entered = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
-            var blocking = t.Graph.DefineRuleset("blocking");
-            blocking.DefineRule("block", r =>
-            {
-                var n = r.Var<long>("n");
-                r.When(t.Num.Of(n));
-                r.Where(n, _ =>
-                {
-                    entered.Set();
-                    release.Wait(TimeSpan.FromSeconds(30));
-                    return true;
-                });
-            });
-            t.Root.Assume(t.Num.Of(1L));
-            var run = Task.Factory.StartNew(() => t.Root.Run(blocking), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(30)));
-            try
-            {
-                t.Rules.DefineRule("while busy", r =>
-                {
-                    var x = r.Var<Node>("x");
-                    r.When(t.Tag.Of(x), x.Is(a), x.Is(b));
-                    r.Then(t.Num.Of(7L));
-                });
-            }
-            finally
-            {
-                release.Set();
-            }
-
-            await run;
-            t.Root.Assume(t.Tag.Of(a));
+            var (t, a, b) = await Program();
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Union(a, b);
             child.Run(Schedule.Saturate(t.Rules));
             Assert.True(child.Check(t.Num.Of(7L)));
+
+            (t, _, _) = await Program();
             t.Root.Run(Schedule.Saturate(t.Rules));
             Assert.False(t.Root.Check(t.Num.Of(7L)));
+
+            // The commands before the child, in a fresh graph: the rule is defined while another thread runs the root,
+            // and the root then tags a.
+            static async Task<(NodeTheory T, Node A, Node B)> Program()
+            {
+                var t = new NodeTheory();
+                var a = t.Root.Make(t.A.Of());
+                var b = t.Root.Make(t.B.Of());
+                using var entered = new ManualResetEventSlim();
+                using var release = new ManualResetEventSlim();
+                var blocking = t.Graph.DefineRuleset("blocking");
+                blocking.DefineRule("block", r =>
+                {
+                    var n = r.Var<long>("n");
+                    r.When(t.Num.Of(n));
+                    r.Where(n, _ =>
+                    {
+                        entered.Set();
+                        release.Wait(TimeSpan.FromSeconds(30));
+                        return true;
+                    });
+                });
+                t.Root.Assume(t.Num.Of(1L));
+                var run = Task.Factory.StartNew(() => t.Root.Run(blocking), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                Assert.True(entered.Wait(TimeSpan.FromSeconds(30)));
+                try
+                {
+                    t.Rules.DefineRule("while busy", r =>
+                    {
+                        var x = r.Var<Node>("x");
+                        r.When(t.Tag.Of(x), x.Is(a), x.Is(b));
+                        r.Then(t.Num.Of(7L));
+                    });
+                }
+                finally
+                {
+                    release.Set();
+                }
+
+                await run;
+                t.Root.Assume(t.Tag.Of(a));
+                return (t, a, b);
+            }
         }
 
         /// <summary>

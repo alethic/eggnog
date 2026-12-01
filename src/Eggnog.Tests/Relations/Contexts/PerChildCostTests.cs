@@ -10,17 +10,16 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// A child pays in proportion to what it touches: the same child workload over roots of 20k and 200k rows examines
-    /// and copies exactly the same ancestor rows, and allocates within 1.5× as much, also for the first child of a
-    /// writable root and on the copy-volume benchmark's workload. Open children leave the root's write path as it is:
-    /// the root's tables keep their eager pending queues, and its publication path allocates what an eager state does.
+    /// and copies exactly the same ancestor rows, and allocates within 1.5× as much, also on the copy-volume
+    /// benchmark's workload. Children leave the root's write path as it is: the root's tables keep their eager pending
+    /// queues while children are open, and its publication path allocates what an eager state does.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The root holds <c>f(x) → v</c> for every id and <c>r(x, x+1)</c> for every id; the child unions the first 200
     /// ids in pairs (100 unions), which makes 100 of them its own losers, and rebuilds. The rebuild then finds, through
     /// the frozen root's rebuild indexes, exactly the rows naming those losers (one <c>f</c> row and two <c>r</c> rows
-    /// each), whatever the root's size, and never scans. The catch-up case appends a fixed number of rows to a root
-    /// that is not frozen.
+    /// each), whatever the root's size, and never scans.
     /// </para>
     /// <para>
     /// The copy-volume root (<see cref="CopyVolumeRoot"/>) is the copy-volume benchmark's: one <c>f</c> row and one
@@ -139,191 +138,6 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The same workload under a root that is not frozen, with no warm-up child: the first child of a 20k-row and
-        /// of a 200k-row writable root examines and copies the same rows and allocates within 1.5 times as much,
-        /// measured from after its creation. Building the root's rebuild indexes is the root's work when it creates the
-        /// child, so the child's rebuild never builds a whole ancestor index on its path.
-        /// </summary>
-        [Fact]
-        public void TheFirstChildOfAWritableRootDoesNotPayForTheRootsSize()
-        {
-            static (LayerStatistics Statistics, long Bytes) Run(int rows)
-            {
-                var store = new Store(ParallelHeuristics.Serial);
-                var f = store.AddTable(MaxFunction(1), name: "f");
-                var r = store.AddTable(Relation(2), name: "r");
-                var root = store.Root;
-                var ids = new uint[rows];
-                for (var i = 0; i < rows; i++)
-                    ids[i] = root.NewId();
-
-                root.Write(state =>
-                {
-                    for (var i = 0; i < ids.Length; i++)
-                    {
-                        state.StageInsert(f, [ids[i], (uint)(i % 7), state.Timestamp]);
-                        state.StageInsert(r, [ids[i], ids[(i + 1) % ids.Length], state.Timestamp]);
-                    }
-
-                    return 0;
-                });
-
-                var child = root.CreateChild();
-                GC.Collect();
-                var before = GC.GetAllocatedBytesForCurrentThread();
-                child.Write((ids, store.UnionFindTable), static (state, args) =>
-                {
-                    Span<uint> row = stackalloc uint[3];
-                    for (var i = 0; i < Unions; i++)
-                    {
-                        row[0] = args.ids[2 * i];
-                        row[1] = args.ids[2 * i + 1];
-                        row[2] = state.Timestamp;
-                        state.StageInsert(args.UnionFindTable, row);
-                    }
-
-                    return 0;
-                });
-                child.Rebuild();
-                var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-                return (child.Tables!.Statistics, bytes);
-            }
-
-            var small = Run(20_000);
-            var large = Run(200_000);
-            Assert.Equal(3 * Unions, small.Statistics.AncestorRowsExamined);
-            Assert.Equal(small.Statistics.AncestorRowsExamined, large.Statistics.AncestorRowsExamined);
-            Assert.Equal(small.Statistics.RowsCopied, large.Statistics.RowsCopied);
-            Assert.Equal(0, large.Statistics.CatchUpRowsExamined);
-            Assert.True(large.Bytes <= small.Bytes * 3 / 2, $"the first child of a writable root allocated {small.Bytes} bytes over a 20k-row root and {large.Bytes} over a 200k-row root");
-        }
-
-        /// <summary>
-        /// A root that is not frozen appends 50 rows after its child exists: the child's catch-up examines exactly
-        /// those 50, whatever the root's size, and copies the one whose key it holds.
-        /// </summary>
-        [Fact]
-        public void ACatchUpExaminesOnlyTheAncestorsAppends()
-        {
-            static LayerStatistics Run(int rows)
-            {
-                var store = new Store(ParallelHeuristics.Serial);
-                var f = store.AddTable(MaxFunction(1), name: "f");
-                var root = store.Root;
-                var ids = new uint[rows];
-                for (var i = 0; i < rows; i++)
-                    ids[i] = root.NewId();
-
-                root.Write(state =>
-                {
-                    foreach (var id in ids)
-                        state.StageInsert(f, [id, 1, state.Timestamp]);
-
-                    return 0;
-                });
-
-                var child = root.CreateChild();
-                Insert(child, f, ids[0], 9, 0);
-                root.Write(state =>
-                {
-                    for (var i = 0; i < 50; i++)
-                        state.StageInsert(f, [ids[i], 5, state.Timestamp]);
-
-                    return 0;
-                });
-
-                child.Rebuild();
-                Assert.Equal(9u, Row(child, f, ids[0])![1]);
-                Assert.Equal(5u, Row(child, f, ids[1])![1]);
-                return child.Tables!.Statistics;
-            }
-
-            var small = Run(20_000);
-            var large = Run(200_000);
-            Assert.Equal(50, small.CatchUpRowsExamined);
-            Assert.Equal(small.CatchUpRowsExamined, large.CatchUpRowsExamined);
-            Assert.Equal(small.RowsCopied, large.RowsCopied);
-            Assert.Equal(1, large.RowsCopied);
-        }
-
-        static (Store Store, TableId F, uint[] Ids) WritableRoot(int rows)
-        {
-            var store = new Store(ParallelHeuristics.Serial);
-            var f = store.AddTable(MaxFunction(1), name: "f");
-            var root = store.Root;
-            var ids = new uint[rows];
-            for (var i = 0; i < rows; i++)
-                ids[i] = root.NewId();
-
-            root.Write(state =>
-            {
-                for (var i = 0; i < ids.Length; i++)
-                    state.StageInsert(f, [ids[i], (uint)(i % 7), state.Timestamp]);
-
-                return 0;
-            });
-            return (store, f, ids);
-        }
-
-        /// <summary>
-        /// Bytes and time of one child of a writable root: one union of two root ids, then a rebuild (which probes the
-        /// root's rebuild index). Measured from after CreateChild, so the root's settle is excluded.
-        /// </summary>
-        static (long Bytes, double Ms, long Examined) ChildUnion(Store store, uint a, uint b)
-        {
-            var child = store.Root.CreateChild();
-            GC.Collect();
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            child.Union(a, b);
-            child.Rebuild();
-            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
-            watch.Stop();
-            var examined = child.Tables!.Statistics.AncestorRowsExamined;
-            child.Dispose();
-            return (bytes, watch.Elapsed.TotalMilliseconds, examined);
-        }
-
-        /// <summary>
-        /// The first single-union child of a writable root examines as many ancestor rows over 20,000 rows as over
-        /// 200,000, and allocates within 1.5 times as much, the root's rebuild index included; the second child is
-        /// reported beside it.
-        /// </summary>
-        [Fact]
-        public void FirstChildOfAWritableRootPaysForTheRootsRebuildIndex()
-        {
-            var (smallStore, _, smallIds) = WritableRoot(20_000);
-            var (largeStore, _, largeIds) = WritableRoot(200_000);
-
-            var small1 = ChildUnion(smallStore, smallIds[0], smallIds[1]);
-            var large1 = ChildUnion(largeStore, largeIds[0], largeIds[1]);
-            var small2 = ChildUnion(smallStore, smallIds[2], smallIds[3]);
-            var large2 = ChildUnion(largeStore, largeIds[2], largeIds[3]);
-            output.WriteLine($"first child:  20k {small1.Bytes} B {small1.Ms:F2} ms examined {small1.Examined}; 200k {large1.Bytes} B {large1.Ms:F2} ms examined {large1.Examined}");
-            output.WriteLine($"second child: 20k {small2.Bytes} B {small2.Ms:F2} ms examined {small2.Examined}; 200k {large2.Bytes} B {large2.Ms:F2} ms examined {large2.Examined}");
-            Assert.Equal(small1.Examined, large1.Examined);
-            Assert.True(large1.Bytes <= small1.Bytes * 3 / 2, $"first child: {small1.Bytes} B over 20k rows, {large1.Bytes} B over 200k rows");
-        }
-
-        /// <summary>
-        /// With the root's rebuild index built beforehand, the first child of a writable root allocates within 1.5
-        /// times as much over 200,000 rows as over 20,000.
-        /// </summary>
-        [Fact]
-        public void WithTheRootsRebuildIndexPrebuiltTheFirstChildIsFlat()
-        {
-            var (smallStore, sf, smallIds) = WritableRoot(20_000);
-            var (largeStore, lf, largeIds) = WritableRoot(200_000);
-            Assert.Null(typeof(SortedWritesTable).GetField("rebuildIndex", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(largeStore.Schema[lf]!.Root));
-            smallStore.Schema[sf]!.Root.SharedRebuildIndex();
-            largeStore.Schema[lf]!.Root.SharedRebuildIndex();
-            var small1 = ChildUnion(smallStore, smallIds[0], smallIds[1]);
-            var large1 = ChildUnion(largeStore, largeIds[0], largeIds[1]);
-            output.WriteLine($"first child (index prebuilt): 20k {small1.Bytes} B {small1.Ms:F2} ms; 200k {large1.Bytes} B {large1.Ms:F2} ms");
-            Assert.True(large1.Bytes <= small1.Bytes * 3 / 2, $"first child: {small1.Bytes} B over 20k rows, {large1.Bytes} B over 200k rows");
-        }
-
-        /// <summary>
         /// Gets the fewest bytes per repetition that <paramref name="action"/> allocates on this thread over three
         /// windows of <paramref name="repetitions"/> runs, after <paramref name="warmup"/> runs.
         /// </summary>
@@ -346,8 +160,8 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The root's tables keep their own (eager) pending queues while children are open and the root is written;
-        /// only the children's layers share the empty queue until they stage.
+        /// The root's tables, which the root wrote before it froze, keep their own (eager) pending queues while
+        /// children of the frozen root are open; only the children's layers share the empty queue until they stage.
         /// </summary>
         [Fact]
         public void TheRootKeepsEagerQueuesWhileChildrenAreOpen()
@@ -355,7 +169,9 @@ namespace Eggnog.Relations.Tests
             var g = new ContextGraph();
             var ids = Enumerable.Range(0, 4).Select(_ => g.Root.FreshId()).ToArray();
             g.Assert(g.Root, g.Edge, ids[0], ids[1]);
+            g.Assert(g.Root, g.Mark, ids[2]);
             g.Root.FlushUpdates();
+            g.Root.Freeze();
 
             using var one = g.Root.CreateChild();
             using var two = g.Root.CreateChild();
@@ -363,8 +179,6 @@ namespace Eggnog.Relations.Tests
             g.Assert(two, g.Mark, ids[2]);
             one.FlushUpdates();
             two.FlushUpdates();
-            g.Assert(g.Root, g.Mark, ids[2]);
-            g.Root.FlushUpdates();
             Assert.True(g.Root.ContainsKey(g.Mark, [ids[2]]));
 
             var database = g.Root.Context.Database;
@@ -390,16 +204,14 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// The root's pending state costs one volatile read for its sealed check: publishing and draining a buffer on a
-        /// root table's pending state, with a child open under the root, allocates exactly what it does on a plain
-        /// eager state (the buffer's own object; the queues allocate nothing once warm), and a lazy state whose queues
-        /// all exist pays the same.
+        /// root table's pending state allocates exactly what it does on a plain eager state (the buffer's own object;
+        /// the queues allocate nothing once warm), and a lazy state whose queues all exist pays the same.
         /// </summary>
         [Fact]
         public void TheRootPublicationPathAllocatesWhatAnEagerStateDoes()
         {
             var g = new ContextGraph();
             var ids = Enumerable.Range(0, 2).Select(_ => g.Root.FreshId()).ToArray();
-            using var child = g.Root.CreateChild();
             var table = g.Root.Context.Database.GetTable(g.EGraph.GetFunctionInfo(g.Edge).Table);
             var row = new uint[table.Arity];
             row[0] = ids[0].Rep;

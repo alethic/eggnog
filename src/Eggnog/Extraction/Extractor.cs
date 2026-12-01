@@ -8,8 +8,8 @@ namespace Eggnog
     /// <summary>
     /// Finds the cheapest terms of classes, or several variants of a class, in one scope as it is now; reusable for many
     /// roots. Reads, queries and
-    /// writes that change nothing never invalidate it; a write that changes the scope, or a run in it or in a writable
-    /// ancestor, may, and it then throws <see cref="InvalidOperationException"/>; so does a constructor defined after the
+    /// writes that change nothing never invalidate it; a write that changes the scope, or a run in it, may, and it then
+    /// throws <see cref="InvalidOperationException"/>; so does a constructor defined after the
     /// extractor once it has rows that extraction may use. Staleness ignores the clock. Ties are broken as egglog's
     /// extractor breaks them, by the order in which its passes meet the rows, so a serial graph extracts
     /// deterministically. Terms of any depth extract: nothing recurses once per level.
@@ -61,8 +61,6 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">No finite term exists, or the scope changed since the extractor
         /// was created.</exception>
         /// <exception cref="ArgumentException">The class value is not usable in the scope.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up a query of a writable scope makes
-        /// first, in the scope or a writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         public ExtractedTerm Extract<TSort>(TSort root) where TSort : struct, ISort<TSort>
         {
             if (TryExtract(root, out var term))
@@ -80,8 +78,6 @@ namespace Eggnog
         /// <returns>Whether a finite term exists.</returns>
         /// <exception cref="InvalidOperationException">The scope changed since the extractor was created.</exception>
         /// <exception cref="ArgumentException">The class value is not usable in the scope.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up a query of a writable scope makes
-        /// first, in the scope or a writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         public bool TryExtract<TSort>(TSort root, [NotNullWhen(true)] out ExtractedTerm? term) where TSort : struct, ISort<TSort>
         {
             var held = Scope.EnterExtraction();
@@ -134,8 +130,6 @@ namespace Eggnog
         /// call of this extractor failed midway; or the scope is faulted; or it is writable and in use on another thread;
         /// or the call comes from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="ArgumentException">The class value is not usable in the scope.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up a query of a writable scope makes
-        /// first, in the scope or a writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         public IReadOnlyList<ExtractedTerm> ExtractVariants<TSort>(TSort root, int count) where TSort : struct, ISort<TSort>
         {
             ArgumentOutOfRangeException.ThrowIfNegative(count);
@@ -174,8 +168,6 @@ namespace Eggnog
         /// <returns>Whether a finite term exists.</returns>
         /// <exception cref="InvalidOperationException">The scope changed since the extractor was created.</exception>
         /// <exception cref="ArgumentException">The class value is not usable in the scope.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up a query of a writable scope makes
-        /// first, in the scope or a writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         public bool TryGetCost<TSort>(TSort root, out ulong cost) where TSort : struct, ISort<TSort>
         {
             var held = Scope.EnterExtraction();

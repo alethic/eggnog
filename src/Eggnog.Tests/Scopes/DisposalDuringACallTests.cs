@@ -54,47 +54,9 @@ namespace Eggnog.Tests.Scopes
         }
 
         /// <summary>
-        /// An extraction of a writable scope catches the scope up after its entry and before it checks the class; a
-        /// lattice merge of that catch-up disposes the scope. The extraction completes, and the scope is released after
-        /// it.
-        /// </summary>
-        [Fact]
-        public void AnExtractionWhoseScopeIsDisposedAfterItsEntryCompletes()
-        {
-            Scope? disposed = null;
-            var graph = new EGraph();
-            graph.DefineSort<Node>("Node");
-            var a = graph.DefineConstructor<Node>("A");
-            var max = new ValueLattice<long>("disposing max", (x, y) =>
-            {
-                disposed?.Dispose();
-                return Math.Max(x, y);
-            });
-            var f = graph.DefineFunction<string, long>("f", max);
-            graph.Root.Freeze();
-            var parent = graph.Root.CreateChild();
-            var child = parent.CreateChild();
-            var node = child.Make(a.Of());
-            child.Assume(f.Of("x").Is(1L));
-            var extractor = child.CreateExtractor();
-            parent.Assume(f.Of("x").Is(2L));
-            disposed = child;
-
-            Assert.Equal("(A)", extractor.Extract(node).ToString());
-
-            Assert.True(child.IsDisposed);
-            Assert.True(child.Engine.IsDisposed);
-            Assert.Empty(parent.Children);
-            Assert.Throws<ObjectDisposedException>(() => extractor.Extract(node));
-            Assert.Throws<ObjectDisposedException>(() => extractor.ExtractVariants(node, 2));
-            Assert.Contains("which is disposed", Assert.Throws<ArgumentException>(() => parent.CreateChild().Find(node)).Message);
-        }
-
-        /// <summary>
         /// A local rule whose definition disposes its owner holds the owner's class: the definition is a call on the
-        /// owner that began before the disposal, so it completes. Like a rule defined before the disposal, it stays active
-        /// in the owner's live descendants, which keep the owner from being released, and a rule of a live descendant may
-        /// hold the class too. A rule of a scope outside the owner's subtree may not.
+        /// owner that began before the disposal, so it completes, and the owner is released once it ends. A rule of a
+        /// scope outside the owner's subtree may not hold the class.
         /// </summary>
         [Fact]
         public void ALocalRuleDefinedWhileItsOwnerIsDisposedHoldsTheOwnersClass()
@@ -104,13 +66,7 @@ namespace Eggnog.Tests.Scopes
             var schema = t.Root.CreateChild();
             var a = schema.Make(t.A.Of());
             var b = schema.Make(t.B.Of());
-            var child = schema.CreateChild();
             var other = t.Root.CreateChild();
-            schema.DefineRule(t.Rules, "before", r =>
-            {
-                r.When(t.Num.Of(1L));
-                r.Then(t.Tag.Of(a));
-            });
 
             var rule = schema.DefineRule(t.Rules, "local", r =>
             {
@@ -121,26 +77,11 @@ namespace Eggnog.Tests.Scopes
 
             Assert.Same(schema, rule.Owner);
             Assert.True(schema.IsDisposed);
-            child.DefineRule(t.Rules, "child", r =>
-            {
-                r.When(t.Tag.Of(a));
-                r.Then(t.Num.Of(2L));
-            });
             var e = Assert.Throws<RuleDefinitionException>(() => other.DefineRule(t.Rules, "other", r => r.When(t.Tag.Of(a))));
             Assert.Equal($"class {a.Id} came from scope '{schema.Path}', which is disposed", e.Message);
             Assert.Throws<ObjectDisposedException>(() => schema.DefineRule(t.Rules, "after", r => r.When(t.Tag.Of(a))));
-
-            Assert.False(schema.IsReleased);
-            child.Assume(t.Num.Of(1L));
-            child.Run(Schedule.Saturate(t.Rules));
-            Assert.Equal(2, child.CountRows(t.Tag));
-            Assert.True(child.Check(t.Num.Of(2L)));
-            Assert.False(schema.IsReleased);
-
-            child.Dispose();
             Assert.True(schema.IsReleased);
         }
-
 
         /// <summary>
         /// A <c>Write</c> callback that disposes its own scope: the <c>Write</c> is a call on the scope already in
@@ -156,7 +97,6 @@ namespace Eggnog.Tests.Scopes
             var scope = t.Root.CreateChild();
             var a = scope.Make(t.A.Of());
             var b = scope.Make(t.B.Of());
-            var child = scope.CreateChild();
 
             scope.Write(w =>
             {
@@ -166,12 +106,11 @@ namespace Eggnog.Tests.Scopes
             });
 
             Assert.True(scope.IsDisposed);
-            Assert.True(child.AreEqual(child.Make(t.A.Of()), child.Make(t.B.Of())));
-            Assert.Equal(1, child.CountRows(t.Wrap));
 
             var other = t.Root.CreateChild();
             var c = other.Make(t.A.Of());
             var d = other.Make(t.B.Of());
+            other.Freeze();
             var under = other.CreateChild();
             var outside = t.Root.CreateChild();
             under.Write(w =>
@@ -228,6 +167,7 @@ namespace Eggnog.Tests.Scopes
             graph.Root.Freeze();
             var parent = graph.Root.CreateChild();
             var node = parent.Make(a.Of());
+            parent.Freeze();
             var child = parent.CreateChild();
             child.Assume(f.Of("x").Is(1L));
             child.Assume(num.Of(1L));

@@ -84,16 +84,16 @@ ExtractedTerm best = root.Extract(e);                              // (Add (Var 
 | `RelationOptions`, `FunctionOptions`, `ConstructorOptions` | A table's options, one type per kind: a constructor's extractability (`Unextractable`, egglog's `:unextractable`), and whether a relation's or constructor's rows may be subsumed (`Subsumable`, by default yes): egglog's `subsume`, through `RuleBuilder.Subsume`, `Rewrite(left, right, subsume: true)` and `Scope.Subsume`. Rules, queries and extraction skip a subsumed row; checks and lookups still see it. |
 | `Schedule` | What a run does: `Run`, `Repeat`, `Saturate`, `Sequence`, `Until`, and `RunWith`, a step under a scheduler. |
 | `IRuleScheduler`, `RuleScheduler`, `BackOffScheduler` | egglog's schedulers: which of a rule's matches fire in a step (`EGraph.AddScheduler`, `Schedule.RunWith`); egglog-experimental's back-off. |
-| `Scope` | Where facts are written, rules run and reads answered: the root or a child (`CreateChild`), writable or frozen (`Freeze`). |
+| `Scope` | Where facts are written, rules run and reads answered: the root, or a child of a frozen scope (`CreateChild`); writable until frozen (`Freeze`). |
 | `Query` | A reusable conjunctive query (`DefineQuery`), run with `Any`, `Count` or `ForEachMatch`. |
 | `Extractor`, `CostModel` | The cheapest equivalent term of a class (`Scope.Extract`), or several of its variants cheapest first (`Scope.ExtractVariants`, egglog's `(extract x n)`), under a cost model. |
 | `RunOptions`, `RunReport` | Limits for a run (iterations, time, rows), and what it did (iterations, per-rule statistics, steps). |
 
 ## Threads
 
-A writable scope and the scopes created under it are used from one thread at a time; a second thread gets an
-`InvalidOperationException` instead of interleaving. A frozen scope is read-only and thread-safe, and each of its
-children can be used from its own thread.
+A writable scope is used from one thread at a time; a second thread gets an `InvalidOperationException` instead of
+interleaving. Only a frozen scope has children: it is read-only and thread-safe, and each of its children can be used
+from its own thread.
 
 ## Links
 

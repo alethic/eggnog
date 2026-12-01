@@ -12,8 +12,9 @@ namespace Eggnog.Tests.Scopes
     /// <summary>
     /// <see cref="Scope.Dispose"/> returns at once, and the release of a disposed frozen scope waits for every call in
     /// progress on it, including calls that take no guard and make no transient child: an extraction on another thread.
-    /// A release that finds another release of its domain in progress is deferred to the end of that release, and a
-    /// call that finds one waits for it.
+    /// A release holds the thread domain of the scope it releases, each scope's own: a release that finds another
+    /// release of the domain in progress is deferred to the end of that release, and a call that finds one waits for it
+    /// and then finds the scope disposed.
     /// </summary>
     public sealed class DeferredReleaseTests
     {
@@ -54,25 +55,23 @@ namespace Eggnog.Tests.Scopes
         }
 
         /// <summary>
-        /// A release holds its domain's release lock. A scope disposed while another thread is releasing a scope of the
-        /// same domain does not wait for that release: its own release is deferred, and the other release runs it as it
-        /// leaves the domain.
+        /// A release holds its domain's release lock. A scope disposed while another thread holds its domain for a
+        /// release does not wait for that release: its own release is deferred, and the other release runs it as it
+        /// leaves the domain, though no call enters the scope meanwhile.
         /// </summary>
         [Fact]
         public async Task AScopeDisposedDuringAnotherReleaseOfItsDomainIsReleasedWhenThatReleaseEnds()
         {
             var t = new ScopeTheory();
+            t.Root.Freeze();
             var outer = t.Root.CreateChild();
-            var kept = outer.CreateChild();
-            var disposed = outer.CreateChild();
-            Assert.Same(kept.Guard, disposed.Guard);
+            var guard = outer.Guard;
             using var entered = new ManualResetEventSlim();
             using var proceed = new ManualResetEventSlim();
 
             // Another thread enters the domain for a release, as a scope's release does, and stays there.
             var releasing = Task.Factory.StartNew(() =>
             {
-                var guard = kept.Guard;
                 Assert.True(guard.TryEnterForRelease());
                 entered.Set();
                 proceed.Wait(TimeSpan.FromSeconds(30));
@@ -81,25 +80,23 @@ namespace Eggnog.Tests.Scopes
             Assert.True(entered.Wait(TimeSpan.FromSeconds(30)));
 
             // The dispose returns without the release lock, and the scope's release waits.
-            var disposing = Task.Factory.StartNew(disposed.Dispose, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var disposing = Task.Factory.StartNew(outer.Dispose, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             await disposing.WaitAsync(TimeSpan.FromSeconds(30));
-            Assert.True(disposed.IsDisposed);
-            Assert.False(disposed.Engine.IsDisposed);
-            Assert.Equal(2, outer.Engine.Context.Context.ChildCount);
+            Assert.True(outer.IsDisposed);
+            Assert.False(outer.Engine.IsDisposed);
+            Assert.Equal(1, t.Root.Engine.Context.Context.ChildCount);
 
             // The release in progress runs it as it leaves the domain.
             proceed.Set();
             await releasing;
-            Assert.True(disposed.Engine.IsDisposed);
-            Assert.Equal(1, outer.Engine.Context.Context.ChildCount);
-            Assert.False(kept.Engine.IsDisposed);
-            kept.Assume(t.Fact.Of("a"));
-            Assert.True(kept.Check(t.Fact.Of("a")));
+            Assert.True(outer.Engine.IsDisposed);
+            Assert.Equal(0, t.Root.Engine.Context.Context.ChildCount);
         }
 
         /// <summary>
-        /// A call that finds its domain held by a release on another thread waits for the release to end and then
-        /// runs, rather than fail as it would if another call held the domain.
+        /// A call that finds its domain held by a release on another thread waits for the release to end, rather than
+        /// fail as it would if another call held the domain; a release holds the domain of a disposed scope only, so
+        /// the call then finds the scope disposed.
         /// </summary>
         /// <remarks>
         /// The test's thread holds the release for as long as the test needs. It waits until the caller's thread is
@@ -111,9 +108,10 @@ namespace Eggnog.Tests.Scopes
         /// longer.
         /// </remarks>
         [Fact]
-        public void ACallThatFindsAReleaseInProgressWaitsForItAndRuns()
+        public void ACallThatFindsAReleaseInProgressWaitsForItAndFindsTheScopeDisposed()
         {
             var t = new ScopeTheory();
+            t.Root.Freeze();
             var outer = t.Root.CreateChild();
             outer.Assume(t.Fact.Of("a"));
             var guard = outer.Guard;
@@ -121,8 +119,7 @@ namespace Eggnog.Tests.Scopes
             using var go = new ManualResetEventSlim();
             var calling = false;
             var released = false;
-            var result = false;
-            var returnedAfterRelease = false;
+            var endedAfterRelease = false;
             Exception? error = null;
             var caller = new Thread(() =>
             {
@@ -133,22 +130,29 @@ namespace Eggnog.Tests.Scopes
                     ready.Set();
                     go.Wait();
                     Volatile.Write(ref calling, true);
-                    result = outer.Check(fact);
-                    returnedAfterRelease = Volatile.Read(ref released);
+                    outer.Check(fact);
                 }
                 catch (Exception e)
                 {
                     error = e;
                 }
+
+                endedAfterRelease = Volatile.Read(ref released);
             });
             caller.IsBackground = true;
             caller.Start();
             Assert.True(ready.Wait(TimeSpan.FromSeconds(30)));
 
-            // This thread enters the domain for a release, as a scope's release does, and the call finds it there.
+            // This thread enters the domain for a release, as a scope's release does; the scope is disposed on another
+            // thread, whose release is deferred to this one, and the call finds the release in the domain.
             Assert.True(guard.TryEnterForRelease());
             try
             {
+                var disposing = new Thread(outer.Dispose);
+                disposing.Start();
+                Assert.True(disposing.Join(TimeSpan.FromSeconds(30)), "the dispose waited for the release");
+                Assert.True(outer.IsDisposed);
+
                 go.Set();
                 WaitUntilBlockedOrEnded();
                 Assert.True(caller.IsAlive, "the call ended while the release held its domain");
@@ -164,11 +168,12 @@ namespace Eggnog.Tests.Scopes
                 guard.ExitAfterRelease();
             }
 
-            // Once the release ends, the call runs.
+            // Once the release ends, the call enters the domain and finds the scope disposed; the scope is released.
             Assert.True(caller.Join(TimeSpan.FromSeconds(30)), "the call did not end after the release");
-            Assert.Null(error);
-            Assert.True(result);
-            Assert.True(returnedAfterRelease, "the call returned before the release ended");
+            Assert.IsType<ObjectDisposedException>(error);
+            Assert.True(endedAfterRelease, "the call ended before the release did");
+            Assert.True(outer.Engine.IsDisposed);
+            Assert.Equal(0, t.Root.Engine.Context.Context.ChildCount);
 
             // Waits until the call has started and its thread is blocked or has ended.
             void WaitUntilBlockedOrEnded()

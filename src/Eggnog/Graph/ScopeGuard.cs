@@ -12,17 +12,16 @@ namespace Eggnog
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Re-entrant on the owning thread. One guard per thread domain: a writable scope shares its guard with every child
-    /// created under it, each child of a frozen scope gets a new one, and freezing a scope gives each child subtree that
-    /// shares its guard a new one, as the engine does with its own thread domains. Entering and leaving cost one
-    /// compare-and-swap or one increment.
+    /// Re-entrant on the owning thread. One guard per thread domain, and one thread domain per scope: only a frozen
+    /// scope has children, and each child gets a new guard, as the engine gives each child of a frozen context a thread
+    /// domain of its own. Entering and leaving cost one compare-and-swap or one increment.
     /// </para>
     /// <para>
     /// A release may run on any thread, the one that disposed a scope or ended its last call, and holds the guard for
     /// its engine work, under a release lock. That work is internal and short and runs no user code, so a call that finds
-    /// the guard held waits on the release lock and tries again: it fails only when the guard is still held once no
-    /// release can hold it, that is, by another call. A <c>Dispose</c> on one thread therefore never makes another
-    /// thread's call of the domain fail.
+    /// the guard held waits on the release lock and tries again, and fails as in use on another thread only when
+    /// another call holds it. A call that races the release of its disposed scope is therefore refused as disposed
+    /// (<see cref="ObjectDisposedException"/>), not as in use.
     /// </para>
     /// </remarks>
     internal sealed class ScopeGuard

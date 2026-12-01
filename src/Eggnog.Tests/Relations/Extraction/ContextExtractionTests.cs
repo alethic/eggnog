@@ -10,23 +10,20 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// Extraction over a context: a child sees its parent's terms and its own, a class merged in the child extracts the
-    /// child's cheapest member, staleness follows the extraction tables and the union-find of the context and its
-    /// non-frozen ancestors and never the clock, and a frozen context serves any number of extractors on any threads.
+    /// child's cheapest member, staleness follows the extraction tables and the union-find of the context and never the
+    /// clock, and a frozen context serves any number of extractors on any threads.
     /// </summary>
     public class ContextExtractionTests
     {
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void AChildSeesItsParentsTerms(bool freezeParent)
+        [Fact]
+        public void AChildSeesItsParentsTerms()
         {
             var g = new ContextExtractionGraph();
             var a = g.Root.AddTerm(g.Leaf, [g.Int(1)]);
             var b = g.Root.AddTerm(g.Leaf, [g.Int(2)]);
             var p = g.Root.AddTerm(g.Pair, [a, b]);
-            if (freezeParent)
-                g.Root.Freeze();
+            g.Root.Freeze();
 
             using var child = g.Root.CreateChild();
             var extractor = Extractor.CreateOnDemand(g.Schema, child);
@@ -37,6 +34,7 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(3, extractor.ClassCount);
 
             // The grandchild reads through two levels it never wrote.
+            child.Freeze();
             using var grandchild = child.CreateChild();
             Assert.Equal("(pair (leaf 1) (leaf 2))", g.Text(Extractor.CreateOnDemand(g.Schema, grandchild), p));
         }
@@ -70,6 +68,7 @@ namespace Eggnog.Relations.Tests
         {
             var g = new ContextExtractionGraph();
             var a = g.Root.AddTerm(g.Leaf, [g.Int(1)]);
+            g.Root.Freeze();
             using var child = g.Root.CreateChild();
             var c = child.AddTerm(g.Leaf, [g.Int(7)]);
             var q = child.AddTerm(g.Pair, [a, c]);
@@ -88,6 +87,7 @@ namespace Eggnog.Relations.Tests
             // A sibling does not see them either; a grandchild does.
             using var sibling = g.Root.CreateChild();
             Assert.False(Extractor.CreateOnDemand(g.Schema, sibling).TryGetCost(g.E, q, out _));
+            child.Freeze();
             using var grandchild = child.CreateChild();
             var r = grandchild.AddTerm(g.Wrap, [q]);
             Assert.Equal("(wrap (pair (leaf 1) (leaf 7)))", g.Text(Extractor.CreateOnDemand(g.Schema, grandchild), r));
@@ -113,6 +113,7 @@ namespace Eggnog.Relations.Tests
             var atRoot = Extractor.CreateOnDemand(g.Schema, g.Root);
             Assert.Equal("(pair (wrap (wrap (leaf 1))) (leaf 1))", g.Text(atRoot, top));
 
+            g.Root.Freeze();
             using var child = g.Root.CreateChild();
             child.StageUnion(deep, cheap);
             child.FlushUpdates();
@@ -206,25 +207,23 @@ namespace Eggnog.Relations.Tests
             var g = new ContextExtractionGraph();
             var a = g.Root.AddTerm(g.Leaf, [g.Int(1)]);
             var p = g.Root.AddTerm(g.Pair, [a, a]);
-            using var child = g.Root.CreateChild();
             var atRoot = Extractor.CreateOnDemand(g.Schema, g.Root);
             var legacy = Extractor.CreateOnDemand(g.Schema);
+
+            // Writes to a declared function extraction never uses and to an undeclared one, at the root before it
+            // freezes and in its child.
+            g.Root.AddValues([(g.Weight, [p, g.Int(5)]), (g.Mark, [a, g.Int(6)])]);
+            Assert.Equal("(pair (leaf 1) (leaf 1))", g.Text(atRoot, p));
+            Assert.Equal("(pair (leaf 1) (leaf 1))", g.Text(legacy, p));
+            g.Root.Freeze();
+            using var child = g.Root.CreateChild();
             var inChild = Extractor.CreateOnDemand(g.Schema, child);
             Assert.Equal("(pair (leaf 1) (leaf 1))", g.Text(inChild, p));
-
-            // Writes to a declared function extraction never uses and to an undeclared one, in the child and in its
-            // parent, which is not frozen. The child is then behind its parent, and still reads only what it read
-            // before.
             child.AddValues([(g.Weight, [a, g.Int(3)]), (g.Mark, [p, g.Int(4)])]);
-            Assert.Equal("(pair (leaf 1) (leaf 1))", g.Text(inChild, p));
-            g.Root.AddValues([(g.Weight, [p, g.Int(5)]), (g.Mark, [a, g.Int(6)])]);
-            Assert.False(child.IsClean);
             Assert.Equal("(pair (leaf 1) (leaf 1))", g.Text(inChild, p));
             Assert.Equal<ulong>(5, g.Cost(inChild, p));
             Assert.Equal("(pair (leaf 1) (leaf 1))", g.Text(atRoot, p));
             Assert.Equal("(pair (leaf 1) (leaf 1))", g.Text(legacy, p));
-            child.EnsureClean();
-            Assert.Equal("(pair (leaf 1) (leaf 1))", g.Text(inChild, p));
         }
 
         /// <summary>
@@ -238,21 +237,27 @@ namespace Eggnog.Relations.Tests
             var a = g.Root.AddTerm(g.Leaf, [g.Int(1)]);
             var p = g.Root.AddTerm(g.Pair, [a, a]);
             var restate = g.RestatePairs();
-            using var child = g.Root.CreateChild();
-            var w = child.AddTerm(g.Wrap, [p]);
             var atRoot = Extractor.CreateOnDemand(g.Schema, g.Root);
             var legacy = Extractor.CreateOnDemand(g.Schema);
-            var inChild = Extractor.CreateOnDemand(g.Schema, child);
-            var clock = g.Fx.EGraph.NextTimestamp;
 
-            Assert.False(child.FlushUpdates());
+            // The root's, before it freezes.
+            var clock = g.Fx.EGraph.NextTimestamp;
             Assert.False(g.Root.FlushUpdates());
-            child.AddValues([(g.Pair, [a, a, p]), (g.Wrap, [p, w]), (g.Leaf, [g.Int(1), a])]);
             g.Root.AddValues([(g.Pair, [a, a, p]), (g.Leaf, [g.Int(1), a])]);
             Assert.False(g.Root.RunRules(restate).Changed);
+            g.Root.EnsureClean();
+            Assert.True(g.Fx.EGraph.NextTimestamp > clock);
+
+            // The child's, under the frozen root.
+            g.Root.Freeze();
+            using var child = g.Root.CreateChild();
+            var w = child.AddTerm(g.Wrap, [p]);
+            var inChild = Extractor.CreateOnDemand(g.Schema, child);
+            clock = g.Fx.EGraph.NextTimestamp;
+            Assert.False(child.FlushUpdates());
+            child.AddValues([(g.Pair, [a, a, p]), (g.Wrap, [p, w]), (g.Leaf, [g.Int(1), a])]);
             Assert.False(child.RunRules(restate).Changed);
             child.EnsureClean();
-            g.Root.EnsureClean();
             Assert.True(g.Fx.EGraph.NextTimestamp > clock);
 
             Assert.Equal("(wrap (pair (leaf 1) (leaf 1)))", g.Text(inChild, w));
@@ -265,6 +270,7 @@ namespace Eggnog.Relations.Tests
         {
             var g = new ContextExtractionGraph();
             var a = g.Root.AddTerm(g.Leaf, [g.Int(1)]);
+            g.Root.Freeze();
             using var child = g.Root.CreateChild();
             var b = child.AddTerm(g.Leaf, [g.Int(2)]);
 
@@ -282,44 +288,6 @@ namespace Eggnog.Relations.Tests
             child.StageUnion(child.FreshId(), child.FreshId());
             child.FlushUpdates();
             Assert.Contains("e-graph changed", Assert.Throws<InvalidOperationException>(() => extractor.ExtractVariants(g.E, a, 1, new TermDag())).Message);
-        }
-
-        [Fact]
-        public void ARelevantWriteOrUnionInANonFrozenAncestorMakesItStale()
-        {
-            var g = new ContextExtractionGraph();
-            var a = g.Root.AddTerm(g.Leaf, [g.Int(1)]);
-            var b = g.Root.AddTerm(g.Leaf, [g.Int(2)]);
-            var c = g.Root.AddTerm(g.Leaf, [g.Int(3)]);
-            using var child = g.Root.CreateChild();
-            using var grandchild = child.CreateChild();
-
-            var extractor = Extractor.CreateOnDemand(g.Schema, grandchild);
-            Assert.Equal("(leaf 1)", g.Text(extractor, a));
-            g.Root.AddTerm(g.Wrap, [a]);
-            Assert.Contains("wrap changed", Assert.Throws<InvalidOperationException>(() => extractor.TryGetCost(g.E, a, out _)).Message);
-
-            grandchild.EnsureClean();
-            extractor = Extractor.CreateOnDemand(g.Schema, grandchild);
-            g.Root.StageUnion(g.Root.FreshId(), g.Root.FreshId());
-            g.Root.FlushUpdates();
-            Assert.Contains("e-graph changed", Assert.Throws<InvalidOperationException>(() => extractor.TryGetCost(g.E, a, out _)).Message);
-
-            // A subsumption in an ancestor rewrites its row.
-            grandchild.EnsureClean();
-            extractor = Extractor.CreateOnDemand(g.Schema, grandchild);
-            g.Fx.Subsume(g.Leaf, g.Int(3));
-            Assert.Contains("leaf changed", Assert.Throws<InvalidOperationException>(() => extractor.TryGetCost(g.E, a, out _)).Message);
-            grandchild.EnsureClean();
-            Assert.False(Extractor.CreateOnDemand(g.Schema, grandchild).TryGetCost(g.E, c, out _));
-
-            extractor = Extractor.CreateOnDemand(g.Schema, grandchild);
-            child.StageUnion(a, b);
-            child.FlushUpdates();
-            Assert.Throws<InvalidOperationException>(() => extractor.TryGetCost(g.E, a, out _));
-            grandchild.EnsureClean();
-            Assert.Equal(grandchild.Find(a), grandchild.Find(b));
-            Assert.Equal("(leaf 1)", g.Text(Extractor.CreateOnDemand(g.Schema, grandchild), b));
         }
 
         [Fact]
@@ -359,6 +327,7 @@ namespace Eggnog.Relations.Tests
             var other = new ContextExtractionGraph();
             Assert.Throws<ArgumentException>(() => Extractor.CreateOnDemand(g.Schema, other.Root));
             Assert.Throws<ArgumentNullException>(() => Extractor.CreateOnDemand(g.Schema, (EGraphContext)null!));
+            g.Root.Freeze();
 
             // Not clean: a host write is staged.
             var child = g.Root.CreateChild();
