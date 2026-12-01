@@ -7,9 +7,8 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// Tests for a context's union-find API: unions, finds and the cleanliness they need, catch-up after a parent
-    /// change with its statistics, own displacements, the minimal write, faulting, the union-find part of freezing and
-    /// the finders it hands to children.
+    /// Tests for a context's union-find API: unions, finds and the cleanliness they need, own displacements, the
+    /// minimal write, faulting, the union-find part of freezing and the finders it hands to children.
     /// </summary>
     public class ContextUnionFindTests
     {
@@ -84,6 +83,7 @@ namespace Eggnog.Relations.Tests
             var ids = Enumerable.Range(0, 6).Select(_ => root.NewId()).ToArray();
             root.Union(ids[1], ids[0]);
             root.Rebuild();
+            root.Freeze();
 
             var child = root.CreateChild();
             Assert.IsType<OverlayDisplacedTable>(child.UnionFindTable);
@@ -107,90 +107,6 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Parent unions made after a child's own make the child unclean; its next rebuild imports them, re-keys its
-        /// own class under the parent's new canonical id, and counts each kind of change. A sibling that touched
-        /// neither class counts both unions as imports.
-        /// </summary>
-        [Fact]
-        public void AChildCatchesUpWithItsParentAtItsNextRebuild()
-        {
-            var store = new Store();
-            var root = store.Root;
-            var ids = Enumerable.Range(0, 8).Select(_ => root.NewId()).ToArray();
-            var child = root.CreateChild();
-            var sibling = root.CreateChild();
-            child.Union(ids[2], ids[5]);
-            child.Rebuild();
-
-            // The parent displaces 5 (a member of the child's class) and 7 (an id the child never touched).
-            root.Union(ids[5], ids[4]);
-            root.Union(ids[7], ids[6]);
-            Assert.False(child.IsClean);
-            Assert.False(child.IsUnionFindCurrent);
-            Assert.Throws<InvalidOperationException>(() => child.Find(ids[5]));
-
-            Assert.True(child.Rebuild());
-            Assert.True(child.IsUnionFindCurrent);
-            Assert.Equal(ids[2], child.Find(ids[4]));
-            Assert.Equal(ids[2], child.Find(ids[5]));
-            Assert.Equal(ids[6], child.Find(ids[7]));
-
-            // Journal: the own loser 5, then the rekeyed canonical 4 (now under 2), and the import 7.
-            Assert.Equal(new[] { ids[5], ids[4], ids[7] }, child.DisplacedIds.ToArray());
-            Assert.True(child.IsOwnDisplacement(ids[4]));
-            Assert.False(child.IsOwnDisplacement(ids[5]));
-            Assert.False(child.IsOwnDisplacement(ids[7]));
-            var stats = child.UnionFindStatistics;
-            Assert.Equal((1L, 1L, 1L), (stats.OwnUnions, stats.ImportedDisplacements, stats.RekeyedMembers));
-            child.CheckInvariants();
-
-            sibling.Rebuild();
-            Assert.Equal(new[] { ids[5], ids[7] }, sibling.DisplacedIds.ToArray());
-            var imports = sibling.UnionFindStatistics;
-            Assert.Equal((0L, 2L, 0L), (imports.OwnUnions, imports.ImportedDisplacements, imports.RekeyedMembers));
-            sibling.CheckInvariants();
-        }
-
-        /// <summary>
-        /// A write to a child that is behind its unrebuilt parent rebuilds both before it stages.
-        /// </summary>
-        [Fact]
-        public void WritesCatchUpFirst()
-        {
-            var store = new Store();
-            var root = store.Root;
-            var ids = Enumerable.Range(0, 4).Select(_ => root.NewId()).ToArray();
-            var child = root.CreateChild();
-            root.Union(ids[1], ids[0]);
-
-            // The parent was not rebuilt and the child is behind: the write rebuilds both before it stages.
-            Assert.True(child.Union(ids[1], ids[2]));
-            Assert.True(root.IsClean);
-            Assert.True(child.IsUnionFindCurrent);
-            child.Rebuild();
-            Assert.Equal(ids[0], child.Find(ids[2]));
-            Assert.Equal(new[] { ids[1], ids[2] }, child.DisplacedIds.ToArray());
-        }
-
-        /// <summary>
-        /// Creating a child of an unclean parent rebuilds the parent first, so the child starts clean.
-        /// </summary>
-        [Fact]
-        public void CreateChildRebuildsADirtyParent()
-        {
-            var store = new Store();
-            var root = store.Root;
-            var a = root.NewId();
-            var b = root.NewId();
-            root.Union(b, a);
-            Assert.False(root.IsClean);
-            var child = root.CreateChild();
-            Assert.True(root.IsClean);
-            Assert.True(child.IsClean);
-            Assert.Equal(a, child.Find(b));
-        }
-
-        /// <summary>
         /// An exception escaping a child's write batch faults the child, which then refuses unions, rebuilds and finds;
         /// an exception at the root leaves it unfaulted.
         /// </summary>
@@ -199,6 +115,12 @@ namespace Eggnog.Relations.Tests
         {
             var store = new Store();
             var f = store.AddTable(StoreTests.Function(store), [], [store.UnionFindTable], "f");
+
+            // The root is never faulted: it keeps the database's own guarantee.
+            Assert.Throws<ArgumentException>(() => store.Root.Write<int>(s => throw new ArgumentException("boom")));
+            Assert.False(store.Root.IsFaulted);
+
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
 
             // An exception escaping the batch, after something was staged, faults the child: a hide whose copy was
@@ -214,10 +136,6 @@ namespace Eggnog.Relations.Tests
             Assert.Throws<InvalidOperationException>(() => child.Rebuild());
             Assert.Throws<InvalidOperationException>(() => child.Find(1));
             child.Dispose();
-
-            // The root is never faulted: it keeps the database's own guarantee.
-            Assert.Throws<ArgumentException>(() => store.Root.Write<int>(s => throw new ArgumentException("boom")));
-            Assert.False(store.Root.IsFaulted);
         }
 
         /// <summary>
@@ -228,6 +146,7 @@ namespace Eggnog.Relations.Tests
         public void UnionsInAChildRejectOutOfOrderTimestampsAndFaultIt()
         {
             var store = new Store();
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             child.Write(s =>
             {
@@ -243,18 +162,15 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A child freezes only under a frozen parent; freezing makes the union-find read-only, and the children of a
-        /// frozen child find through a flattened chain.
+        /// Freezing makes the union-find read-only, at the root and in a child, and the children of a frozen child find
+        /// through a flattened chain.
         /// </summary>
         [Fact]
-        public void FreezeNeedsAFrozenParentAndFreezesTheUnionFind()
+        public void FreezeFreezesTheUnionFind()
         {
             var store = new Store();
             var root = store.Root;
             var ids = Enumerable.Range(0, 6).Select(_ => root.NewId()).ToArray();
-            var child = root.CreateChild();
-            Assert.Throws<InvalidOperationException>(() => child.Freeze());
-
             root.Union(ids[1], ids[0]);
             root.Freeze();
             Assert.True(root.IsFrozen);
@@ -264,7 +180,8 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(ids[0], root.Find(ids[1]));
             Assert.False(root.Rebuild());
 
-            // The child created before the freeze catches up once and freezes on top of it.
+            // A child of the frozen root freezes its own union-find on top of the root's.
+            var child = root.CreateChild();
             child.Union(ids[3], ids[1]);
             child.Freeze();
             Assert.True(child.IsFrozen);
@@ -312,25 +229,20 @@ namespace Eggnog.Relations.Tests
         [Fact]
         public void WritesAndRebuildsWithWorkAreRefusedInsideAWriteAction()
         {
-            // A nested write, or a rebuild with work, inside a batch's action would run an epoch inside the batch's or
-            // change the parent it caught up with. It is refused before it changes anything; the batch completes and
-            // nothing is faulted.
+            // A nested write, or a rebuild with work, inside a batch's action would run an epoch inside the batch's. It
+            // is refused before it changes anything; the batch completes and nothing is faulted.
             var store = new Store();
             var root = store.Root;
             var ids = Enumerable.Range(0, 8).Select(_ => root.NewId()).ToArray();
+            root.Freeze();
             var child = root.CreateChild();
-            var sibling = root.CreateChild();
-            sibling.Union(ids[5], ids[4]);
-            Assert.False(sibling.IsClean);
 
             var result = child.Write(state =>
             {
                 Assert.Throws<InvalidOperationException>(() => child.Union(ids[1], ids[0]));
-                Assert.Throws<InvalidOperationException>(() => root.Union(ids[1], ids[0]));
                 Assert.Throws<InvalidOperationException>(() => child.Write(_ => 0));
-                Assert.Throws<InvalidOperationException>(() => sibling.Rebuild());
-                Assert.Throws<InvalidOperationException>(() => child.CreateChild());
-                Assert.Throws<InvalidOperationException>(() => sibling.Dispose());
+                Assert.Contains("inside another operation", Assert.Throws<InvalidOperationException>(() => child.CreateChild()).Message);
+                Assert.Contains("inside another operation", Assert.Throws<InvalidOperationException>(() => child.Dispose()).Message);
 
                 // Reads, and rebuilds with nothing to do, are allowed.
                 Assert.False(root.Rebuild());
@@ -344,41 +256,21 @@ namespace Eggnog.Relations.Tests
 
             Assert.Equal(7, result);
             Assert.False(child.IsFaulted);
-            Assert.False(sibling.IsFaulted);
-            Assert.False(sibling.IsDisposed);
+            Assert.False(child.IsDisposed);
             Assert.Equal(0, root.DisplacedCount);
+
+            // The batch's union leaves the child a rebuild with work, which a batch's action may not run.
+            Assert.False(child.IsClean);
+            child.Write(state =>
+            {
+                Assert.Throws<InvalidOperationException>(() => child.Rebuild());
+                return 0;
+            });
+            Assert.False(child.IsFaulted);
             child.Rebuild();
             Assert.Equal(ids[2], child.Find(ids[3]));
             Assert.False(child.AreEqual(ids[0], ids[1]));
             child.CheckInvariants();
-            sibling.Rebuild();
-            Assert.Equal(ids[4], sibling.Find(ids[5]));
-            sibling.CheckInvariants();
-        }
-
-        /// <summary>
-        /// Clearing the root's union-find is refused while any descendant lives, and allowed once none does.
-        /// </summary>
-        [Fact]
-        public void TheRootUnionFindIsClearedOnlyWithoutLiveDescendants()
-        {
-            // A child's cursor indexes the root's displaced ids, so they cannot shrink while it lives.
-            var store = new Store();
-            var root = store.Root;
-            var ids = Enumerable.Range(0, 4).Select(_ => root.NewId()).ToArray();
-            root.Union(ids[1], ids[0]);
-            root.Rebuild();
-            var child = root.CreateChild();
-            var grandchild = child.CreateChild();
-            Assert.Throws<InvalidOperationException>(() => root.Database.ClearTable(store.UnionFindTable));
-            grandchild.Dispose();
-            Assert.Throws<InvalidOperationException>(() => root.Database.ClearTable(store.UnionFindTable));
-            Assert.Equal(1, root.DisplacedCount);
-            Assert.Equal(ids[0], child.Find(ids[1]));
-
-            child.Dispose();
-            root.Database.ClearTable(store.UnionFindTable);
-            Assert.Equal(0, root.DisplacedCount);
         }
 
         /// <summary>
@@ -399,6 +291,7 @@ namespace Eggnog.Relations.Tests
         public void DisposeReleasesTheUnionFind()
         {
             var store = new Store();
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             child.Union(1, 2);
             child.Dispose();

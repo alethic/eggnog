@@ -10,8 +10,8 @@ namespace Eggnog.Relations.Tests
     /// <summary>
     /// A random layered state and its reference: a store with lattice tables of several shapes (functions of 0 to 4 id
     /// keys, relations, constructors, a value-only table, a context-private table), a root written (with unions and
-    /// rebuilds) and then, usually, frozen, and a chain of up to three children, each written before it creates its
-    /// child and then frozen or left open, with no unions below the root; sometimes a sibling.
+    /// rebuilds) and then frozen, and a chain of up to four children, each written and, but for the deepest, frozen
+    /// before it creates its child, with no unions below the root; sometimes a sibling under a frozen context.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -22,10 +22,10 @@ namespace Eggnog.Relations.Tests
     /// the egglog-parity suites cover. At the end every context is checked again (isolation), and the chain is disposed.
     /// </para>
     /// <para>
-    /// In these states no ancestor changes after it has children, so no catch-up is needed (the context differential,
-    /// <see cref="ContextDifferentialTests"/>, covers ancestors that change); deletes and clears happen only where the
-    /// retraction guard allows them (a root before its first child, a child under a frozen parent before its own
-    /// children).
+    /// Only a frozen context has children: no ancestor changes after it has children, and a context that writes has no
+    /// children and, below the root, a frozen parent, so deletes and clears happen at every level that writes. A child
+    /// frozen under a frozen child unions its parent's fold of a layer's hidden rows with its own hides of that layer
+    /// (<see cref="LayerStatistics.FilterMerges"/>), which a chain of three children or more reaches.
     /// </para>
     /// </remarks>
     sealed class RandomLayeredProgram
@@ -95,7 +95,8 @@ namespace Eggnog.Relations.Tests
         public long RowsCanonicalized { get; private set; }
 
         /// <summary>
-        /// Gets the live-set unions the children's views built, summed (<see cref="LayerStatistics.FilterMerges"/>).
+        /// Gets the hidden-set unions the children's views built, summed (<see cref="LayerStatistics.FilterMerges"/>):
+        /// a freezing child's union of its parent's fold with its own hides of the same layer.
         /// </summary>
         public long FilterMerges { get; private set; }
 
@@ -121,7 +122,8 @@ namespace Eggnog.Relations.Tests
         {
             var root = store.Root;
 
-            // The root: writes, unions with rebuilds, more writes, deletes and clears; it has no descendant yet.
+            // The root: writes, unions with rebuilds, more writes, deletes and clears; then it freezes, before its
+            // first child.
             for (var batch = random.Next(1, 5); batch > 0; batch--)
                 WriteRoot(root);
 
@@ -132,20 +134,16 @@ namespace Eggnog.Relations.Tests
             for (var batch = random.Next(0, 3); batch > 0; batch--)
                 WriteRoot(root);
 
-            var rootFrozen = random.Next(4) != 0;
-            if (rootFrozen)
-                root.Freeze();
-
+            root.Freeze();
             contexts.Add((root, Actual(root)));
 
-            // The chain.
-            var depth = random.Next(1, 4);
+            // The chain: every level but the deepest freezes before it creates the next.
+            var depth = random.Next(1, 5);
             var parent = 0;
             for (var level = 1; level <= depth; level++)
             {
                 var child = AddChild(parent);
-                var last = level == depth;
-                if (last == false && contexts[parent].Context.IsFrozen && random.Next(10) < 7)
+                if (level < depth)
                     contexts[child].Context.Freeze();
 
                 parent = child;
@@ -153,7 +151,7 @@ namespace Eggnog.Relations.Tests
 
             // Sometimes a sibling under a frozen context of the chain.
             var frozen = contexts.Select((entry, index) => (entry.Context, index)).Where(entry => entry.Context.IsFrozen).ToList();
-            if (frozen.Count > 0 && random.Next(2) == 0)
+            if (random.Next(2) == 0)
                 AddChild(frozen[random.Next(frozen.Count)].index);
 
             // Isolation: every context still sees exactly its reference.
@@ -195,9 +193,8 @@ namespace Eggnog.Relations.Tests
 
             contexts.Add((child, reference));
             Compare(child, reference);
-            var retract = parent.IsFrozen;
             for (var batch = random.Next(1, 7); batch > 0; batch--)
-                WriteChild(child, reference, retract);
+                WriteChild(child, reference);
 
             return contexts.Count - 1;
         }
@@ -207,7 +204,7 @@ namespace Eggnog.Relations.Tests
         /// </summary>
         void WriteRoot(Context root)
         {
-            var ops = RandomOps(root, null, true);
+            var ops = RandomOps(root, null);
             root.Write(state =>
             {
                 foreach (var (table, row, remove) in ops)
@@ -230,11 +227,11 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// One random batch in a child, then a check against the reference.
+        /// One random batch in a child, or a clear, then a check against the reference.
         /// </summary>
-        void WriteChild(Context child, Dictionary<TableId, Dictionary<string, uint[]>> reference, bool retract)
+        void WriteChild(Context child, Dictionary<TableId, Dictionary<string, uint[]>> reference)
         {
-            if (retract && random.Next(12) == 0 && tables.Count > 0)
+            if (random.Next(12) == 0 && tables.Count > 0)
             {
                 var cleared = tables[random.Next(tables.Count)];
                 child.ClearTable(cleared);
@@ -245,7 +242,7 @@ namespace Eggnog.Relations.Tests
                 return;
             }
 
-            var ops = RandomOps(child, reference, retract);
+            var ops = RandomOps(child, reference);
             var rawStamp = random.Next(3) == 0;
             child.Write(state =>
             {
@@ -274,10 +271,10 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Draws a batch of inserts and, when <paramref name="retract"/>, removals. Rows of a constructor reuse the value
-        /// the context sees for the key, so no union is staged below the root.
+        /// Draws a batch of inserts and removals. Rows of a constructor reuse the value the context sees for the key,
+        /// so no union is staged below the root.
         /// </summary>
-        List<(TableId Table, uint[] Row, bool Remove)> RandomOps(Context context, Dictionary<TableId, Dictionary<string, uint[]>>? reference, bool retract)
+        List<(TableId Table, uint[] Row, bool Remove)> RandomOps(Context context, Dictionary<TableId, Dictionary<string, uint[]>>? reference)
         {
             var ops = new List<(TableId, uint[], bool)>();
             var canonical = context.IsRoot;
@@ -289,7 +286,7 @@ namespace Eggnog.Relations.Tests
                 for (var c = 0; c < key.Length; c++)
                     key[c] = schema.RebuildColumns.Length > 0 ? Id(canonical) : (uint)random.Next(8);
 
-                if (retract && random.Next(4) == 0)
+                if (random.Next(4) == 0)
                 {
                     ops.Add((table, key, true));
                     continue;

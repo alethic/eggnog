@@ -107,20 +107,15 @@ namespace Eggnog.Tests.Values
         /// A lattice that throws during a rule's merge in a child is recorded in the child's runtime, so the child's
         /// exception carries it, as at the root; neither the child nor the root is faulted.
         /// </summary>
-        /// <param name="frozenRoot">Whether the root is frozen before the child is made.</param>
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void ALatticeThatThrowsDuringAChildsMergeIsReportedThere(bool frozenRoot)
+        [Fact]
+        public void ALatticeThatThrowsDuringAChildsMergeIsReportedThere()
         {
             var graph = new EGraph();
             var boom = new InvalidOperationException("boom");
             var f = graph.DefineFunction<string, long>("f", new ValueLattice<long>("picky", (a, b) => a == b ? a : throw boom));
             var rules = graph.DefineRuleset("rules");
             rules.DefineRule("write two", r => r.Then(f.Of("k").Is(2L)));
-            if (frozenRoot)
-                graph.Root.Freeze();
-
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
             child.Assume(f.Of("k").Is(1L));
 
@@ -169,6 +164,7 @@ namespace Eggnog.Tests.Values
             var boom = new InvalidOperationException("boom");
             var f = graph.DefineFunction<string, long>("f", new ValueLattice<long>("picky", (a, b) => a == b ? a : throw boom));
             graph.Root.Assume(f.Of("k").Is(1L));
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
 
             var e = Assert.Throws<RuleEvaluationException>(() => child.Assume(f.Of("k").Is(2L)));

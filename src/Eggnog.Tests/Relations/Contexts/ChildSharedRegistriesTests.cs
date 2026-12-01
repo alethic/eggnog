@@ -45,7 +45,9 @@ namespace Eggnog.Relations.Tests
         {
             var (store, _) = Setup();
             var root = store.Root.Database;
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
+            child.Freeze();
             var grandchild = child.CreateChild();
             foreach (var db in new[] { child.Database, grandchild.Database })
             {
@@ -80,6 +82,7 @@ namespace Eggnog.Relations.Tests
                 return 0;
             });
 
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             Assert.Equal("hello", ReadString(child, f, 1));
             Assert.Equal("world", ReadString(child, f, 2));
@@ -88,6 +91,7 @@ namespace Eggnog.Relations.Tests
             Assert.Null(child.Tables!.TryGetLayer(f));
 
             // Deeper in the chain.
+            child.Freeze();
             var grandchild = child.CreateChild();
             Assert.Equal("hello", ReadString(grandchild, f, 1));
             grandchild.Dispose();
@@ -103,6 +107,7 @@ namespace Eggnog.Relations.Tests
             var (store, f) = Setup();
 
             // No type is registered before the child exists; the child registers it.
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             var id = child.Write(state =>
             {

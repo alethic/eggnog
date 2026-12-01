@@ -6,7 +6,7 @@ namespace Eggnog.Relations.Benchmarks
     /// <summary>
     /// A root for the per-child benchmarks of colored contexts: a <see cref="Store"/> whose root holds
     /// <see cref="Rows"/> ids, <c>f(x) → v</c> for each (a lattice function, merged by the larger value) and
-    /// <c>r(x, x+1)</c> for each (a relation), loaded in one batch, and frozen unless asked otherwise.
+    /// <c>r(x, x+1)</c> for each (a relation), loaded in one batch, and frozen.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -14,21 +14,18 @@ namespace Eggnog.Relations.Benchmarks
     /// touches a fixed number of root rows whatever <see cref="Rows"/> is: what "flat" means for the per-child cost.
     /// </para>
     /// <para>
-    /// A frozen root built its rebuild indexes at its freeze and shares them with every child, and its children may run
-    /// concurrently. A root that is not frozen settles and brings its rebuild indexes up to date when it creates a
-    /// child (root work, covering the root's writes since it last did so, not a per-child cost); its children share its
-    /// thread domain and run one at a time.
+    /// The root built its rebuild indexes at its freeze and shares them with every child, and its children may run
+    /// concurrently.
     /// </para>
     /// </remarks>
     internal sealed class RootWorkload
     {
 
         /// <summary>
-        /// Builds the root, and freezes it when <paramref name="freeze"/> is set.
+        /// Builds and freezes the root.
         /// </summary>
         /// <param name="rows">The number of ids, and of rows of each table.</param>
-        /// <param name="freeze">Whether to freeze the root.</param>
-        public RootWorkload(int rows, bool freeze = true)
+        public RootWorkload(int rows)
         {
             ArgumentOutOfRangeException.ThrowIfLessThan(rows, 1000);
             Rows = rows;
@@ -53,8 +50,7 @@ namespace Eggnog.Relations.Benchmarks
                 return 0;
             });
 
-            if (freeze)
-                root.Freeze();
+            root.Freeze();
         }
 
         /// <summary>

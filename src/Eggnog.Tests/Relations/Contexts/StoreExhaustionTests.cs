@@ -154,7 +154,7 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A child whose parent unioned since it last caught up, rebuilt once the clock has run out, throws
+        /// A child with a union of its own merged and not yet rebuilt, rebuilt once the clock has run out, throws
         /// <see cref="OverflowException"/> before its first pass and is not faulted.
         /// </summary>
         [Fact]
@@ -166,9 +166,10 @@ namespace Eggnog.Relations.Tests
             g.Assert(g.Root, g.Mark, a);
             g.Assert(g.Root, g.Mark, b);
             g.Root.FlushUpdates();
+            g.Root.Freeze();
             using var child = g.Root.CreateChild();
-            g.Root.StageUnion(a, b);
-            g.Root.FlushUpdates();
+            Assert.True(child.Context.Union(a.Rep, b.Rep));
+            Assert.False(child.Context.IsClean);
             var store = g.EGraph.Store;
             store.Counters.IncrementBy(store.ClockCounter, Value.StaleRep - store.Counters.Read(store.ClockCounter));
 
@@ -209,15 +210,12 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A child whose rebuild runs out of the clock after its first pass, on its own union or in a catch-up with a
-        /// writable root, is left unfaulted with that pass ended as the loop ends it: its cursors committed and its hidden
-        /// sets sealed. The pass left nothing to do, so the child is clean, its invariants hold, and it reads without an
-        /// epoch.
+        /// A child whose rebuild runs out of the clock after its first pass, on its own union, is left unfaulted with
+        /// that pass ended as the loop ends it: its hidden sets sealed. The pass left nothing to do, so the child is
+        /// clean, its invariants hold, and it reads without an epoch.
         /// </summary>
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void AChildWhoseRebuildRunsOutBetweenPassesEndsThePassesThatRan(bool catchUp)
+        [Fact]
+        public void AChildWhoseRebuildRunsOutBetweenPassesEndsThePassesThatRan()
         {
             var g = new ContextGraph();
             var a = g.Root.FreshId();
@@ -225,23 +223,12 @@ namespace Eggnog.Relations.Tests
             g.Assert(g.Root, g.Mark, a);
             g.Assert(g.Root, g.Mark, b);
             g.Root.FlushUpdates();
-            if (catchUp == false)
-                g.Root.Freeze();
+            g.Root.Freeze();
 
             using var child = g.Root.CreateChild();
-            if (catchUp)
-            {
-                g.Root.StageUnion(a, b);
-                g.Root.FlushUpdates();
-                LeaveEpochs(g.EGraph.Store, 1);
-                Assert.Throws<OverflowException>(() => child.Context.Rebuild());
-            }
-            else
-            {
-                LeaveEpochs(g.EGraph.Store, 2);
-                child.StageUnion(a, b);
-                Assert.Throws<OverflowException>(() => child.FlushUpdates());
-            }
+            LeaveEpochs(g.EGraph.Store, 2);
+            child.StageUnion(a, b);
+            Assert.Throws<OverflowException>(() => child.FlushUpdates());
 
             Assert.Equal(1, child.Context.LastRebuildPasses);
             Assert.False(child.IsFaulted);
@@ -255,8 +242,8 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// A child whose rebuild runs out of the clock after a pass that left work for the next one (its union of a and
         /// b makes add(a, a) and add(b, b) equal in the first pass, and so the adds of each with itself in the second)
-        /// is left unfaulted and not clean, with the first pass ended as the loop ends it: its cursors committed and
-        /// its hidden sets sealed. A later rebuild, which needs the clock, throws the same way.
+        /// is left unfaulted and not clean, with the first pass ended as the loop ends it: its hidden sets sealed. A
+        /// later rebuild, which needs the clock, throws the same way.
         /// </summary>
         [Fact]
         public void AChildWhoseRebuildRunsOutWithWorkLeftIsLeftNotClean()

@@ -120,21 +120,13 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A clear through a child's database is the context's clear: refused under a writable parent, and under a
-        /// frozen one it hides every visible row of the table in the child only; clearing the union-find is refused.
+        /// A clear through a child's database is the context's clear: it hides every visible row of the table in the
+        /// child only; clearing the union-find is refused.
         /// </summary>
         [Fact]
         public void ClearsRouteToTheContext()
         {
             var (_, f, _, root, ids) = Setup();
-
-            // Under a writable parent the clear is refused (a child retracts only under a frozen parent) and changes
-            // nothing.
-            var refused = root.CreateChild();
-            Assert.Throws<InvalidOperationException>(() => refused.Database.ClearTable(f));
-            Assert.Null(refused.Tables!.TryGetLayer(f));
-            refused.Dispose();
-
             root.Freeze();
             var child = root.CreateChild();
             Insert(child, f, ids[4], 4, 0);
@@ -156,7 +148,8 @@ namespace Eggnog.Relations.Tests
         [Fact]
         public void DefinitionsGoThroughTheStore()
         {
-            var (store, _, _, root, _) = Setup();
+            var (store, _, _, root, ids) = Setup();
+            root.Freeze();
             var child = root.CreateChild();
             var db = child.Database;
             void Throws(Action action) => Assert.Equal("Definitions are added through the Store.", Assert.Throws<InvalidOperationException>(action).Message);
@@ -169,7 +162,7 @@ namespace Eggnog.Relations.Tests
             // A table added by the store is visible to the child at once.
             var g = store.AddTable(MaxFunction(1), name: "g");
             Assert.Equal("g", db.GetTableName(g));
-            Insert(child, g, root.NewId(), 1, 0);
+            Insert(child, g, ids[3], 1, 0);
             Assert.NotNull(child.Tables!.TryGetLayer(g));
         }
 

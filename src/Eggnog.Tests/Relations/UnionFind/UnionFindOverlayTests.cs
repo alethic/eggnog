@@ -135,7 +135,6 @@ namespace Eggnog.Relations.Tests
             overlay.Freeze();
             Assert.True(overlay.IsFrozen);
             Assert.Throws<InvalidOperationException>(() => overlay.Union(1, 2, out _, out _));
-            Assert.Throws<InvalidOperationException>(() => overlay.Rekey(5, 1, stackalloc uint[2]));
             Assert.Equal(2u, overlay.Map(5));
         }
 
@@ -148,13 +147,6 @@ namespace Eggnog.Relations.Tests
             Assert.True(overlay.IsEmpty);
             Assert.Equal(0, overlay.MemberCount);
             Assert.Equal(5u, overlay.Map(5));
-        }
-
-        [Fact]
-        public void RekeyNeedsRoomForTwoIds()
-        {
-            var overlay = new UnionFindOverlay();
-            Assert.Throws<ArgumentException>(() => overlay.Rekey(5, 1, new uint[1]));
         }
 
         [Theory]

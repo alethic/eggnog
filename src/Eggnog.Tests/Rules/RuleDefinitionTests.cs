@@ -68,32 +68,15 @@ namespace Eggnog.Tests.Rules
         /// <summary>
         /// <c>c1.Is(c2)</c> of class constants is never refused. Classes that differ at the root are compared where the
         /// rule runs, so the rule does not match at the root and matches in a child that unions them; classes already
-        /// one class at the root are merged, and the rule keeps the first.
+        /// one class at the root are merged, and the rule keeps the first. The child is a copy of the frozen root, and
+        /// the root's own work after it runs at the root of a fresh graph that runs the commands before the child
+        /// again, the e-graph the child copied.
         /// </summary>
         [Fact]
         public void ClassConstantsAreComparedByClassWhereTheRuleRuns()
         {
-            var t = new NodeTheory();
-            var a = t.Root.Make(t.A.Of());
-            var b = t.Root.Make(t.B.Of());
-            var lit = t.Root.Make(t.Lit.Of(1L));
-            t.Root.Assume(t.Tag.Of(a));
-            t.Rules.DefineRule("distinct classes", r =>
-            {
-                r.When(((Term<Node>)a).Is(lit));
-                r.Then(t.Num.Of(2L));
-            });
-            t.Rules.DefineRule("distinct through a variable", r =>
-            {
-                var x = r.Var<Node>("x");
-                r.When(t.Tag.Of(x), x.Is(a), x.Is(lit));
-                r.Then(t.Num.Of(3L));
-            });
-
-            t.Root.Run(Schedule.Saturate(t.Rules));
-            Assert.False(t.Root.Check(t.Num.Of(2L)));
-            Assert.False(t.Root.Check(t.Num.Of(3L)));
-
+            var (t, a, _, lit) = Program();
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Union(a, lit);
             child.Run(Schedule.Saturate(t.Rules));
@@ -101,6 +84,7 @@ namespace Eggnog.Tests.Rules
             Assert.True(child.Check(t.Num.Of(3L)));
             Assert.False(t.Root.Check(t.Num.Of(3L)));
 
+            (t, a, var b, _) = Program();
             t.Root.Union(a, b);
             t.Rules.DefineRule("one class", r =>
             {
@@ -110,6 +94,33 @@ namespace Eggnog.Tests.Rules
             });
             t.Root.Run(Schedule.Saturate(t.Rules));
             Assert.True(t.Root.Check(t.Num.Of(1L)));
+
+            // The commands before the child, in a fresh graph: a is tagged, two rules equate it with lit, which differs
+            // from it at the root, and a run at the root matches neither.
+            static (NodeTheory T, Node A, Node B, Node Lit) Program()
+            {
+                var t = new NodeTheory();
+                var a = t.Root.Make(t.A.Of());
+                var b = t.Root.Make(t.B.Of());
+                var lit = t.Root.Make(t.Lit.Of(1L));
+                t.Root.Assume(t.Tag.Of(a));
+                t.Rules.DefineRule("distinct classes", r =>
+                {
+                    r.When(((Term<Node>)a).Is(lit));
+                    r.Then(t.Num.Of(2L));
+                });
+                t.Rules.DefineRule("distinct through a variable", r =>
+                {
+                    var x = r.Var<Node>("x");
+                    r.When(t.Tag.Of(x), x.Is(a), x.Is(lit));
+                    r.Then(t.Num.Of(3L));
+                });
+
+                t.Root.Run(Schedule.Saturate(t.Rules));
+                Assert.False(t.Root.Check(t.Num.Of(2L)));
+                Assert.False(t.Root.Check(t.Num.Of(3L)));
+                return (t, a, b, lit);
+            }
         }
 
         [Fact]
@@ -284,6 +295,7 @@ namespace Eggnog.Tests.Rules
 
             // A disposed origin.
             sibling.Dispose();
+            schema.Freeze();
             var child = schema.CreateChild();
             e = Assert.Throws<RuleDefinitionException>(() => child.DefineRule(t.Rules, "disposed", r => r.When(t.Tag.Of(b))));
             Assert.Equal($"class {b.Id} came from scope '{sibling.Path}', which is disposed", e.Message);

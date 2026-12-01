@@ -12,8 +12,10 @@ namespace Eggnog.Tests.Graph
     /// <see cref="EGraph.Usage"/> reports the graph's interned values, ids and epochs against their limits, and moves as
     /// the graph's scopes draw on them. When the ids or the epochs run out, every path that needs one throws
     /// <see cref="OverflowException"/> and leaves the scope unfaulted: a host write that makes a term, a run whose rule
-    /// makes one, at the root and in a child, a write batch, a child's creation, and a run that runs out part-way. The
-    /// tests move the store's counters to just below their limits, as a long-lived graph would reach them.
+    /// makes one, at the root and in a child, a write batch, a child's creation, and a run that runs out part-way. A
+    /// merge failure that a rebuild cut short by the epochs left pending faults a child at its next call that brings it
+    /// up to date. The tests move the store's counters to just below their limits, as a long-lived graph would reach
+    /// them.
     /// </summary>
     public sealed class GraphUsageTests
     {
@@ -181,7 +183,8 @@ namespace Eggnog.Tests.Graph
 
         /// <summary>
         /// Once the epochs have run out, no child is created, anywhere in the graph, and a live child's write throws;
-        /// nothing is faulted.
+        /// nothing is faulted. The child below the root is frozen, so that it may have children, and its own child
+        /// writes.
         /// </summary>
         [Fact]
         public void OnceTheEpochsRunOutTheGraphCreatesNoChild()
@@ -189,17 +192,21 @@ namespace Eggnog.Tests.Graph
             var t = new NodeTheory();
             t.Root.Freeze();
             var child = t.Root.CreateChild();
+            child.Freeze();
+            var grandchild = child.CreateChild();
             LeaveEpochs(t.Graph, 0);
 
             Assert.Throws<OverflowException>(() => t.Root.CreateChild());
             Assert.Throws<OverflowException>(() => child.CreateChild());
             Assert.Single(t.Root.Children);
-            Assert.Empty(child.Children);
-            Assert.Throws<OverflowException>(() => child.Assume(t.Num.Of(1)));
+            Assert.Single(child.Children);
+            Assert.Throws<OverflowException>(() => grandchild.Assume(t.Num.Of(1)));
+            Assert.False(grandchild.IsFaulted);
             Assert.False(child.IsFaulted);
             Assert.False(t.Root.IsFaulted);
             Assert.Equal(1, t.Graph.Usage.FractionUsed);
             Assert.Equal(t.Graph.Usage.EpochLimit, t.Graph.Usage.Epochs);
+            grandchild.Dispose();
             child.Dispose();
             Assert.Empty(t.Root.Children);
         }
@@ -279,9 +286,57 @@ namespace Eggnog.Tests.Graph
         }
 
         /// <summary>
-        /// A read of a writable scope that must catch up takes an epoch: once the epochs are out, <c>Check</c>,
-        /// <c>TryGet</c>, <c>AreEqual</c>, <c>CountRows</c> and <c>Freeze</c> throw <see cref="OverflowException"/>,
-        /// unfaulted, on a scope whose own rebuild ran out before its first pass, and the scope is disposed as any other.
+        /// A merge failure that a union's rebuild recorded before the epochs ran out between its passes is not reported
+        /// by the union, which throws <see cref="OverflowException"/> and leaves the child unfaulted, but by the
+        /// child's next call that brings it up to date. Here that call is <c>Freeze</c>: it throws
+        /// <see cref="RuleEvaluationException"/>, does not freeze, and faults the child, which then refuses every call
+        /// with the failure as the cause. The root is not faulted.
+        /// </summary>
+        [Fact]
+        public void AMergeFailureTheEpochsLeftUnreportedFaultsTheChildAtItsFreeze()
+        {
+            var t = new NodeTheory();
+            var scope = ChildWithAMergeFailureLeftUnreported(t);
+
+            var failure = Assert.Throws<RuleEvaluationException>(scope.Freeze);
+            Assert.Null(failure.RuleName);
+            Assert.Contains("picky", failure.Message);
+            Assert.True(scope.IsFaulted);
+            Assert.Same(failure, scope.Failure);
+            Assert.False(scope.IsFrozen);
+            var refused = Assert.Throws<InvalidOperationException>(() => scope.CountRows(t.Tag));
+            Assert.Same(failure, refused.InnerException);
+            Assert.False(t.Root.IsFaulted);
+            scope.Dispose();
+            Assert.Empty(t.Root.Children);
+        }
+
+        /// <summary>
+        /// The same failure, with <c>Check</c> as the child's next call: the read reports it, throwing
+        /// <see cref="RuleEvaluationException"/>, and faults the child, which then refuses every call with the failure
+        /// as the cause.
+        /// </summary>
+        [Fact]
+        public void AMergeFailureTheEpochsLeftUnreportedFaultsTheChildAtItsNextRead()
+        {
+            var t = new NodeTheory();
+            var scope = ChildWithAMergeFailureLeftUnreported(t);
+
+            var failure = Assert.Throws<RuleEvaluationException>(() => scope.Check(t.Tag.Of(t.A.Of())));
+            Assert.Null(failure.RuleName);
+            Assert.Contains("picky", failure.Message);
+            Assert.True(scope.IsFaulted);
+            Assert.Same(failure, scope.Failure);
+            var refused = Assert.Throws<InvalidOperationException>(() => scope.Check(t.Tag.Of(t.A.Of())));
+            Assert.Same(failure, refused.InnerException);
+            Assert.False(t.Root.IsFaulted);
+        }
+
+        /// <summary>
+        /// A read of a writable scope that must first finish a rebuild of its own takes an epoch: once the epochs are
+        /// out, <c>Check</c>, <c>TryGet</c>, <c>AreEqual</c>, <c>CountRows</c> and <c>Freeze</c> throw
+        /// <see cref="OverflowException"/>, unfaulted, on a scope whose own rebuild ran out before its first pass, and
+        /// the scope is disposed as any other.
         /// </summary>
         [Fact]
         public void AReadOfAScopeLeftUnrebuiltThrowsOverflowUnfaulted()
@@ -308,8 +363,8 @@ namespace Eggnog.Tests.Graph
 
         /// <summary>
         /// A union at the root whose rebuild runs out of epochs before its first pass leaves the root behind its own
-        /// write: its reads, whose catch-up is that rebuild, throw <see cref="OverflowException"/>, and the root is not
-        /// faulted.
+        /// write: its reads, which would finish that rebuild first, throw <see cref="OverflowException"/>, and the
+        /// root is not faulted.
         /// </summary>
         [Fact]
         public void ARootReadAfterItsRebuildRanOutThrowsOverflowUnfaulted()
@@ -324,26 +379,6 @@ namespace Eggnog.Tests.Graph
             Assert.Throws<OverflowException>(() => t.Root.Check(t.Tag.Of(t.B.Of())));
             Assert.Throws<OverflowException>(() => t.Root.AreEqual(a, b));
             Assert.Throws<OverflowException>(() => t.Root.CountRows(t.Tag));
-            Assert.False(t.Root.IsFaulted);
-        }
-
-        /// <summary>
-        /// A child of a writable root reads what the root wrote only after catching up, which takes an epoch: once the
-        /// epochs are out, the child's reads throw <see cref="OverflowException"/>, unfaulted, while the root, clean,
-        /// still reads.
-        /// </summary>
-        [Fact]
-        public void AChildThatMustCatchUpWithItsParentThrowsOverflowOnRead()
-        {
-            var t = new NodeTheory();
-            using var child = t.Root.CreateChild();
-            LeaveEpochs(t.Graph, 1);
-            t.Root.Assume(t.Num.Of(1));
-
-            Assert.True(t.Root.Check(t.Num.Of(1)));
-            Assert.Throws<OverflowException>(() => child.Check(t.Num.Of(1)));
-            Assert.Throws<OverflowException>(() => child.CountRows(t.Num));
-            Assert.False(child.IsFaulted);
             Assert.False(t.Root.IsFaulted);
         }
 
@@ -366,6 +401,30 @@ namespace Eggnog.Tests.Graph
             Assert.Throws<OverflowException>(() => t.Root.Count(query));
             Assert.Throws<OverflowException>(() => t.Root.ForEachMatch(query, _ => true));
             Assert.True(t.Root.Check(t.Tag.Of(t.A.Of())));
+        }
+
+        /// <summary>
+        /// Makes a child of the frozen root in which a call left a merge failure unreported: <c>f</c> holds 1 at
+        /// <c>(A)</c> and 2 at <c>(B)</c> under a lattice that refuses to merge two different values, and the union of
+        /// the two classes, with two epochs left, records the lattice's refusal in its rebuild's first pass and runs
+        /// out of epochs before the second. The union throws <see cref="OverflowException"/>, and the child is not
+        /// faulted.
+        /// </summary>
+        static Scope ChildWithAMergeFailureLeftUnreported(NodeTheory t)
+        {
+            var picky = new ValueLattice<long>("picky", (x, y) => x == y ? x : throw new InvalidOperationException("merge refused"));
+            var f = t.Graph.DefineFunction<Node, long>("f", picky);
+            t.Root.Freeze();
+            var scope = t.Root.CreateChild();
+            var a = scope.Make(t.A.Of());
+            var b = scope.Make(t.B.Of());
+            scope.Assume(f.Of(a).Is(1L), f.Of(b).Is(2L));
+            LeaveEpochs(t.Graph, 2);
+
+            Assert.Throws<OverflowException>(() => scope.Union(a, b));
+            Assert.False(scope.IsFaulted);
+            Assert.Equal(1, t.Graph.Usage.FractionUsed);
+            return scope;
         }
 
         /// <summary>

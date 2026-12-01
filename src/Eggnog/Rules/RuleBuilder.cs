@@ -277,8 +277,7 @@ namespace Eggnog
         /// lands before its writes, so a row the same iteration also writes stays where the write stages it, as in
         /// egglog: a key the table lacked, or a function's output. A relation's fact or a constructor's term the table
         /// already holds stages nothing, so a deletion of it in the same iteration wins. A deletion is no change for
-        /// saturation. A rule that deletes runs only where the scope may delete: not in a scope with live descendants,
-        /// or a child of a writable parent (<see cref="Scope.Run"/> refuses it before any work).
+        /// saturation.
         /// </summary>
         /// <typeparam name="T">The application's type.</typeparam>
         /// <param name="term">The application: <c>f.Of(k)</c> of a function or a constructor.</param>

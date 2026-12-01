@@ -15,12 +15,12 @@ namespace Eggnog.Tests.Concurrency
 {
 
     /// <summary>
-    /// Thread domains of scopes under load: a domain is shared by a writable scope and its children and reassigned when
-    /// a scope freezes; a second thread fails fast; frozen scopes are read, queried and extracted from many threads in
-    /// transient query children; releases wait for the last call; a freeze keeps the rules and queries it lists to plan
-    /// while other threads dispose queries and release scopes; and runs meet definitions made on other threads,
-    /// container types among them. Every test runs on dedicated threads, never on pool threads that could run a task
-    /// inline.
+    /// Thread domains of scopes under load: each scope is a thread domain of its own, so the children of a frozen scope
+    /// run at the same time, a second thread fails fast in a busy domain, and a child created while its parent freezes
+    /// keeps the domain its call holds; frozen scopes are read, queried and extracted from many threads in transient
+    /// query children; releases wait for the last call; a freeze keeps the rules and queries it lists to plan while
+    /// other threads dispose queries and release scopes; and runs meet definitions made on other threads, container
+    /// types among them. Every test runs on dedicated threads, never on pool threads that could run a task inline.
     /// </summary>
     public sealed class ScopeThreadingTests
     {
@@ -139,17 +139,20 @@ namespace Eggnog.Tests.Concurrency
 
         /// <summary>
         /// The race of <see cref="AChildCreatedAsItsParentFreezesKeepsTheGuardItsCallHolds"/> without any help: a
-        /// thread waits for the parent's context to freeze, creates a child and calls into it at once, while the
-        /// freezing thread is still giving the parent's live children their new guards.
+        /// thread calls <c>CreateChild</c> while another freezes the parent, and each call is either refused, while the
+        /// parent still reads as writable, or makes a child with a thread domain of its own, which the thread calls
+        /// into at once, while the freeze may still be in progress: the call holds the child's guard throughout, and
+        /// the child keeps it.
         /// </summary>
         [Fact]
         public void ChildrenCreatedAsTheirParentFreezesKeepTheGuardsTheirCallsHold()
         {
             const int Trials = 60;
-            const int Siblings = 300;
             const int Readers = 2;
             var reassigned = 0;
             var torn = 0;
+            var refusals = 0;
+            var otherRefusals = new List<string>();
             var failedExits = new List<string>();
             for (var trial = 0; trial < Trials; trial++)
             {
@@ -158,8 +161,7 @@ namespace Eggnog.Tests.Concurrency
                 t.Root.Freeze();
                 var parent = t.Root.CreateChild();
                 parent.Assume(t.Fact.Of("a"));
-                for (var i = 0; i < Siblings; i++)
-                    parent.CreateChild();
+                var writable = $"Scope '{parent.Path}' is writable; freeze it before creating a child of it.";
 
                 using var frozen = new ManualResetEventSlim();
                 var errors = new Exception?[2 + Readers];
@@ -177,10 +179,26 @@ namespace Eggnog.Tests.Concurrency
                 }, errors, 2 + r)).ToArray();
                 var caller = Spawn(() =>
                 {
-                    while (parent.IsFrozen == false)
-                        Thread.SpinWait(1);
+                    var deadline = Environment.TickCount64 + (long)Patience.TotalMilliseconds;
+                    Scope made;
+                    while (true)
+                    {
+                        try
+                        {
+                            made = parent.CreateChild();
+                            break;
+                        }
+                        catch (InvalidOperationException refused)
+                        {
+                            refusals++;
+                            if (refused.Message != writable)
+                                otherRefusals.Add(refused.Message);
 
-                    var made = parent.CreateChild();
+                            if (Environment.TickCount64 > deadline)
+                                throw new TimeoutException("the parent never read as frozen");
+                        }
+                    }
+
                     child = made;
                     created = made.Guard;
                     made.ForEachMatch(all, _ =>
@@ -215,8 +233,10 @@ namespace Eggnog.Tests.Concurrency
                     failedExits.Add(error.Message);
             }
 
-            var observed = $"{torn} torn, {failedExits.Count} failed exits{(failedExits.Count > 0 ? " (" + failedExits[0] + ")" : "")}; {reassigned} of {Trials} children reassigned";
-            if (torn > 0 || failedExits.Count > 0)
+            var observed = $"{torn} torn, {failedExits.Count} failed exits{(failedExits.Count > 0 ? " (" + failedExits[0] + ")" : "")}, "
+                + $"{reassigned} of {Trials} children reassigned, {otherRefusals.Count} of {refusals} refusals not as writable"
+                + $"{(otherRefusals.Count > 0 ? " (" + otherRefusals[0] + ")" : "")}";
+            if (torn > 0 || failedExits.Count > 0 || reassigned > 0 || otherRefusals.Count > 0)
                 Assert.Fail(observed);
         }
 
@@ -258,41 +278,6 @@ namespace Eggnog.Tests.Concurrency
                 : $"threw {errors[0]!.GetType().Name} after writing seen(a) = {outer.Check(t.Seen.Of("a"))}: {errors[0]!.Message}";
             if (observed.StartsWith("completed", StringComparison.Ordinal) == false)
                 Assert.Fail(observed);
-        }
-
-        /// <summary>
-        /// The same holds for a rule that deletes where the scope may not delete: one defined during a run of the root,
-        /// which may not delete while it has a live child, takes no part in the run's later iterations, so the run
-        /// completes and the row stays.
-        /// </summary>
-        [Fact]
-        public void ADeletingRuleDefinedDuringARunWhereTheScopeMayNotDeleteDoesNotFailTheRunHalfway()
-        {
-            var t = new ScopeTheory();
-            using var entered = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
-            t.DefineBlocking(entered, release);
-            t.Root.Assume(t.Fact.Of("a"));
-            var child = t.Root.CreateChild();
-
-            var errors = new Exception?[1];
-            RunReport? report = null;
-            var run = Spawn(() => report = t.Root.Run(Schedule.Saturate(t.Rules)), errors, 0);
-            Assert.True(entered.Wait(Patience));
-
-            // A rule that deletes, which the root's run leaves out of its later iterations while the child lives.
-            t.Rules.DefineRule("drop a", r => r.Delete(t.Fact.Of("a")));
-            release.Set();
-            Assert.True(run.Join(Patience));
-
-            var observed = errors[0] is null
-                ? $"completed: {report!.StopReason}"
-                : $"threw {errors[0]!.GetType().Name} after writing seen(a) = {t.Root.Check(t.Seen.Of("a"))}: {errors[0]!.Message}";
-            if (observed.StartsWith("completed", StringComparison.Ordinal) == false)
-                Assert.Fail(observed);
-
-            Assert.True(t.Root.Check(t.Fact.Of("a")));
-            Assert.True(child.Check(t.Fact.Of("a")));
         }
 
         /// <summary>
@@ -468,8 +453,8 @@ namespace Eggnog.Tests.Concurrency
         }
 
         /// <summary>
-        /// While a run holds a writable domain (a parent, its running child and the child's own child) every member of
-        /// every scope of the domain fails fast on another thread, and nothing it attempted is written.
+        /// While a run holds a child's thread domain, every member of the child that enters it fails fast on another
+        /// thread, and nothing it attempted is written.
         /// </summary>
         [Fact]
         public void EveryMemberOfABusyDomainFailsFastOnAnotherThread()
@@ -494,8 +479,8 @@ namespace Eggnog.Tests.Concurrency
             t.Root.Freeze();
             var parent = t.Root.CreateChild();
             var a = parent.Make(t.A.Of());
+            parent.Freeze();
             var child = parent.CreateChild();
-            var grandchild = child.CreateChild();
             child.Assume(t.Num.Of(0L));
             var extractor = child.CreateExtractor();
             var errors = new Exception?[1];
@@ -503,41 +488,37 @@ namespace Eggnog.Tests.Concurrency
             Assert.True(entered.Wait(Patience));
 
             var refusedAll = new List<string>();
-            foreach (var scope in new[] { parent, child, grandchild })
+            var calls = new (string Name, Action Call)[]
             {
-                var calls = new (string Name, Action Call)[]
+                ("Assume", () => child.Assume(t.Num.Of(100L))),
+                ("Make", () => child.Make(t.B.Of())),
+                ("Union", () => child.Union(a, a)),
+                ("Write", () => child.Write(w => w.Assume(t.Num.Of(101L)))),
+                ("Run", () => child.Run(noRules)),
+                ("Check", () => child.Check(t.Num.Of(0L))),
+                ("TryGet", () => child.TryGet(t.A.Of(), out _)),
+                ("Find", () => child.Find(a)),
+                ("AreEqual", () => child.AreEqual(a, a)),
+                ("CountRows", () => child.CountRows(t.Num)),
+                ("Rows", () => child.Rows(t.Num)),
+                ("Any", () => child.Any(nums)),
+                ("Count", () => child.Count(nums)),
+                ("ForEachMatch", () => child.ForEachMatch(nums, _ => true)),
+                ("CreateExtractor", () => child.CreateExtractor()),
+                ("DefineRule", () => child.DefineRule(noRules, "late", r =>
                 {
-                    ("Assume", () => scope.Assume(t.Num.Of(100L))),
-                    ("Make", () => scope.Make(t.B.Of())),
-                    ("Union", () => scope.Union(a, a)),
-                    ("Write", () => scope.Write(w => w.Assume(t.Num.Of(101L)))),
-                    ("Run", () => scope.Run(noRules)),
-                    ("Check", () => scope.Check(t.Num.Of(0L))),
-                    ("TryGet", () => scope.TryGet(t.A.Of(), out _)),
-                    ("Find", () => scope.Find(a)),
-                    ("AreEqual", () => scope.AreEqual(a, a)),
-                    ("CountRows", () => scope.CountRows(t.Num)),
-                    ("Rows", () => scope.Rows(t.Num)),
-                    ("Any", () => scope.Any(nums)),
-                    ("Count", () => scope.Count(nums)),
-                    ("ForEachMatch", () => scope.ForEachMatch(nums, _ => true)),
-                    ("CreateChild", () => scope.CreateChild()),
-                    ("CreateExtractor", () => scope.CreateExtractor()),
-                    ("DefineRule", () => scope.DefineRule(noRules, "late", r =>
-                    {
-                        var x = r.Var<long>("x");
-                        r.When(t.Num.Of(x));
-                        r.Then(t.Num.Of(x));
-                    })),
-                    ("Freeze", scope.Freeze),
-                };
-                foreach (var (name, call) in calls)
-                {
-                    var slot = new Exception?[1];
-                    Assert.True(Spawn(call, slot, 0).Join(Patience));
-                    if (slot[0] is not InvalidOperationException refused || refused.Message.Contains("in use on another thread", StringComparison.Ordinal) == false)
-                        refusedAll.Add($"{scope.Path}.{name}: {slot[0]?.GetType().Name ?? "ran"}");
-                }
+                    var x = r.Var<long>("x");
+                    r.When(t.Num.Of(x));
+                    r.Then(t.Num.Of(x));
+                })),
+                ("Freeze", child.Freeze),
+            };
+            foreach (var (name, call) in calls)
+            {
+                var slot = new Exception?[1];
+                Assert.True(Spawn(call, slot, 0).Join(Patience));
+                if (slot[0] is not InvalidOperationException refused || refused.Message.Contains("in use on another thread", StringComparison.Ordinal) == false)
+                    refusedAll.Add($"{child.Path}.{name}: {slot[0]?.GetType().Name ?? "ran"}");
             }
 
             var extract = new Exception?[1];
@@ -562,12 +543,11 @@ namespace Eggnog.Tests.Concurrency
         }
 
         /// <summary>
-        /// Freezing a scope gives each live child subtree its own domain. Two children that shared the parent's domain
-        /// then run at the same time on two threads (a barrier in their rule proves the overlap), and a grandchild
-        /// still shares its running parent's domain.
+        /// Each child of a frozen scope has a thread domain of its own: two children run at the same time on two
+        /// threads (a barrier in their rule proves the overlap), and neither sees what the other derives.
         /// </summary>
         [Fact]
-        public void AFreezeSplitsItsChildrenIntoDomainsThatRunTogether()
+        public void TwoChildrenOfAFrozenScopeRunTogether()
         {
             var t = new ScopeTheory();
             using var bothInside = new Barrier(2);
@@ -589,31 +569,26 @@ namespace Eggnog.Tests.Concurrency
             });
             t.Root.Freeze();
             var parent = t.Root.CreateChild();
+            parent.Freeze();
             var left = parent.CreateChild();
             var right = parent.CreateChild();
-            var leftChild = left.CreateChild();
             left.Assume(t.Fact.Of("l"));
             right.Assume(t.Fact.Of("r"));
-            Assert.Same(parent.Guard, left.Guard);
-            parent.Freeze();
             Assert.NotSame(left.Guard, right.Guard);
-            Assert.Same(left.Guard, leftChild.Guard);
 
-            var errors = new Exception?[3];
+            var errors = new Exception?[2];
             var runs = new[]
             {
                 Spawn(() => left.Run(Schedule.Repeat(1, t.Rules)), errors, 0),
                 Spawn(() => right.Run(Schedule.Repeat(1, t.Rules)), errors, 1),
             };
             Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref overlapped) == 2, Patience));
-            Assert.True(Spawn(() => leftChild.Check(t.Fact.Of("l")), errors, 2).Join(Patience));
             go.Set();
             foreach (var run in runs)
                 Assert.True(run.Join(Patience));
 
             Assert.Null(errors[0]);
             Assert.Null(errors[1]);
-            Assert.Contains("in use on another thread", Assert.IsType<InvalidOperationException>(errors[2]).Message);
             Assert.True(left.Check(t.Seen.Of("l")));
             Assert.True(right.Check(t.Seen.Of("r")));
             Assert.False(left.Check(t.Seen.Of("r")));
@@ -750,61 +725,6 @@ namespace Eggnog.Tests.Concurrency
             Assert.False(c.Graph.VariantsByDescription.ContainsKey(description));
             Assert.Equal(0, c.Graph.Root.Engine.Context.Context.ChildCount);
             Assert.Empty(c.Graph.Root.Children);
-        }
-
-        /// <summary>
-        /// Children disposed on another thread while their writable parent freezes are deferred to the parent's guard
-        /// (the freezing thread holds it), then released through the guards the freeze gave them. None is lost: every
-        /// engine child is disposed and the parent lists none.
-        /// </summary>
-        [Fact]
-        public void ChildrenDisposedWhileTheirParentFreezesAreAllReleased()
-        {
-            const int Trials = 30;
-            const int Children = 40;
-            for (var trial = 0; trial < Trials; trial++)
-            {
-                var t = new ScopeTheory();
-                t.Root.Freeze();
-                var parent = t.Root.CreateChild();
-                parent.Assume(t.Fact.Of("a"));
-                var children = new Scope[Children];
-                for (var i = 0; i < Children; i++)
-                {
-                    children[i] = parent.CreateChild();
-                    if (i % 4 == 0)
-                        children[i].CreateChild();
-                }
-
-                using var start = new ManualResetEventSlim();
-                var errors = new Exception?[2];
-                var disposer = Spawn(() =>
-                {
-                    start.Wait(Patience);
-                    foreach (var child in children)
-                        child.Dispose();
-                }, errors, 0);
-                var freezer = Spawn(() =>
-                {
-                    start.Wait(Patience);
-                    parent.Freeze();
-                }, errors, 1);
-                start.Set();
-                Assert.True(disposer.Join(Patience));
-                Assert.True(freezer.Join(Patience));
-                Assert.Null(errors[0]);
-                Assert.Null(errors[1]);
-
-                // The grandchildren keep every fourth child alive; disposing them releases the rest.
-                foreach (var child in children)
-                    foreach (var grandchild in child.Children)
-                        grandchild.Dispose();
-
-                Assert.True(parent.IsFrozen);
-                Assert.All(children, child => Assert.True(child.Engine.IsDisposed, child.Path));
-                Assert.Empty(parent.Children);
-                Assert.Equal(0, parent.Engine.Context.Context.ChildCount);
-            }
         }
 
         /// <summary>

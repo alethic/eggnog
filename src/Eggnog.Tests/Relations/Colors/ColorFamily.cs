@@ -14,10 +14,10 @@ namespace Eggnog.Relations.Tests
     /// <para>
     /// <see cref="History"/> chooses the history family over the monotone one: rules may carry
     /// <see cref="ColorFilter"/>s (assert-ne on ids, and in family A an id-order primitive) and
-    /// <see cref="ColorActionKind.Read"/> actions, and programs delete and clear rows in any context, the engine
-    /// refusing where its retraction rule does not allow it. <see cref="DeletesOnlyUnwritten"/> limits deletes and
-    /// clears to tables no rule writes, for the seeded-versus-unseeded property, which a child's delete of a derived
-    /// fact would break by design (an unseeded child re-derives it).
+    /// <see cref="ColorActionKind.Read"/> actions, and programs delete and clear rows in the contexts they write, the
+    /// root and children of frozen contexts. <see cref="DeletesOnlyUnwritten"/> limits deletes and clears to tables no
+    /// rule writes, for the seeded-versus-unseeded property, which a child's delete of a derived fact would break by
+    /// design (an unseeded child re-derives it).
     /// </para>
     /// </remarks>
     /// <param name="Minting">Whether the program is family B.</param>

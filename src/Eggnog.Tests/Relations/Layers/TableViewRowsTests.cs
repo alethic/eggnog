@@ -17,10 +17,10 @@ namespace Eggnog.Relations.Tests
     {
 
         /// <summary>
-        /// A chain root, child, grandchild over <c>f(k) → v</c>: the root holds <c>f(1..12)</c> and deletes <c>f(5)</c>
-        /// (a tombstone; the root is not frozen, so its freeze does not compact it away), the child raises <c>f(2)</c> and
-        /// <c>f(3)</c> (hiding the root's rows) and adds <c>f(20)</c>, and the grandchild raises <c>f(20)</c> (hiding the
-        /// child's row).
+        /// A chain root, child, grandchild over <c>f(k) → v</c>, each level frozen before the next is made: the root
+        /// holds <c>f(1..12)</c>, the child raises <c>f(2)</c> and <c>f(3)</c> (hiding the root's rows) and adds
+        /// <c>f(20)</c>, and the grandchild raises <c>f(20)</c> (hiding the child's row) and adds and deletes
+        /// <c>f(30)</c> (a tombstone in its own layer: a freeze compacts a frozen level's tombstones away).
         /// </summary>
         static (Store Store, TableId F, TableId G, Context Child, Context Grandchild) Chain()
         {
@@ -30,13 +30,16 @@ namespace Eggnog.Relations.Tests
             for (var k = 1u; k <= 12; k++)
                 LayeredTestUtil.Insert(store.Root, f, k, k, 0);
 
-            LayeredTestUtil.Remove(store.Root, f, 5);
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             LayeredTestUtil.Insert(child, f, 2, 50, 0);
             LayeredTestUtil.Insert(child, f, 3, 50, 0);
             LayeredTestUtil.Insert(child, f, 20, 1, 0);
+            child.Freeze();
             var grandchild = child.CreateChild();
             LayeredTestUtil.Insert(grandchild, f, 20, 9, 0);
+            LayeredTestUtil.Insert(grandchild, f, 30, 1, 0);
+            LayeredTestUtil.Remove(grandchild, f, 30);
             return (store, f, g, child, grandchild);
         }
 
@@ -160,7 +163,7 @@ namespace Eggnog.Relations.Tests
             {
                 var layer = view.Layers[j]!;
                 var count = layer.Sorted!.Rows.Count;
-                Assert.Equal(j < 2, layer.HasInvisible);
+                Assert.True(layer.HasInvisible);
                 for (var trial = 0; trial < 300; trial++)
                 {
                     var rows = OffsetTestUtil.RandomSorted(random, random.Next(0, Math.Min(count, 4) + 1), count, duplicates: false);
@@ -175,16 +178,20 @@ namespace Eggnog.Relations.Tests
                 }
             }
 
-            // Only hidden rows, or only a tombstone, in the root layer: nothing visible.
+            // Only hidden rows in the root layer, or only a tombstone in the grandchild's: nothing visible.
             var root = view.Layers[0]!;
             var hidden = Enumerable.Range(0, root.Sorted!.Rows.Count).Where(r => root.Hidden.Contains(r)).ToArray();
-            var stale = Enumerable.Range(0, root.Sorted.Rows.Count).Where(r => root.Sorted.Rows.Data[r * root.Table.Arity] == Value.StaleRep).ToArray();
             Assert.Equal(2, hidden.Length);
-            Assert.Single(stale);
             Assert.False(view.AnyVisible(0, SubsetRef.Sparse(hidden, 0, hidden.Length)));
-            Assert.False(view.AnyVisible(0, SubsetRef.Sparse(stale, 0, stale.Length)));
-            var both = hidden.Concat(stale).OrderBy(r => r).ToArray();
-            Assert.False(view.AnyVisible(0, SubsetRef.Sparse(both, 0, both.Length)));
+            var own = view.Layers[2]!;
+            var stale = Enumerable.Range(0, own.Sorted!.Rows.Count).Where(r => own.Sorted.Rows.Data[r * own.Table.Arity] == Value.StaleRep).ToArray();
+            Assert.Single(stale);
+            Assert.False(view.AnyVisible(2, SubsetRef.Sparse(stale, 0, stale.Length)));
+
+            // The root's own view hides nothing and the frozen root holds no tombstone, so any row of it is visible.
+            var rootView = store.Schema.RootView(f);
+            Assert.False(rootView.Layers[0]!.HasInvisible);
+            Assert.True(rootView.AnyVisible(0, SubsetRef.Dense(new OffsetRange(0, 1))));
 
             // The child's f(20) is hidden by the grandchild, whose own copy is visible; the child's f(2) and f(3) are not.
             var childLayer = view.Layers[1]!;

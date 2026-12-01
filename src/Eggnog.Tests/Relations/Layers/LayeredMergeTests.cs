@@ -229,17 +229,17 @@ namespace Eggnog.Relations.Tests
                 return 0;
             });
 
+            Assert.Throws<KeyNotFoundException>(() => Both(root, t, u, a, b));
+            Assert.False(root.IsFaulted);
+            root.Rebuild();
+            root.Freeze();
+
             var probe = root.CreateChild();
             Assert.Throws<InvalidOperationException>(() => Both(probe, t, u, a, b));
             Assert.True(probe.IsFaulted);
             probe.Dispose();
 
-            Assert.Throws<KeyNotFoundException>(() => Both(root, t, u, a, b));
-            Assert.False(root.IsFaulted);
-
             // Read through a lower stratum it works: a child whose merge of u reads t when t is not merging.
-            root.Rebuild();
-            root.Freeze();
             var child = root.CreateChild();
             Insert(child, t, b, 3, 0);
             Insert(child, u, a, 5, 0);

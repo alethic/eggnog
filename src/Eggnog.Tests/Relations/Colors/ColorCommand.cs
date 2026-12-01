@@ -6,7 +6,8 @@ namespace Eggnog.Relations.Tests
     /// <summary>
     /// One step of a <see cref="ColorProgram"/>. Contexts and ids are named by slots, assigned when the command that
     /// creates them runs, so a shrunk program keeps its meaning: a command whose slot was never filled (its creator was
-    /// dropped) or is not usable when it runs (a frozen or disposed context) is skipped.
+    /// dropped) or is not usable when it runs (a frozen or disposed context, or a parent not frozen for a child) is
+    /// skipped.
     /// </summary>
     /// <param name="Kind">What the command does.</param>
     /// <param name="Context">The context slot it acts on (the parent's, for

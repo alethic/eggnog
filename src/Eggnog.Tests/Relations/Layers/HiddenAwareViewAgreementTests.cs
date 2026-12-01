@@ -12,8 +12,8 @@ namespace Eggnog.Relations.Tests
     /// <summary>
     /// Every visibility-aware path (hidden-aware scans, projections, column walks, refinements, per-subset index
     /// builds, <see cref="TableView.AnyVisible"/> and <see cref="TableView.AllRows"/>) and the sealed-set oracle
-    /// (<see cref="RowVisibilityOracle"/>) agree, on the hidden rows of real context views (frozen folds, live unions,
-    /// clears, retractions, catch-up hides and rebuild hides), with the definition of visibility, computed directly
+    /// (<see cref="RowVisibilityOracle"/>) agree, on the hidden rows of real context views (frozen folds, a writable
+    /// child's own hides, clears, retractions and rebuild hides), with the definition of visibility, computed directly
     /// from each level's layer and hidden sets (<see cref="TableLayer.IsHiddenHere"/>), not from the view.
     /// </summary>
     public class HiddenAwareViewAgreementTests
@@ -46,31 +46,36 @@ namespace Eggnog.Relations.Tests
         public void HiddenAwarePathsAgreeWithTheVisibilityDefinition(int seed) => Run(seed);
 
         /// <summary>
-        /// The random states reach hidden rows, frozen folds, live parts and unioned live parts, so the agreement above
-        /// is not vacuous.
+        /// The random states reach hidden rows, frozen folds and live parts, so the agreement above is not vacuous.
         /// </summary>
         [Fact]
         public void TheRandomStatesHideRowsInEveryWay()
         {
-            long hidden = 0, frozenParts = 0, liveParts = 0, unions = 0;
+            long hidden = 0, frozenParts = 0, liveParts = 0;
             for (var seed = 0; seed < 100; seed++)
             {
                 var stats = Run(seed);
                 hidden += stats.Hidden;
                 frozenParts += stats.FrozenParts;
                 liveParts += stats.LiveParts;
-                unions += stats.Unions;
             }
 
-            Assert.True(hidden > 0 && frozenParts > 0 && liveParts > 0 && unions > 0, $"hidden {hidden}, frozen parts {frozenParts}, live parts {liveParts}, unioned live parts {unions}");
+            Assert.True(hidden > 0 && frozenParts > 0 && liveParts > 0, $"hidden {hidden}, frozen parts {frozenParts}, live parts {liveParts}");
         }
 
         /// <summary>
         /// Runs one random program, checking after every step, and returns what its views hid.
         /// </summary>
-        static (long Hidden, long FrozenParts, long LiveParts, long Unions) Run(int seed)
+        /// <remarks>
+        /// A step writes, unions and rebuilds, clears or freezes a writable context, or creates a child of a context,
+        /// which freezes first when it is writable. Only frozen contexts have children, so the contexts that write are
+        /// leaves: the root before it freezes, and children of frozen contexts; every one of them may retract. A step
+        /// that picks a frozen context creates a child or does nothing, so a program draws 45 steps, about half of
+        /// which act.
+        /// </remarks>
+        static (long Hidden, long FrozenParts, long LiveParts) Run(int seed)
         {
-            long hiddenRows = 0, frozenParts = 0, liveParts = 0, unions = 0;
+            long hiddenRows = 0, frozenParts = 0, liveParts = 0;
             var random = new Random(seed);
             var store = new Store(ParallelHeuristics.Serial);
             var tables = new List<TableId>
@@ -86,7 +91,7 @@ namespace Eggnog.Relations.Tests
             var contexts = new List<Context> { store.Root };
             var checks = 0;
 
-            for (var step = 0; step < 30; step++)
+            for (var step = 0; step < 45; step++)
             {
                 var live = contexts.Where(c => c.IsDisposed == false).ToList();
                 var context = live[random.Next(live.Count)];
@@ -102,11 +107,11 @@ namespace Eggnog.Relations.Tests
                     context.Union(a, b);
                     context.Rebuild();
                 }
-                else if (action == 6 && context.IsFrozen == false && MayRetract(context))
+                else if (action == 6 && context.IsFrozen == false)
                 {
                     context.ClearTable(tables[random.Next(tables.Count)]);
                 }
-                else if (action == 7 && context.IsFrozen == false && (context.IsRoot || context.Parent!.IsFrozen))
+                else if (action == 7 && context.IsFrozen == false)
                 {
                     RebuildAll(contexts);
                     context.Freeze();
@@ -114,6 +119,7 @@ namespace Eggnog.Relations.Tests
                 else if (action >= 8 && context.Depth < 5 && contexts.Count < 8)
                 {
                     RebuildAll(contexts);
+                    context.Freeze();
                     contexts.Add(context.CreateChild());
                 }
                 else
@@ -138,8 +144,6 @@ namespace Eggnog.Relations.Tests
                             hiddenRows += Enumerable.Range(0, l.Sorted!.Rows.Count).Count(l.Hidden.Contains);
                         }
                     }
-
-                    unions += c.Tables?.Statistics.FilterMerges ?? 0;
                 }
             }
 
@@ -147,17 +151,11 @@ namespace Eggnog.Relations.Tests
                 contexts[i].Dispose();
 
             Assert.True(checks > 0);
-            return (hiddenRows, frozenParts, liveParts, unions);
+            return (hiddenRows, frozenParts, liveParts);
         }
 
         /// <summary>
-        /// Whether <paramref name="context"/> may retract shared rows: no live descendants, and a frozen parent in a
-        /// child.
-        /// </summary>
-        static bool MayRetract(Context context) => context.Gate.HasLiveDescendants == false && (context.IsRoot || context.Parent!.IsFrozen);
-
-        /// <summary>
-        /// Brings every writable context up to date, parents first.
+        /// Brings every writable context up to date.
         /// </summary>
         static void RebuildAll(List<Context> contexts)
         {
@@ -167,11 +165,10 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// One write batch: inserts with canonical ids and random values, and removals where allowed.
+        /// One write batch: inserts with canonical ids and random values, and removals.
         /// </summary>
         static void Write(Random random, Store store, Context context, List<TableId> tables, uint[] ids)
         {
-            var retract = MayRetract(context);
             var ops = new List<(TableId Table, uint[] Row, bool Remove)>();
             for (var n = random.Next(1, 6); n > 0; n--)
             {
@@ -181,7 +178,7 @@ namespace Eggnog.Relations.Tests
                 for (var c = 0; c < key.Length; c++)
                     key[c] = schema.RebuildColumns.Length > 0 ? context.Find(ids[random.Next(ids.Length)]) : (uint)random.Next(6);
 
-                if ((retract || schema.IsContextPrivate) && random.Next(4) == 0)
+                if (random.Next(4) == 0)
                 {
                     ops.Add((table, key, true));
                     continue;

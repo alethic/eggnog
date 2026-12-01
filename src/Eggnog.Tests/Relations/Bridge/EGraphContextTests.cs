@@ -12,7 +12,8 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// <see cref="EGraphContext"/>: isolation, panics per context, the change stamp, locals, local ids, canonicalizing
-    /// host writes, the lifecycle members, the parallelism, the report level, reads and saturation.
+    /// host writes, the lifecycle members, that only a frozen context has children, the parallelism, the report level,
+    /// reads and saturation.
     /// </summary>
     public class EGraphContextTests
     {
@@ -250,11 +251,13 @@ namespace Eggnog.Relations.Tests
         public void TheLifecycleFollowsStorage()
         {
             var g = new ContextGraph();
+            g.Root.Freeze();
             var options = new ContextOptions { InheritWatermarks = false };
             var child = g.Root.CreateChild(options);
             Assert.Same(options, child.Options);
             Assert.Same(g.Root, child.Parent);
             Assert.Same(child, child.Context.Host);
+            child.Freeze();
             var grandchild = child.CreateChild();
             Assert.Equal(2, grandchild.Depth);
             Assert.Same(child, grandchild.Parent);
@@ -282,8 +285,53 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The store-backed e-graph's constructor takes the parallelism; a child of a writable context inherits it, a
-        /// child of a frozen one is serial, and options override both.
+        /// Only a frozen context has children: a writable root and a writable child of a frozen root each refuse
+        /// <c>CreateChild</c> before anything changes, their staged host write still staged and their change stamps
+        /// and the root's unmoved. Each stays usable, for a flush and a run, and once frozen creates a child with a
+        /// domain of its own.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AWritableContextRefusesCreateChildUntilItIsFrozen(bool atRoot)
+        {
+            var g = new ContextGraph();
+            var rule = g.EdgeToPath();
+            var a = g.Root.FreshId();
+            var b = g.Root.FreshId();
+            if (atRoot == false)
+                g.Root.Freeze();
+
+            var context = atRoot ? g.Root : g.Root.CreateChild();
+            g.Assert(context, g.Edge, a, b);
+            Assert.False(context.IsClean);
+            var version = context.Version;
+            var rootVersion = g.Root.Version;
+
+            var refused = Assert.Throws<InvalidOperationException>(() => context.CreateChild());
+            Assert.Equal("The context is not frozen; freeze it before creating a child of it.", refused.Message);
+            Assert.Equal(0, context.Context.ChildCount);
+            Assert.False(context.IsClean);
+            Assert.Equal(version, context.Version);
+            Assert.Equal(rootVersion, g.Root.Version);
+            Assert.False(context.IsFrozen);
+            Assert.False(context.IsFaulted);
+
+            context.FlushUpdates();
+            context.RunRules(rule);
+            Assert.Equal([$"{a.Rep} {b.Rep}"], ContextGraph.Keys(context, g.Path));
+
+            context.Freeze();
+            using var child = context.CreateChild();
+            Assert.Same(context, child.Parent);
+            Assert.Equal(1, context.Context.ChildCount);
+            Assert.NotSame(context.Context.Domain, child.Context.Domain);
+            Assert.Equal([$"{a.Rep} {b.Rep}"], ContextGraph.Keys(child, g.Path));
+        }
+
+        /// <summary>
+        /// The store-backed e-graph's constructor takes the parallelism; a child of the frozen root is serial, and
+        /// options override that.
         /// </summary>
         [Fact]
         public void ParallelismReachesTheStoreAndItsChildren()
@@ -292,15 +340,12 @@ namespace Eggnog.Relations.Tests
             var g = new ContextGraph(parallel);
             Assert.Same(parallel, g.EGraph.Database.Parallelism);
             Assert.Same(parallel, g.EGraph.Store.Root.Database.Parallelism);
-
-            using (var writable = g.Root.CreateChild())
-                Assert.Same(parallel, writable.Context.Database.Parallelism);
+            g.Root.Freeze();
 
             var own = new ParallelHeuristics(2);
             using (var overridden = g.Root.CreateChild(new ContextOptions { Parallelism = own }))
                 Assert.Same(own, overridden.Context.Database.Parallelism);
 
-            g.Root.Freeze();
             using var serial = g.Root.CreateChild();
             Assert.Same(ParallelHeuristics.Serial, serial.Context.Database.Parallelism);
         }
@@ -346,24 +391,34 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Reads require a clean context: staged host writes, or an ancestor's, make it unclean until
-        /// <see cref="EGraphContext.EnsureClean"/>; a frozen context is read from any thread.
+        /// Reads require a clean context: staged host writes make it unclean until
+        /// <see cref="EGraphContext.EnsureClean"/>, at the root and in a child; a frozen context is read from any
+        /// thread.
         /// </summary>
         [Fact]
         public void ReadsRequireACleanContext()
         {
             var g = new ContextGraph();
             var a = g.Root.FreshId();
-            using var child = g.Root.CreateChild();
             g.Assert(g.Root, g.Mark, a);
             Assert.False(g.Root.IsClean);
+            Assert.Throws<InvalidOperationException>(() => g.Root.TableSize(g.Mark));
+            g.Root.EnsureClean();
+            Assert.True(g.Root.IsClean);
+            g.Root.Freeze();
+
+            // The child stages a row of an id of its own, which only its flush makes visible.
+            using var child = g.Root.CreateChild();
+            var c = child.FreshId();
+            g.Assert(child, g.Mark, c);
             Assert.False(child.IsClean);
             Assert.Throws<InvalidOperationException>(() => child.Find(a));
-            Assert.Throws<InvalidOperationException>(() => g.Root.TableSize(g.Mark));
 
             child.EnsureClean();
-            Assert.True(g.Root.IsClean);
             Assert.True(child.IsClean);
+            Assert.True(child.ContainsKey(g.Mark, [c]));
+            Assert.Equal(g.Unit, child.LookupId(g.Mark, [c]));
+            Assert.False(g.Root.ContainsKey(g.Mark, [c]));
             Assert.True(child.ContainsKey(g.Mark, [a]));
             Assert.Equal(g.Unit, child.LookupId(g.Mark, [a]));
             Assert.True(child.TryLookup(g.Mark, [a], out var unit));
@@ -372,7 +427,6 @@ namespace Eggnog.Relations.Tests
             Assert.Throws<ArgumentException>(() => child.TryLookup(g.Mark, [], out _));
 
             child.Dispose();
-            g.Root.Freeze();
             var counts = new int[8];
             Parallel.For(0, counts.Length, i => counts[i] = g.Root.TableSize(g.Mark));
             Assert.All(counts, n => Assert.Equal(1, n));

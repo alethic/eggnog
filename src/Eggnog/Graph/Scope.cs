@@ -7,34 +7,29 @@ namespace Eggnog
 
     /// <summary>
     /// One context of the graph: where facts are written, rules run, reads answered and terms extracted. The graph's
-    /// <see cref="EGraph.Root"/> is one; <see cref="CreateChild"/> makes children, which start as copies of their
-    /// parent and cost in proportion to what they touch.
+    /// <see cref="EGraph.Root"/> is one; <see cref="CreateChild"/> makes children of a frozen scope, which start as
+    /// copies of it and cost in proportion to what they touch.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Not thread-safe: scopes that share a thread domain (a writable scope and everything created under it) are
-    /// used from one thread at a time, and a second thread gets <see cref="InvalidOperationException"/> instead of
-    /// interleaving. Children of a frozen scope each have their own thread domain, and reads, queries and extractors of a
-    /// frozen scope are thread-safe.
+    /// Not thread-safe while writable: a writable scope is used from one thread at a time, and a second thread gets
+    /// <see cref="InvalidOperationException"/> instead of interleaving. Only a frozen scope has children, and each has
+    /// a thread domain of its own, so siblings may be used on threads of their own at once; reads, queries and
+    /// extractors of a frozen scope are thread-safe.
     /// </para>
     /// <para>
     /// A <see cref="RuleEvaluationException"/> from a run or a write leaves the scope usable, as egglog's failed run or
     /// command leaves its e-graph: what the run's matches or the write's calls staged before they failed stands, merged
     /// and rebuilt. A failure with no egglog counterpart faults the scope, and every later call except
-    /// <see cref="Dispose"/> throws; a faulted root makes its graph unusable. So it is after a lattice merge that
-    /// throws in the catch-up a call makes first, a read's, query's or extraction's included, and after a scheduler
-    /// that throws. <see cref="Dispose"/> never throws: it makes the scope unusable at once, and releases its engine
-    /// state once nothing defers it.
+    /// <see cref="Dispose"/> throws; a faulted root makes its graph unusable. So it is after a scheduler that throws,
+    /// and, below the root, after a merge failure that a write or run left pending when the graph's epochs ran out in
+    /// its rebuild (it threw <see cref="OverflowException"/>), once the scope's next read, write, run or
+    /// <see cref="Freeze"/> that brings it up to date reports the failure. <see cref="Dispose"/> never throws: it makes
+    /// the scope unusable at once, and releases its engine state once nothing defers it.
     /// </para>
     /// <para>
-    /// A child starts as a copy of its parent and keeps seeing what its writable ancestors write later. A call into a
-    /// scope first catches it up: it brings the rows the scope holds itself (its own rows, as against those it reads
-    /// from its ancestors) in line with what a writable ancestor wrote since. The catch-up merges into the scope, so a
-    /// lattice merge can run in it, and an exception it throws faults the scope and the ancestor: this is the
-    /// "catch-up the call makes first" of the members' exception clauses. <see cref="DefineRule"/>,
-    /// <see cref="DefineBiRewrite{TSort}"/> and the queries of an <see cref="Extractor"/> make it only while the
-    /// scope's parent is writable: a child of a frozen scope that still owes the catch-up for what its ancestors wrote
-    /// before they froze makes it at its next read, write, run, <see cref="CreateChild"/> or <see cref="Freeze"/>.
+    /// A child starts as a copy of its parent, which is frozen and so never changes again: what the child writes and
+    /// runs stays in it, and it sees nothing that its siblings write.
     /// </para>
     /// <para>
     /// Every member that enters the scope (its reads, writes, runs, extraction and tree operations) throws
@@ -73,19 +68,19 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Initializes a child scope over an engine child.
+        /// Initializes a child scope over an engine child, with a guard of its own: every child is a thread domain of
+        /// its own.
         /// </summary>
-        /// <param name="parent">The parent scope.</param>
+        /// <param name="parent">The parent scope, which is frozen.</param>
         /// <param name="engine">The engine child.</param>
-        /// <param name="guard">The parent's guard when the parent is writable, a new one when it is frozen.</param>
         /// <param name="path">The child's path.</param>
-        internal Scope(Scope parent, ContextEngineScope engine, ScopeGuard guard, string path)
+        internal Scope(Scope parent, ContextEngineScope engine, string path)
         {
             Graph = parent.Graph;
             Parent = parent;
             Path = path;
             Origin = new ScopeOrigin(Graph, parent.Origin, path, false);
-            this.guard = guard;
+            guard = new ScopeGuard();
             Engine = engine;
             ContainerView = Relations.ContainerView.Of(engine.Context.Context.Database);
             Runtime = engine.Runtime;
@@ -107,10 +102,11 @@ namespace Eggnog
 
         /// <summary>
         /// Gets whether the scope is faulted: set after a <see cref="RuleEvaluationException"/> with no egglog
-        /// counterpart (a lattice merge that threw in the catch-up of any call into this scope or a descendant, or a
-        /// scheduler that threw), or after the engine faulted the scope's context because an exception escaped one of its
-        /// writes, runs or rebuilds (an ancestor row the scope stopped seeing before its rewritten copy was merged would
-        /// stay lost, so the scope cannot be repaired).
+        /// counterpart (a scheduler that threw; or, below the root, a merge failure that a write or run left pending
+        /// when the graph's epochs ran out in its rebuild, which the scope's next read, write, run or
+        /// <see cref="Freeze"/> that brings it up to date reports), or after the engine faulted the scope's context
+        /// because an exception escaped one of its writes, runs or rebuilds (an ancestor row the scope stopped seeing
+        /// before its rewritten copy was merged would stay lost, so the scope cannot be repaired).
         /// </summary>
         public bool IsFaulted => Failure is not null;
 
@@ -147,15 +143,13 @@ namespace Eggnog
         /// Gets the scope's change stamp. It moves on every effective change that a write, run or freeze of this scope
         /// makes to its own rows, including the rewritten copies of ancestor rows that a merge of one of this scope's
         /// classes makes in that call (the copies replace those rows in this scope's view). Queries, reads and writes
-        /// that change nothing never move it. The catch-up a call into this scope or a descendant makes first is left
-        /// out, because it is no change of this scope's own (see the remarks on <see cref="Scope"/>). A write into an
-        /// ancestor therefore never moves it, whether or not this scope needs copies to follow that write.
+        /// that change nothing never move it.
         /// </summary>
         /// <remarks>
-        /// Read from another thread while the scope's domain is in use, the answer may be torn by maintenance in
-        /// progress; a frozen scope has none.
+        /// Readable from any thread: read while a call of the scope is in progress on another thread, it may fall in
+        /// the middle of that call's changes. A frozen scope's never moves.
         /// </remarks>
-        public long Version => Engine.Version - Volatile.Read(ref upkeepStamps);
+        public long Version => Engine.Version;
 
         /// <summary>
         /// Gets the scope's path, for messages: <c>root</c>, <c>root/scope#2/scope#7</c>.

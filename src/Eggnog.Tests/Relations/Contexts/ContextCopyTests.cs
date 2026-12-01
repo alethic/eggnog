@@ -45,11 +45,10 @@ namespace Eggnog.Relations.Tests
                     if (step == freezeAt && root.IsFrozen == false)
                         root.Freeze();
 
-                    var writable = live.Where(p => p.IsFrozen == false).ToList();
-                    if (writable.Count == 0)
+                    if (ContextDifferentialTests.PickWritable(random, live) is not { } pair)
                         break;
 
-                    ContextDifferentialTests.Step(random, writable[random.Next(writable.Count)], live, allowChildren: true, retractions: true);
+                    ContextDifferentialTests.Step(random, pair, live, allowChildren: true, retractions: true);
                 }
 
                 foreach (var pair in live)
@@ -62,7 +61,8 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A child that asserts nothing sees exactly its parent, whose last writes, unions and settle the child read.
+        /// A child that asserts nothing sees exactly its parent, whose last writes and unions the parent's freeze
+        /// rebuilt over and settled.
         /// </summary>
         [Fact]
         public void AChildThatAssertsNothingIsItsParent()
@@ -74,14 +74,8 @@ namespace Eggnog.Relations.Tests
             root.GetOrAdd(schema.Pair, [ids[2], ids[1]]);
             root.Insert(schema.Low, [ids[3]], 4);
             root.Union(ids[0], ids[2]);
+            root.Freeze();
             var child = root.CreateChild();
-            child.Check();
-            AssertIsACopy(child);
-
-            // The parent changes again; the child catches up and is still a copy.
-            root.Union(ids[3], ids[4]);
-            root.Insert(schema.Low, [ids[4]], 2);
-            root.Insert(schema.Tag, [ids[5], 1]);
             child.Check();
             AssertIsACopy(child);
         }

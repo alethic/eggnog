@@ -34,13 +34,12 @@ namespace Eggnog.Relations.Benchmarks
             for (var i = 0; i < containers; i++)
                 Classes[i] = root.NewId();
 
-            Vectors = new uint[containers];
             Span<uint> elements = stackalloc uint[2];
             for (var i = 0; i < containers; i++)
             {
                 elements[0] = Classes[i];
                 elements[1] = Classes[(i + 1) % containers];
-                Vectors[i] = Env.GetOrInsertAtRoot(new VecContainer(true, elements), Store.Counters);
+                Env.GetOrInsertAtRoot(new VecContainer(true, elements), Store.Counters);
             }
 
             root.Freeze();
@@ -65,11 +64,6 @@ namespace Eggnog.Relations.Benchmarks
         /// Gets the classes, ascending.
         /// </summary>
         public uint[] Classes { get; }
-
-        /// <summary>
-        /// Gets the vectors' ids: <c>Vectors[i]</c> is <c>[x(i), x(i+1)]</c>.
-        /// </summary>
-        public uint[] Vectors { get; }
 
     }
 

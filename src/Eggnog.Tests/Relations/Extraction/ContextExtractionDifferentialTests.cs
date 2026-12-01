@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 using Xunit;
 
@@ -48,7 +47,7 @@ namespace Eggnog.Relations.Tests
             var replayed = new ContextExtractionWorld(program);
             var replayTerms = replayed.Replay();
             var root = replayed.Fx.EGraph.Root;
-            var where = $"seed {seed} (depth {program.Depth}, frozen {string.Join("", program.Frozen.Select(f => f ? 'F' : 'w'))})";
+            var where = $"seed {seed} (depth {program.Depth})";
 
             // The classes correspond one to one through the terms.
             var toReplay = new Dictionary<Value, Value>();

@@ -13,9 +13,9 @@ namespace Eggnog.Relations.Tests
     /// The container pass differential: random programs of containers of classes run in a child, checked against two
     /// oracles. A root of classes, vectors and sets of classes, vectors and sets of those containers, rows of a max
     /// function over classes and containers and of a constructor over classes; then batches, each of a few writes of
-    /// either function on some seeds, a few unions of classes and a rebuild, in a child of the root (frozen, or
-    /// writable and quiet), and on some seeds more in a grandchild (under a frozen or a writable child). The writes of
-    /// the constructor union classes in the child's own merges, as a rule's would.
+    /// either function on some seeds, a few unions of classes and a rebuild, in a child of the frozen root, and on some
+    /// seeds more in a grandchild, under the child frozen in turn. The writes of the constructor union classes in the
+    /// child's own merges, as a rule's would.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -75,17 +75,16 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Runs <paramref name="program"/> in a child (and grandchild), at a replaying root and in the model, comparing
-        /// them after the child's batches and again after the grandchild's.
+        /// Runs <paramref name="program"/> in a child of the frozen root (and in a grandchild under the child, frozen
+        /// in turn), at a replaying root and in the model, comparing them after the child's batches and again after the
+        /// grandchild's.
         /// </summary>
         static void Run(ContainerPassProgram program)
         {
             var engine = new ContainerPassWorld(program);
             var replay = new ContainerPassWorld(program);
             var model = new ContainerPassModel(engine);
-            if (program.FreezeRoot)
-                engine.Store.Root.Freeze();
-
+            engine.Store.Root.Freeze();
             var child = engine.Store.Root.CreateChild();
             foreach (var batch in program.ChildBatches)
                 Apply(child, engine, batch, model);
@@ -96,9 +95,7 @@ namespace Eggnog.Relations.Tests
             if (program.GrandchildBatches.Count == 0)
                 return;
 
-            if (program.FreezeChild && program.FreezeRoot)
-                child.Freeze();
-
+            child.Freeze();
             var grandchild = child.CreateChild();
             foreach (var batch in program.GrandchildBatches)
                 Apply(grandchild, engine, batch, model);
@@ -107,8 +104,6 @@ namespace Eggnog.Relations.Tests
             Compare(grandchild, engine, replay, model);
             grandchild.CheckInvariants();
             grandchild.Dispose();
-            if (program.FreezeChild == false || program.FreezeRoot == false)
-                child.CheckInvariants();
         }
 
         /// <summary>
@@ -234,9 +229,8 @@ namespace Eggnog.Relations.Tests
         /// Enumerates the containers of the type <paramref name="root"/> holds that <paramref name="context"/>'s view
         /// holds: every entry of the own environment of each level's layer of the type, from the context down, and of
         /// the root's environment, under an id no level above it, up to the context, shadows.
-        /// <see cref="AncestorContainerDifferentialTests"/> enumerates the view the same way.
         /// </summary>
-        internal static List<(TContainer Container, uint Id)> VisibleEntries<TContainer>(Context context, ContainerEnv<TContainer> root)
+        static List<(TContainer Container, uint Id)> VisibleEntries<TContainer>(Context context, ContainerEnv<TContainer> root)
             where TContainer : struct, IContainerValue<TContainer>
         {
             var levels = new List<ContainerLayers>();
@@ -269,7 +263,7 @@ namespace Eggnog.Relations.Tests
         /// Gets the visible rows of <paramref name="table"/> in <paramref name="context"/>, without their timestamps,
         /// sorted.
         /// </summary>
-        internal static List<string> Visible(Context context, TableId table)
+        static List<string> Visible(Context context, TableId table)
         {
             var width = context.Store.Schema[table]!.SortColumn;
             return ScanVisible(context.GetView(table))

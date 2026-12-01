@@ -9,9 +9,8 @@ library through its public API (`Library/`, namespace `Eggnog.Benchmarks.Library
   [The egglog-bridge examples](#the-egglog-bridge-examples));
 - the root engine's hot paths (`Relations/Root/`): scans, index builds, the executor, actions and rebuilds, the
   baseline that changes to those paths are compared against (see [The root benchmark set](#the-root-benchmark-set));
-- what a colored context costs (`Relations/Contexts/`): per child as the root grows, per union, per structure, and per
-  row a child catches up with under a busy parent, beside what a deep copy of the root costs (see
-  [The context benchmarks](#the-context-benchmarks));
+- what a colored context costs (`Relations/Contexts/`): per child as the root grows, per union and per structure,
+  beside what a deep copy of the root costs (see [The context benchmarks](#the-context-benchmarks));
 - the library against the egglog command line, on a port of egglog's `math-microbenchmark.egg`, and the library's own
   paths: transient query scopes and idle local rules, the library's work per run at the root, and the latency of
   queries on frozen scopes over a copy of the tests' predicate theory and its query corpus (`PredicateQueryBenchmarks`,
@@ -408,14 +407,13 @@ The classes check their results in the setup or in every invocation.
 
 | Class | What it measures | The shape to keep |
 | --- | --- | --- |
-| `PerChildCostBenchmarks` | One child of a root of 20,000, 200,000 or 2,000,000 rows, frozen or not (`FrozenRoot`): creation, 100 unions in one batch, a rebuild, disposal; and the full workload on the bridge, which also flushes and runs one rule whose watermark the child inherits from the root. A root that is not frozen brings its rebuild indexes up to date when it creates a child; the setup's first child absorbs that root work. | Time and allocated bytes flat within 1.5× from 20k to 2M rows; the setup checks that the child examines and copies exactly the 300 root rows naming its losers, and that the rule matches only the child's 200 rewritten rows. |
-| `PerChildContainerCostBenchmarks` | Containers of classes over a frozen root of 20,000, 200,000 or 2,000,000 vectors of classes (`ContainerRootWorkload`, each class held by two vectors): a child's container pass (100 unions, whose rebuild claims and rebuilds 200 vectors), and a child's catch-up with its writable parent (both make 100 unions; the parent claims 200 vectors after the child did, and the child's rebuild reads the parent's container log, claims what holds its losers and merges the copies that become equal). Both dispose what they create, so the root never changes. | Time and allocated bytes flat within 1.5× from 20k to 2M vectors; the setup checks what one child's layer holds and shadows, and that the catch-up's pre-loop scan reads the parent's 400 container log entries and keeps 200. |
+| `PerChildCostBenchmarks` | One child of a frozen root of 20,000, 200,000 or 2,000,000 rows: creation, 100 unions in one batch, a rebuild, disposal; and the full workload on the bridge, which also flushes and runs one rule whose watermark the child inherits from the root. | Time and allocated bytes flat within 1.5× from 20k to 2M rows; the setup checks that the child examines and copies exactly the 300 root rows naming its losers, and that the rule matches only the child's 200 rewritten rows. |
+| `PerChildContainerCostBenchmarks` | Containers of classes over a frozen root of 20,000, 200,000 or 2,000,000 vectors of classes (`ContainerRootWorkload`, each class held by two vectors): a child's container pass (100 unions, whose rebuild claims and rebuilds 200 vectors). The child is disposed, so the root never changes. | Time and allocated bytes flat within 1.5× from 20k to 2M vectors; the setup checks what one child's layer holds and shadows. |
 | `ManyChildrenBenchmarks` | A thousand single-union children of a 200,000-row frozen root, in parallel and serially; one child with no layer and with one empty layer. | `ChildWithOneEmptyLayer` minus `ChildOnly` in the allocated column is the bytes per empty layer (about 1 KB). |
-| `ChildFindBenchmarks` | `find` at a frozen root, in a child at depth 1 and 3 over an explicit chain (raw and through `Context.Find`), and under a frozen, flattened chain. | One probe per non-empty level over the root's find; a flattened chain costs one map read whatever its depth. |
+| `ChildFindBenchmarks` | `find` at a frozen root, and in a child at depth 1 and 3 under a frozen chain whose levels are flattened into one map (raw and through `Context.Find`). | Over the root's find, one map read for the frozen levels whatever their number (none at depth 1), and one probe of the child's own level; the setup checks every find against a reference model. |
 | `ContextExtractionBenchmarks` | On-demand extraction of 4,000 classes from a fresh extractor: through the root API (the baseline), through the context form at the root, and in a child of a 40,000-term frozen root that made 4,000 terms and 400 unions of its own, frozen or not. | `RootContext` within noise of `RootApi` (one branch per discovery round, none per node); `Child` pays one index probe per present layer per producing function on top. |
 | `DeepCopyMemoryBenchmarks` | The bytes a deep copy of the root allocates: one `Database.Clone` of a root of 20,000 or 200,000 ids per copy, with one union and one fact merged into each. | None to keep, as a baseline: bytes per copy grow linearly with the root's size. |
 | `CopyVolumeBenchmarks` | How many ancestor rows a child copies for one union, as a histogram (printed by the setup) over unions of random ids on a root where a few ids are named by thousands of rows. | Most unions copy two or three rows; only a union whose loser is a heavily used id copies many. |
-| `BusyParentCatchUpBenchmarks` | A writable 20,000-row root with 1, 8 or 64 live children, each with one union of its own, appends 100 or 10,000 rows to a shared table (one in ten naming a child's loser), and every child rebuilds. Only the rebuilds are measured; `Items` is the rows examined, so time over `Items` is the time per examined row. Each iteration is one invocation on a fresh root, below BenchmarkDotNet's recommended 100 ms, so read the time per row from the cases with 10,000 appended rows; the others are there for their counters. | Each child examines every appended row once (`Children × Appended` in all, checked after each iteration), and only the rows naming its own loser are copied (`Appended / 10` in all); after the children are disposed the root has no live child, and each iteration's setup checks that the previous iteration was checked. |
 
 Run them like any other class, for example `--filter *PerChildCostBenchmarks*`; the 2M-row root takes some seconds to
 build in the setup.
@@ -431,24 +429,20 @@ src/Eggnog.Benchmarks/bin/Release/net10.0/Eggnog.Benchmarks.exe --context-footpr
 
 Allocation counts and counters do not depend on the machine's load, so these figures need no idle machine; times do.
 
-Two more modes print counts and bytes for the questions colored contexts leave open:
+Two more modes print counts and bytes:
 
-- `--stale-probe <iterations> none|held|caughtup` (`Relations/Bridge/StaleProbe.cs`) runs the bridge `math` program
-  at its root with no child, with a child of the root held unused from the start, or with one caught up after every
-  iteration. A table does not compact while its scope has live descendants, so the probe prints, per iteration, the
-  function tables' live rows, physical rows, tombstones, the compactions the gate blocked, the tombstones at or above
-  the child's cursor and those above egglog's compaction bound. At the end it prints the tables' row storage,
-  compaction scratch buffers and key indexes, and the managed heap after forced collections taken before the program,
-  with the graph live and after it is released, which separates the graph's own memory from what the process keeps
-  in pooled arrays. Every iteration checks its counts (no tombstone column above the tombstones, nothing blocked
-  without a child, no compaction while the child lives), and with all 12 iterations the result is checked against
+- `--stale-probe <iterations>` (`Relations/Bridge/StaleProbe.cs`) runs the bridge `math` program at its root and prints,
+  per iteration, the function tables' live rows, physical rows, tombstones and the tombstones above egglog's compaction
+  bound. At the end it prints the tables' row storage, compaction scratch buffers and key indexes, and the managed heap
+  after forced collections taken before the program, with the graph live and after it is released, which separates the
+  graph's own memory from what the process keeps in pooled arrays. With all 12 iterations the result is checked against
   egglog's; a failed check ends the run with exit code 1.
 - `--plan-footprint [rules...]` (`Relations/Contexts/PlanFootprint.cs`) prints the bytes a sibling scope's freeze
   allocates and retains for planning, per rule, on a synthetic theory of 100 and 1,000 global rules (or the counts
   given): what a plan per frozen scope would cost.
 
 ```
-src/Eggnog.Benchmarks/bin/Release/net10.0/Eggnog.Benchmarks.exe --stale-probe 12 held
+src/Eggnog.Benchmarks/bin/Release/net10.0/Eggnog.Benchmarks.exe --stale-probe 12
 src/Eggnog.Benchmarks/bin/Release/net10.0/Eggnog.Benchmarks.exe --plan-footprint
 ```
 
@@ -851,7 +845,7 @@ are rough.
 | 1 | 3 | The example mode against the Rust examples, five pairs each, at every processor and at one thread (`--threads 1` against `RAYON_NUM_THREADS=1`); the library's `math-microbenchmark.egg` against `egglog -j 1`. | 0.5-0.8 h |
 | 2 | 1 | An A/A control: `main` against itself on `RuleSetRunBenchmarks` and the warm `math` example, for the spread of each configuration. | 0.5-1 h |
 | 2 | 2 | Each root-path candidate against `main` on the root set, as in step 1 of night 1, and the idle-rule allocation commit's `BridgeMathBenchmarks` against its parent, which the CI comparison left unsettled. | 2.5-3 h each; about 0.4 h for `BridgeMathBenchmarks` |
-| 2 | 3 | The context classes (`ContextExtractionBenchmarks`, `PerChildCostBenchmarks`, `ManyChildrenBenchmarks`, `ChildFindBenchmarks`), whose ratios are within one build, and `BusyParentCatchUpBenchmarks`, for its time per examined row: about 8 minutes a launch. | 0.4 h |
+| 2 | 3 | The context classes (`ContextExtractionBenchmarks`, `PerChildCostBenchmarks`, `ManyChildrenBenchmarks`, `ChildFindBenchmarks`), whose ratios are within one build: about 6 minutes a launch. | 0.3 h |
 | 2 | 4 | The library classes on the launch matrix: four launches a class. | 0.5-1 h |
 | 2 | 5 | `WritesBenchmarks --iterationCount 25` with both shard counts, against `cargo bench --bench writes`, two rounds. | 1-1.5 h |
 | 2 | 6 | ETW profiles of `BasicMath`, `math` and a query child, as listed under "What the campaign times". | 0.5 h |
@@ -878,7 +872,7 @@ The gate each result decides is in the [roadmap](../../docs/roadmap.md).
   too ([The write-allocation comparison](#the-write-allocation-comparison)). Each is rebased onto `main` and its full
   suite rerun on both frameworks before it lands. The idle-rule allocation commit's `BridgeMathBenchmarks` is rechecked
   against its parent.
-- The context classes and `BusyParentCatchUpBenchmarks`, for the time per child and per examined row.
+- The context classes, for the time per child.
 - The library classes (`QueryScopeBenchmarks`, `LibraryRunOverheadBenchmarks`, `MathMicrobenchmarkBenchmarks`) on the
   launch matrix.
 - ETW profiles of `BasicMath` at 200,000 rows on `3a6e0b7` and `main`, of `math`, and of a query child at 1,000 idle

@@ -11,18 +11,21 @@ namespace Eggnog.Tests.Subsumption
     /// <summary>
     /// Subsumption in scopes. A subsumption is a sticky change of the row's subsumption cell, written in the scope that
     /// makes it: a child's shadows its ancestors' row, so the child and its descendants stop matching it while the
-    /// ancestors and the siblings still do, and an ancestor's reaches its descendants when they catch up.
+    /// ancestors and the siblings still do.
     /// </summary>
     public sealed class SubsumeScopeTests
     {
 
+        /// <summary>
+        /// A child's subsumption hides the row from the child and its descendants and not from its siblings or its
+        /// parent. The child is a copy of the frozen root, and the root runs after it at the root of a fresh graph that
+        /// runs the commands before the child again, the e-graph the child copied.
+        /// </summary>
         [Fact]
         public void AChildsSubsumptionLeavesItsParentAndSiblingsMatchingTheRow()
         {
-            var t = new MathTheory();
-            t.DefineSee();
-            t.Root.Make(t.Num.Of(1L));
-            t.Root.Make(t.Num.Of(2L));
+            var t = Program();
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             var sibling = t.Root.CreateChild();
 
@@ -38,14 +41,27 @@ namespace Eggnog.Tests.Subsumption
             Assert.Equal(new[] { false, false }, sibling.Rows(t.Num).Select(row => row.Subsumed));
 
             // The parent still matches the row, and a grandchild inherits the child's subsumption.
+            child.Freeze();
             var grandchild = child.CreateChild();
             grandchild.Make(t.Num.Of(3L));
             grandchild.Run(Schedule.Saturate(t.Rules));
             Assert.True(grandchild.Check(t.Seen.Of(3L)));
             Assert.False(grandchild.Check(t.Seen.Of(1L)));
+            Assert.All(t.Root.Rows(t.Num), row => Assert.False(row.Subsumed));
+            t = Program();
             t.Root.Run(Schedule.Saturate(t.Rules));
             Assert.True(t.Root.Check(t.Seen.Of(1L), t.Seen.Of(2L)));
             Assert.All(t.Root.Rows(t.Num), row => Assert.False(row.Subsumed));
+
+            // The commands before the child, in a fresh graph: the root holds (Num 1) and (Num 2).
+            static MathTheory Program()
+            {
+                var t = new MathTheory();
+                t.DefineSee();
+                t.Root.Make(t.Num.Of(1L));
+                t.Root.Make(t.Num.Of(2L));
+                return t;
+            }
         }
 
         [Fact]
@@ -60,6 +76,7 @@ namespace Eggnog.Tests.Subsumption
                 r.Rewrite(t.Mul.Of(t.Num.Of(3L), x), t.Add.Of(x, t.Add.Of(x, x)), subsume: true);
             });
             var product = t.Root.Make(t.Mul.Of(t.Num.Of(3L), t.Var.Of("y")));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             var sibling = t.Root.CreateChild();
 
@@ -78,30 +95,6 @@ namespace Eggnog.Tests.Subsumption
         }
 
         [Fact]
-        public void AParentsSubsumptionReachesItsChildOnCatchUp()
-        {
-            var t = new MathTheory();
-            t.DefineSee();
-            t.Root.Make(t.Num.Of(1L));
-            t.Root.Make(t.Num.Of(2L));
-            var child = t.Root.CreateChild();
-            child.Make(t.Num.Of(3L));
-
-            t.Root.Subsume(t.Num.Of(1L));
-            t.Root.Subsume(t.Num.Of(3L));
-            child.Run(Schedule.Saturate(t.Rules));
-
-            // The parent's subsumption of its own row reaches the child. The parent subsumes (Num 3) too, which it did not
-            // hold, so it makes the term subsumed; the child's catch-up folds that row into its own row of the term, and
-            // subsumption is sticky, so the child sees it subsumed as well.
-            Assert.False(child.Check(t.Seen.Of(1L)));
-            Assert.False(child.Check(t.Seen.Of(3L)));
-            Assert.True(child.Check(t.Seen.Of(2L)));
-            Assert.Equal(new[] { true, false, true }, child.Rows(t.Num).Select(row => row.Subsumed));
-            Assert.Equal(new[] { true, false, true }, t.Root.Rows(t.Num).Select(row => row.Subsumed));
-        }
-
-        [Fact]
         public void ASubsumptionDoesNotRetractWhatWasDerivedBeforeIt()
         {
             // As in egglog, subsuming a row stops later matches; what earlier matches derived stays, in the scope and in
@@ -110,6 +103,7 @@ namespace Eggnog.Tests.Subsumption
             t.DefineSee();
             t.Root.Make(t.Num.Of(1L));
             t.Root.Run(Schedule.Saturate(t.Rules));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
 
             child.Subsume(t.Num.Of(1L));

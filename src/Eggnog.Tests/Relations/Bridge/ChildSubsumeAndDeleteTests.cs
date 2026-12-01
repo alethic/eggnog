@@ -11,11 +11,9 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// Subsumption and deletion by rules in a child, through <see cref="EGraphRuleBuilder"/>: what the child's later
-    /// rules match after it subsumes or deletes, what its ancestors and descendants see, and how a refused delete
-    /// surfaces through a rule run. A subsume is a sticky value change, allowed wherever a write is: in a child under a
-    /// writable parent, and at a root with live descendants, which see the subsumed row once they catch up. A delete
-    /// from a shared table is a retraction, allowed in a child only under a frozen parent
-    /// (<see cref="RetractionGuard"/>).
+    /// rules match after it subsumes or deletes, and what its ancestors, siblings and descendants see. A subsume is a
+    /// sticky value change, which a union that rewrites the row keeps, and a delete from a shared table a retraction; a
+    /// child, whose parent is frozen, may make either, and both stay its own.
     /// </summary>
     public class ChildSubsumeAndDeleteTests
     {
@@ -108,6 +106,27 @@ namespace Eggnog.Relations.Tests
             return keys.ToArray();
         }
 
+        /// <summary>
+        /// The terms <paramref name="context"/>'s extraction gives for the class of <paramref name="value"/>, rendered
+        /// and sorted: its variants, as egglog's <c>(extract x 2)</c> lists them, which are the class's rows of
+        /// <c>f</c> that are not subsumed.
+        /// </summary>
+        static string[] Variants(EGraph egraph, FunctionId f, EGraphContext context, Value value)
+        {
+            var schema = new ExtractionSchema(egraph);
+            var sort = new EqSort("E");
+            schema.Declare(f, new FunctionSignature { Inputs = [new BaseSort<Int64Codec, long>("i64")], Output = sort, IsConstructor = true });
+            return Extractor.CreateOnDemand(schema, context).ExtractVariantTerms(sort, value, 2)
+                .Select(term => term.ToString())
+                .Order(StringComparer.Ordinal)
+                .ToArray();
+        }
+
+        /// <summary>
+        /// A child's subsumption hides the row from the child's later rules and its grandchild's, not from its parent
+        /// or a sibling. The parent is frozen, so its rules run at the root of a fresh graph that runs the commands
+        /// before the child again.
+        /// </summary>
         [Fact]
         public void AChildsLaterRulesDoNotMatchARowItSubsumedAndItsParentStillDoes()
         {
@@ -115,6 +134,7 @@ namespace Eggnog.Relations.Tests
             var live = Live(egraph, f, seen, i64, unitType, unit);
             var subsume = SubsumeOne(egraph, f);
             var root = egraph.Root;
+            root.Freeze();
 
             using var child = root.CreateChild();
             Assert.Equal(2, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
@@ -130,10 +150,14 @@ namespace Eggnog.Relations.Tests
 
             // The subsumption is the child's: the parent's row is not subsumed and its rules still match it.
             Assert.Equal(["1", "2"], FRows(egraph, root, f));
-            Assert.Equal(2, root.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-            Assert.Equal([1L, 2L], Seen(egraph, root, seen));
+            var replay = Setup();
+            var replayLive = Live(replay.EGraph, replay.F, replay.Seen, replay.I64, replay.UnitType, replay.Unit);
+            SubsumeOne(replay.EGraph, replay.F);
+            Assert.Equal(2, replay.EGraph.Root.RunRules(replayLive).RuleSetReport.NumMatches(LiveRule));
+            Assert.Equal([1L, 2L], Seen(replay.EGraph, replay.EGraph.Root, replay.Seen));
 
-            // A grandchild inherits the child's subsumption, and a sibling does not see it.
+            // A grandchild of the frozen child inherits its subsumption, and a sibling does not see it.
+            child.Freeze();
             using var grandchild = child.CreateChild();
             Assert.Equal(["1 (s)", "2"], FRows(egraph, grandchild, f));
             Assert.Equal(1, grandchild.RunRules(live).RuleSetReport.NumMatches(LiveRule));
@@ -154,12 +178,71 @@ namespace Eggnog.Relations.Tests
             rb.Set(seen, [k, RuleEntry.Const(unit, unitType)]);
             var live = rb.Build();
             var subsume = SubsumeOne(egraph, f);
+            egraph.Root.Freeze();
 
             using var child = egraph.Root.CreateChild();
             child.RunRules(subsume);
             child.RunRules(live);
             Assert.Equal([2L], Seen(egraph, child, seen));
             Assert.Empty(Seen(egraph, egraph.Root, seen));
+        }
+
+        /// <summary>
+        /// A child subsumes a row of its frozen root, then unions the row's output class into the other row's, so that
+        /// its rebuild rewrites the row: the rewritten row stays subsumed, as in egglog, whose native rebuild writes
+        /// the row it puts in the old one's place with the old row's subsumption cell, which the union-find's
+        /// <c>Canonicalizer</c> copies with the rest of the row (egglog-bridge/src/lib.rs:626-682,
+        /// core-relations/src/table/rebuild.rs:120-269 and core-relations/src/uf/mod.rs:74-186, at 5e655cae); when that
+        /// row meets another with its key, the merged row is subsumed if either was
+        /// (egglog-bridge/src/lib.rs:1080-1086). egglog's tests/term-encoding-subsume-rebuild-bug.egg checks the same
+        /// for a row whose key a union rewrites. The child's rules do not match the row and its extraction skips it, as
+        /// at a writable root that subsumes and unions alike; the frozen root's row is neither subsumed nor rewritten.
+        /// </summary>
+        [Fact]
+        public void AChildsSubsumptionSurvivesItsOwnUnionThatRewritesTheRow()
+        {
+            var (egraph, f, seen, i64, unitType, unit) = Setup();
+            var live = Live(egraph, f, seen, i64, unitType, unit);
+            var root = egraph.Root;
+            var one = root.LookupId(f, [Int(egraph, 1)])!.Value;
+            var two = root.LookupId(f, [Int(egraph, 2)])!.Value;
+            var (winner, loser, loserKey) = one.Rep < two.Rep ? (one, two, 2L) : (two, one, 1L);
+            var winnerKey = 3 - loserKey;
+            var subsume = Subsume(egraph, f, loserKey);
+            root.Freeze();
+
+            // The child subsumes the loser's row, and its union's rebuild rewrites that row to the winner.
+            using var child = root.CreateChild();
+            child.RunRules(subsume);
+            child.StageUnion(one, two);
+            child.EnsureClean();
+            Assert.Equal(winner, child.LookupId(f, [Int(egraph, loserKey)]));
+            Assert.Equal(new[] { $"{loserKey} (s)", $"{winnerKey}" }.Order(StringComparer.Ordinal), FRows(egraph, child, f));
+            Assert.Equal(1, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
+            Assert.Equal([winnerKey], Seen(egraph, child, seen));
+            Assert.Equal([$"(f {winnerKey})"], Variants(egraph, f, child, winner));
+            child.CheckInvariants();
+
+            // A writable root that subsumes and unions alike, from the same commands, ends the same.
+            var replay = Setup();
+            var replayRoot = replay.EGraph.Root;
+            Assert.Equal(one, replayRoot.LookupId(replay.F, [Int(replay.EGraph, 1)]));
+            Assert.Equal(two, replayRoot.LookupId(replay.F, [Int(replay.EGraph, 2)]));
+            var replayLive = Live(replay.EGraph, replay.F, replay.Seen, replay.I64, replay.UnitType, replay.Unit);
+            replayRoot.RunRules(Subsume(replay.EGraph, replay.F, loserKey));
+            replayRoot.StageUnion(one, two);
+            replayRoot.EnsureClean();
+            Assert.Equal(winner, replayRoot.LookupId(replay.F, [Int(replay.EGraph, loserKey)]));
+            Assert.Equal(FRows(egraph, child, f), FRows(replay.EGraph, replayRoot, replay.F));
+            Assert.Equal(1, replayRoot.RunRules(replayLive).RuleSetReport.NumMatches(LiveRule));
+            Assert.Equal(Seen(egraph, child, seen), Seen(replay.EGraph, replayRoot, replay.Seen));
+            Assert.Equal(Variants(egraph, f, child, winner), Variants(replay.EGraph, replay.F, replayRoot, winner));
+            replayRoot.CheckInvariants();
+
+            // The frozen root's row is neither subsumed nor rewritten.
+            Assert.Equal(["1", "2"], FRows(egraph, root, f));
+            Assert.Equal(loser, root.LookupId(f, [Int(egraph, loserKey)]));
+            Assert.Equal([$"(f {loserKey})"], Variants(egraph, f, root, loser));
         }
 
         [Fact]
@@ -179,7 +262,9 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(1, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
             Assert.Equal([2L], Seen(egraph, child, seen));
 
-            // A grandchild reads through the child's hide: neither its reads nor its rules find the deleted row.
+            // A grandchild of the frozen child reads through its hide: neither its reads nor its rules find the deleted
+            // row.
+            child.Freeze();
             using var grandchild = child.CreateChild();
             Assert.Equal(["2"], FRows(egraph, grandchild, f));
             Assert.False(grandchild.ContainsKey(f, [Int(egraph, 1)]));
@@ -192,173 +277,6 @@ namespace Eggnog.Relations.Tests
             Assert.True(root.ContainsKey(f, [Int(egraph, 1)]));
             child.CheckInvariants();
             grandchild.CheckInvariants();
-        }
-
-        [Fact]
-        public void ARuleDeleteInAChildOfAWritableRootIsRefusedAndFaultsTheChild()
-        {
-            var (egraph, f, seen, i64, unitType, unit) = Setup();
-            var live = Live(egraph, f, seen, i64, unitType, unit);
-            var delete = DeleteOne(egraph, f);
-            var root = egraph.Root;
-
-            using var child = root.CreateChild();
-            using var sibling = root.CreateChild();
-            var error = Assert.Throws<InvalidOperationException>(() => child.RunRules(delete));
-            Assert.Contains("only under a frozen parent", error.Message);
-            Assert.True(child.IsFaulted);
-            Assert.Throws<InvalidOperationException>(() => child.RunRules(live));
-
-            // Nothing was retracted: the root and a sibling still see the row and match it.
-            Assert.False(root.IsFaulted);
-            Assert.Equal(["1", "2"], FRows(egraph, root, f));
-            Assert.Equal(2, sibling.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-            Assert.Equal(2, root.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-        }
-
-        [Fact]
-        public void ASubsumeAtAWritableRootWithALiveChildReachesTheChildOnCatchUp()
-        {
-            var (egraph, f, seen, i64, unitType, unit) = Setup();
-            var live = Live(egraph, f, seen, i64, unitType, unit);
-            var subsume = SubsumeOne(egraph, f);
-            var root = egraph.Root;
-
-            using var child = root.CreateChild();
-            using var grandchild = child.CreateChild();
-            Assert.Equal(2, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-            Assert.Equal(2, grandchild.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-
-            // The root subsumes by a rule while it has live descendants: allowed, as a write is.
-            root.RunRules(subsume);
-            Assert.Equal(["1 (s)", "2"], FRows(egraph, root, f));
-            Assert.Equal(1, root.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-
-            // Caught up, the child and the grandchild see the row subsumed, and their rules over rows that are not
-            // subsumed stop matching it.
-            child.EnsureClean();
-            Assert.Equal(["1 (s)", "2"], FRows(egraph, child, f));
-            Assert.Equal(1, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-            grandchild.EnsureClean();
-            Assert.Equal(["1 (s)", "2"], FRows(egraph, grandchild, f));
-            Assert.Equal(1, grandchild.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-            child.CheckInvariants();
-            grandchild.CheckInvariants();
-            root.CheckInvariants();
-        }
-
-        /// <summary>
-        /// A child's union rewrites a root row into a copy of its own, which shadows the root's; the root then subsumes
-        /// the root row. The subsumption reaches the child's copy on catch-up, as an ancestor's value change does.
-        /// </summary>
-        [Fact]
-        public void ASubsumeAtTheRootReachesARowTheChildRewroteByAUnion()
-        {
-            var (egraph, f, seen, i64, unitType, unit) = Setup();
-            var live = Live(egraph, f, seen, i64, unitType, unit);
-            var root = egraph.Root;
-            var one = root.LookupId(f, [Int(egraph, 1)])!.Value;
-            var two = root.LookupId(f, [Int(egraph, 2)])!.Value;
-            var (winner, loser, loserKey) = one.Rep < two.Rep ? (one, two, 2L) : (two, one, 1L);
-            var winnerKey = 3 - loserKey;
-
-            using var child = root.CreateChild();
-            child.StageUnion(one, two);
-            child.EnsureClean();
-            Assert.Equal(winner, child.LookupId(f, [Int(egraph, loserKey)]));
-            Assert.Equal(loser, root.LookupId(f, [Int(egraph, loserKey)]));
-            Assert.Equal(2, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-
-            root.RunRules(Subsume(egraph, f, loserKey));
-            child.EnsureClean();
-            Assert.Equal(new[] { $"{loserKey} (s)", $"{winnerKey}" }.Order(StringComparer.Ordinal), FRows(egraph, child, f));
-            Assert.Equal(winner, child.LookupId(f, [Int(egraph, loserKey)]));
-            Assert.Equal(1, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-            child.CheckInvariants();
-            root.CheckInvariants();
-        }
-
-        [Fact]
-        public void ASubsumeInAChildWithALiveGrandchildReachesTheGrandchildOnCatchUp()
-        {
-            var (egraph, f, seen, i64, unitType, unit) = Setup();
-            var live = Live(egraph, f, seen, i64, unitType, unit);
-            var subsume = SubsumeOne(egraph, f);
-            var root = egraph.Root;
-
-            using var child = root.CreateChild();
-            using var grandchild = child.CreateChild();
-            Assert.Equal(2, grandchild.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-
-            // The child subsumes by a rule while it has a live descendant: allowed, as a write is.
-            child.RunRules(subsume);
-            Assert.False(child.IsFaulted);
-            Assert.Equal(["1 (s)", "2"], FRows(egraph, child, f));
-
-            // Caught up, the grandchild sees the row subsumed and its rule over rows that are not subsumed stops
-            // matching it; the root's row is not subsumed.
-            grandchild.EnsureClean();
-            Assert.Equal(["1 (s)", "2"], FRows(egraph, grandchild, f));
-            Assert.Equal(1, grandchild.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-            Assert.Equal(["1", "2"], FRows(egraph, root, f));
-            child.CheckInvariants();
-            grandchild.CheckInvariants();
-            root.CheckInvariants();
-        }
-
-        /// <summary>
-        /// A child subsumes a root row; the root then unions the row's output class into another, which rewrites the
-        /// root's row. On catch-up the child's row takes the new output and stays subsumed: the subsumption is sticky.
-        /// </summary>
-        [Fact]
-        public void AChildsSubsumptionSurvivesARootUnionOfTheRowsClass()
-        {
-            var (egraph, f, seen, i64, unitType, unit) = Setup();
-            var live = Live(egraph, f, seen, i64, unitType, unit);
-            var root = egraph.Root;
-            var one = root.LookupId(f, [Int(egraph, 1)])!.Value;
-            var two = root.LookupId(f, [Int(egraph, 2)])!.Value;
-            var (winner, loserKey) = one.Rep < two.Rep ? (one, 2L) : (two, 1L);
-            var winnerKey = 3 - loserKey;
-
-            using var child = root.CreateChild();
-            child.RunRules(Subsume(egraph, f, loserKey));
-            Assert.Equal(1, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-
-            root.StageUnion(one, two);
-            root.EnsureClean();
-            Assert.Equal(winner, root.LookupId(f, [Int(egraph, loserKey)]));
-            Assert.Equal(["1", "2"], FRows(egraph, root, f));
-
-            child.EnsureClean();
-            Assert.Equal(new[] { $"{loserKey} (s)", $"{winnerKey}" }.Order(StringComparer.Ordinal), FRows(egraph, child, f));
-            Assert.Equal(winner, child.LookupId(f, [Int(egraph, loserKey)]));
-            Assert.Equal(1, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-            child.CheckInvariants();
-            root.CheckInvariants();
-        }
-
-        [Fact]
-        public void AHostSubsumeAtAWritableRootWithALiveChildReachesTheChildOnCatchUp()
-        {
-            var (egraph, f, seen, i64, unitType, unit) = Setup();
-            var live = Live(egraph, f, seen, i64, unitType, unit);
-            var root = egraph.Root;
-
-            using var child = root.CreateChild();
-            Assert.Equal(2, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
-
-            var action = new TableAction(egraph, f);
-            egraph.WithExecutionState(state =>
-            {
-                action.Subsume(state, [Int(egraph, 1).Rep]);
-                return 0;
-            });
-            egraph.FlushUpdates();
-            Assert.Equal(["1 (s)", "2"], FRows(egraph, root, f));
-            child.EnsureClean();
-            Assert.Equal(["1 (s)", "2"], FRows(egraph, child, f));
-            Assert.Equal(1, child.RunRules(live).RuleSetReport.NumMatches(LiveRule));
         }
 
     }

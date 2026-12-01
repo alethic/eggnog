@@ -33,11 +33,6 @@ namespace Eggnog
         public abstract bool IsFrozen { get; }
 
         /// <summary>
-        /// Gets the number of tables the freeze left uncompacted because live descendants held their row ids.
-        /// </summary>
-        public abstract int CompactionsBlockedAtFreeze { get; }
-
-        /// <summary>
         /// Gets whether the engine context is disposed.
         /// </summary>
         public abstract bool IsDisposed { get; }
@@ -272,12 +267,12 @@ namespace Eggnog
         public abstract bool TryGetCost(Relations.Extractor extractor, Relations.Sort sort, uint id, out ulong cost);
 
         /// <summary>
-        /// Creates a child context: thread-safe on a frozen scope; on a writable one, the scope is
-        /// brought up to date first and the child shares its thread domain.
+        /// Creates a child context of a frozen scope, with a thread domain of its own: thread-safe. A writable scope's
+        /// context is refused before anything changes.
         /// </summary>
         /// <param name="options">The child's options.</param>
         /// <returns>The child's engine side.</returns>
-        /// <exception cref="InvalidOperationException">The context is faulted.</exception>
+        /// <exception cref="InvalidOperationException">The context is faulted or not frozen.</exception>
         /// <exception cref="Relations.PanicException">A failure was recorded on this context.</exception>
         public abstract ContextEngineScope CreateChild(Relations.ContextOptions options);
 

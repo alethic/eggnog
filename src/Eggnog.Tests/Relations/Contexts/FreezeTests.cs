@@ -13,11 +13,12 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// Tests for the storage part of freezing: tables without rebuild columns freeze without a rebuild index, frozen
-    /// databases refuse writes, warm-up builds indexes, catalogs refresh serially, compaction at freeze respects the
-    /// gate, frozen views fold every hide, and a table added after a freeze is answered through the frozen contexts'
-    /// parents, also from concurrent children; and the full freeze: finds on frozen contexts write nothing, from many
-    /// threads at once, children working on local ids never write the frozen root's union-find, no failure nobody took
-    /// is frozen into a context, and a freeze from inside a write batch is refused.
+    /// databases refuse writes, warm-up builds indexes, catalogs refresh serially, a freeze compacts, frozen views fold
+    /// every hide, and a table added after a freeze is answered through the frozen contexts' parents, also from
+    /// concurrent children; and the full freeze: the root settles its raw writes when it freezes and never otherwise,
+    /// finds on frozen contexts write nothing, from many threads at once, children working on local ids never write the
+    /// frozen root's union-find, no failure nobody took is frozen into a context, and a freeze from inside a write
+    /// batch is refused.
     /// </summary>
     public class FreezeTests
     {
@@ -133,11 +134,11 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A freeze does not compact a table while a live child's hides index its rows, counts the table it left, and the
-        /// child reads through the stale slots; without descendants, a freeze compacts and counts nothing.
+        /// A freeze compacts a table whose replaced rows are too few for the automatic compaction, and a child of the
+        /// frozen context reads the compacted rows and writes its own over them.
         /// </summary>
         [Fact]
-        public void CompactionAtFreezeRespectsTheGate()
+        public void AFreezeCompactsAndAChildReadsTheCompactedRows()
         {
             var store = new Store(ParallelHeuristics.Serial);
             var f = store.AddTable(MaxFunction(1), name: "f");
@@ -164,40 +165,60 @@ namespace Eggnog.Relations.Tests
             var table = store.Schema[f]!.Root;
             Assert.Equal(30, table.StaleCount);
             Assert.Same(root.Gate, table.CompactionGate);
+            root.Freeze();
+            Assert.Equal(0, table.StaleCount);
+            Assert.Equal(64, table.Count);
 
-            // A live child blocks it: its hides index the root's rows.
             var child = root.CreateChild();
             Insert(child, f, ids[40], 5, 0);
-            root.Freeze();
-            Assert.Equal(30, table.StaleCount);
-            Assert.True(table.CompactionsBlocked > 0);
-            Assert.Equal(1, root.CompactionsBlockedAtFreeze);
-            Assert.Equal(0, child.CompactionsBlockedAtFreeze);
-            Assert.False(child.Tables!.NeedsCatchUp);
             Assert.Equal(5u, Row(child, f, ids[40])![1]);
             Assert.Equal(2u, Row(child, f, ids[0])![1]);
+            Assert.Equal(1u, Row(child, f, ids[63])![1]);
             LookupPaths.Check(child);
+        }
 
-            // Without descendants a freeze compacts.
-            var other = new Store(ParallelHeuristics.Serial);
-            var g = other.AddTable(MaxFunction(1), name: "g");
-            var otherIds = Enumerable.Range(0, 64).Select(_ => other.Root.NewId()).ToArray();
-            foreach (var value in new uint[] { 1, 2 })
+        /// <summary>
+        /// A child's freeze compacts its own layers as the root's freeze compacts the root's tables: a child of the
+        /// frozen root replaces rows too few for the automatic compaction, its freeze removes their tombstones, and a
+        /// child of the frozen child reads the compacted rows.
+        /// </summary>
+        [Fact]
+        public void AChildsFreezeCompactsItsOwnLayer()
+        {
+            var store = new Store(ParallelHeuristics.Serial);
+            var f = store.AddTable(MaxFunction(1), name: "f");
+            var root = store.Root;
+            var ids = Enumerable.Range(0, 64).Select(_ => root.NewId()).ToArray();
+            root.Freeze();
+            var child = root.CreateChild();
+            child.Write(state =>
             {
-                other.Root.Write(state =>
-                {
-                    foreach (var id in otherIds.Take(value == 1 ? 64 : 30))
-                        state.StageInsert(g, [id, value, state.Timestamp]);
+                foreach (var id in ids)
+                    state.StageInsert(f, [id, 1, state.Timestamp]);
 
-                    return 0;
-                });
-            }
+                return 0;
+            });
 
-            Assert.Equal(30, other.Schema[g]!.Root.StaleCount);
-            other.Root.Freeze();
-            Assert.Equal(0, other.Root.CompactionsBlockedAtFreeze);
-            Assert.Equal(0, other.Schema[g]!.Root.StaleCount);
-            Assert.Equal(64, other.Schema[g]!.Root.Count);
+            // The replaced rows leave tombstones below the automatic threshold (more than half the layer's rows), so
+            // only the forced compaction at the child's freeze removes them.
+            child.Write(state =>
+            {
+                foreach (var id in ids.Take(30))
+                    state.StageInsert(f, [id, 2, state.Timestamp]);
+
+                return 0;
+            });
+
+            var own = child.Tables!.TryGetLayer(f)!.Own;
+            Assert.Equal(30, own.StaleCount);
+            child.Freeze();
+            Assert.Equal(0, own.StaleCount);
+            Assert.Equal(64, own.Count);
+
+            var grandchild = child.CreateChild();
+            Assert.Equal(2u, Row(grandchild, f, ids[0])![1]);
+            Assert.Equal(1u, Row(grandchild, f, ids[63])![1]);
+            LookupPaths.Check(grandchild);
         }
 
         /// <summary>
@@ -392,8 +413,8 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Freezing refuses a writable parent, a faulted context and a failure nobody took, and changes nothing; a
-        /// second freeze is a no-op; freezing a context with live children is allowed, and the children catch up once.
+        /// Freezing refuses a faulted context and a failure nobody took, and changes nothing; a second freeze is a
+        /// no-op.
         /// </summary>
         [Fact]
         public void FreezeRefusesWhatItCannotShare()
@@ -402,9 +423,6 @@ namespace Eggnog.Relations.Tests
             var f = store.AddTable(MaxFunction(1), name: "f");
             var root = store.Root;
             var a = root.NewId();
-            var child = root.CreateChild();
-            Assert.Throws<InvalidOperationException>(() => child.Freeze());
-
             root.Write(state =>
             {
                 state.ReportFailure("boom");
@@ -418,8 +436,7 @@ namespace Eggnog.Relations.Tests
             root.Freeze();
             root.Freeze();
             Assert.True(root.IsFrozen);
-            child.Rebuild();
-            Assert.Equal(2u, Row(child, f, a)![1]);
+            Assert.Equal(2u, Row(root, f, a)![1]);
 
             var faulted = root.CreateChild();
             Assert.Throws<InvalidOperationException>(() => faulted.Write<int>(_ => throw new InvalidOperationException("inside")));
@@ -466,22 +483,26 @@ namespace Eggnog.Relations.Tests
         /// A failure the freeze itself causes: the root's settle (a stale raw write folding into its canonical key
         /// under an asserting merge) and a child's rebuild (which copies g(b)=2 onto g(a)=1) record a failure; the
         /// freeze refuses after them, without faulting, and leaves the context unfrozen and clean; once the failure is
-        /// taken, the freeze succeeds.
+        /// taken, the freeze succeeds. The refused root freeze settled all the same: the settle moved every table's
+        /// rebuild mark past the rewrites its merge appended, so the second freeze has nothing left to settle and takes
+        /// no epoch.
         /// </summary>
         [Fact]
         public void AFailureTheFreezeItselfRecordsIsRefusedWithoutFaulting()
         {
             var store = new Store(ParallelHeuristics.Serial);
             var g = store.AddTable(new SortedWritesTable(1, 3, C(2), [C(0)], new AssertEqualMerge(C(1), "g"), ParallelHeuristics.Serial), name: "g");
+            var f = store.AddTable(MaxFunction(1), name: "f");
             var root = store.Root;
             var a = root.NewId();
             var b = root.NewId();
             var c = root.NewId();
             var d = root.NewId();
 
-            // The root's settle: d lost to c, then g(c)=1 and the stale g(d)=2 are written raw.
+            // The root's settle: d lost to c, then the stale f(d)=4, g(c)=1 and the stale g(d)=2 are written raw.
             root.Union(c, d);
             root.Rebuild();
+            Insert(root, f, d, 4, 0);
             Insert(root, g, c, 1, 0);
             Insert(root, g, d, 2, 0);
             Insert(root, g, a, 1, 0);
@@ -489,9 +510,15 @@ namespace Eggnog.Relations.Tests
             Assert.Null(root.Database.Failure);
             Assert.Throws<InvalidOperationException>(() => root.Freeze());
             Assert.False(root.IsFrozen);
+
+            // The refused freeze's settle appended f(c)=4, the rewrite of f(d)=4, and moved f's mark past it.
+            Assert.Equal(4u, Row(root, f, c)![1]);
+            Assert.False(store.Schema[f]!.Root.HasRowsSinceRebuild(store.UnionFindTable));
+            var clock = store.ReadClock();
             Assert.NotNull(root.Database.TakeFailure());
             root.Freeze();
             Assert.True(root.IsFrozen);
+            Assert.Equal(clock, store.ReadClock());
 
             // The child's rebuild.
             var child = root.CreateChild();
@@ -505,6 +532,85 @@ namespace Eggnog.Relations.Tests
             child.Freeze();
             Assert.True(child.IsFrozen);
             Assert.Equal(1u, Row(child, g, a)![1]);
+        }
+
+        /// <summary>
+        /// <see cref="Context.Freeze"/> settles the root: a raw root write of a stale id, stored as given under the
+        /// stale key, is rewritten onto the canonical key, so every frozen root row is canonical.
+        /// </summary>
+        [Fact]
+        public void FreezingSettles()
+        {
+            var store = new Store(ParallelHeuristics.Serial);
+            var f = store.AddTable(MaxFunction(1), name: "f");
+            var root = store.Root;
+            var a = root.NewId();
+            var b = root.NewId();
+            root.Union(a, b);
+            root.Rebuild();
+            Insert(root, f, b, 4, 0);
+            root.Freeze();
+            Assert.Equal(4u, Row(root, f, a)![1]);
+            Assert.Null(Row(root, f, b));
+            root.CheckRootSettled();
+        }
+
+        /// <summary>
+        /// The settle's merge may stage unions (two rewritten rows of a constructor meet), which its rebuild applies: a
+        /// row the settle itself leaves alone moves off the id the union displaces, and a child of the frozen root
+        /// starts from the union.
+        /// </summary>
+        [Fact]
+        public void ASettleThatMeetsRowsRebuilds()
+        {
+            var store = new Store(ParallelHeuristics.Serial);
+            var g = store.AddTable(Constructor(store), [], [store.UnionFindTable], "g");
+            var h = store.AddTable(MaxFunction(1), name: "h");
+            var root = store.Root;
+            var ids = Enumerable.Range(0, 4).Select(_ => root.NewId()).ToArray();
+
+            // h(ids3)=7 is written before the root's rebuild, so the settle reads none of h's rows: only the settle's
+            // own rebuild moves it, onto ids2, once the settle's merge has unioned ids3 into ids2.
+            Insert(root, h, ids[3], 7, 0);
+            root.Union(ids[0], ids[1]);
+            root.Rebuild();
+            Insert(root, g, ids[0], ids[2], 0);
+            Insert(root, g, ids[1], ids[3], 0);
+            Assert.NotEqual(root.Find(ids[2]), root.Find(ids[3]));
+
+            root.Freeze();
+            Assert.Null(Row(root, h, ids[3]));
+            Assert.Equal(7u, Row(root, h, ids[2])![1]);
+            var child = root.CreateChild();
+            Assert.Equal(root.Find(ids[2]), root.Find(ids[3]));
+            Assert.Equal(child.Find(ids[2]), child.Find(ids[3]));
+            Assert.Equal(1, child.GetView(g).VisibleCount);
+            root.CheckRootSettled();
+        }
+
+        /// <summary>
+        /// A root program that does not freeze never settles: its stale raw row stays as written and its clock advances
+        /// only for its own writes and rebuild passes, as egglog's.
+        /// </summary>
+        [Fact]
+        public void ARootThatDoesNotFreezeNeverSettles()
+        {
+            var store = new Store(ParallelHeuristics.Serial);
+            var f = store.AddTable(MaxFunction(1), name: "f");
+            var root = store.Root;
+            var a = root.NewId();
+            var b = root.NewId();
+            var clock = store.ReadClock();
+            root.Union(a, b);
+            root.Rebuild();
+            Insert(root, f, b, 4, 0);
+            root.Rebuild();
+
+            // One epoch for the union's write, one for the rebuild's single pass, one for the row's write; the second
+            // rebuild has nothing to do (no union since the last one, no pending write) and takes no epoch.
+            Assert.Equal(clock + 3, store.ReadClock());
+            Assert.Equal(4u, Row(root, f, b)![1]);
+            Assert.True(store.Schema[f]!.Root.HasRowsSinceRebuild(store.UnionFindTable));
         }
 
         /// <summary>

@@ -9,9 +9,7 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// The staleness and timestamp guards of a rule run in a child: a rule set whose headers were evaluated before a
-    /// change anywhere on the chain is refused even once the child is current again, since its headers and root nodes
-    /// must come from the views the search reads; a run or merge below the child's latest epoch is refused before
+    /// The timestamp guards of a rule run in a child: a run or merge below the child's latest epoch is refused before
     /// anything runs, so new rows are never stamped below a watermark already committed; and a root keeps egglog's rule
     /// (a stale rule set runs). No refusal faults the child.
     /// </summary>
@@ -19,10 +17,9 @@ namespace Eggnog.Relations.Tests
     {
 
         /// <summary>
-        /// A store with <c>f(x)</c> holding five ids at the root, an empty <c>g(x)</c>, and a child of the root, which
-        /// is left writable.
+        /// A store with <c>f(x)</c> holding five ids at the root, which is writable, and an empty <c>g(x)</c>.
         /// </summary>
-        static (Store Store, TableId F, TableId G, Context Root, Context Child) Setup()
+        static (Store Store, TableId F, TableId G, Context Root) RootSetup()
         {
             var store = new Store(ParallelHeuristics.Serial);
             var f = store.AddTable(Relation(1), name: "f");
@@ -37,6 +34,16 @@ namespace Eggnog.Relations.Tests
                 return 0;
             });
 
+            return (store, f, g, root);
+        }
+
+        /// <summary>
+        /// The store of <see cref="RootSetup"/> with its root frozen, and a child of the root.
+        /// </summary>
+        static (Store Store, TableId F, TableId G, Context Root, Context Child) Setup()
+        {
+            var (store, f, g, root) = RootSetup();
+            root.Freeze();
             return (store, f, g, root, root.CreateChild());
         }
 
@@ -54,34 +61,6 @@ namespace Eggnog.Relations.Tests
             rb.Insert(g, [x, ts]);
             rb.Build("f to g");
             return rsb.Build();
-        }
-
-        /// <summary>
-        /// A rule set built before the parent appended a row is refused after the child catches up, although the
-        /// child's views are current again; built again, it runs over the new row.
-        /// </summary>
-        [Fact]
-        public void ARuleSetBuiltBeforeTheChildCaughtUpWithItsParentIsRefused()
-        {
-            var (store, f, g, root, child) = Setup();
-            using (child)
-            {
-                using var rs = Build(store, f, g, child);
-
-                // The parent appends a row and the child catches up: its views are current again, but the rule set's
-                // headers were evaluated before the row existed.
-                Insert(root, f, root.NewId(), 0);
-                child.Rebuild();
-                Assert.True(child.IsClean);
-                Assert.Throws<InvalidOperationException>(() => child.Database.RunRuleSet(rs, ReportLevel.TimeOnly, store.ReadClock()));
-                Assert.False(child.IsFaulted);
-                Assert.Empty(LayeredRuleUtil.Visible(child, g));
-
-                using var again = Build(store, f, g, child);
-                child.Database.RunRuleSet(again, ReportLevel.TimeOnly, store.ReadClock());
-                Assert.Equal(6, LayeredRuleUtil.Visible(child, g).Count);
-                child.CheckInvariants();
-            }
         }
 
         /// <summary>
@@ -143,8 +122,7 @@ namespace Eggnog.Relations.Tests
         [Fact]
         public void ARootRunsAStaleRuleSetAsEgglogDoes()
         {
-            var (store, f, g, root, child) = Setup();
-            child.Dispose();
+            var (store, f, g, root) = RootSetup();
 
             // egglog's rule at a root: header subsets are not checked against later merges; build right before running.
             using var rs = Build(store, f, g, root);

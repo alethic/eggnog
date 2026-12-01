@@ -9,11 +9,12 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// Tests for <see cref="RetractionGuard"/> and its enforcement points. A context may retract a row of a shared
-    /// table only when it has no live descendants and, in a child, its parent is frozen; context-private tables are
-    /// free. A subsumption is a value change, not a retraction, and is not checked
-    /// (<see cref="ChildSubsumeAndDeleteTests"/>). Every cell of the guard's table, the guard execution states and raw
-    /// buffers carry, and the raw buffers of a root or a child, which cannot bypass it.
+    /// Tests for <see cref="RetractionGuard"/> and its enforcement points. Only a frozen context has children, so a
+    /// context that can be written has no live descendants and a child's parent is frozen: the root and a child retract
+    /// rows of shared and context-private tables alike. A subsumption is a value change, not a retraction, and is not
+    /// checked (<see cref="ChildSubsumeAndDeleteTests"/>). Every cell of the guard's table a writable context reaches,
+    /// the guard execution states carry, a child's guard consulted at each enforcement point, and a child's deletes and
+    /// clears.
     /// </summary>
     public class RetractionTests
     {
@@ -58,37 +59,17 @@ namespace Eggnog.Relations.Tests
             // Root, no live descendants: everything.
             AssertCell(rootGuard, f, p, true, true);
 
-            // Root, live descendants: nothing shared; the union-find is never private.
-            var writable = root.CreateChild();
-            AssertCell(rootGuard, f, p, false, false);
-            Assert.False(Allowed(() => rootGuard.CheckClear(store.UnionFindTable)));
-
-            // Child, no live descendants, parent writable: nothing shared.
-            var guard = writable.Tables!.Guard;
-            Assert.Same(guard, writable.Database.RetractionGuard);
-            AssertCell(guard, f, p, false, false);
-
-            // Child, live descendants: nothing shared.
-            var grandchild = writable.CreateChild();
-            AssertCell(guard, f, p, false, false);
-            AssertCell(grandchild.Tables!.Guard, f, p, false, false);
-            grandchild.Dispose();
-            writable.Dispose();
-
             // Child, no live descendants, parent frozen: everything.
             root.Freeze();
             var child = root.CreateChild();
-            AssertCell(child.Tables!.Guard, f, p, true, true);
-            var below = child.CreateChild();
-            AssertCell(child.Tables.Guard, f, p, false, false);
-            below.Dispose();
-            AssertCell(child.Tables.Guard, f, p, true, true);
+            var guard = child.Tables!.Guard;
+            Assert.Same(guard, child.Database.RetractionGuard);
+            AssertCell(guard, f, p, true, true);
         }
 
         /// <summary>
         /// A bare database's states carry no guard; a store's always carry their database's, which decides when a
-        /// removal is staged, so a state created before a child cannot delete the child's rows after it. The root guard
-        /// returns after one gate read while the root has no live descendants.
+        /// removal is staged. The root guard returns after one gate read while the root has no live descendants.
         /// </summary>
         [Fact]
         public void AStoreStateAlwaysCarriesItsDatabasesGuard()
@@ -104,90 +85,31 @@ namespace Eggnog.Relations.Tests
             Assert.Same(store.Schema.RootGuard, early.Guard);
             early.StageRemove(f, [1u]);
 
-            // With a descendant the root's states, their clones and the states made before the child all refuse.
+            // The root's states and their clones carry the root's guard, a child's states the child's.
+            root.Freeze();
             var child = root.CreateChild();
             var state = root.Database.CreateExecutionState();
             Assert.Same(store.Schema.RootGuard, state.Guard);
             Assert.Same(state.Guard, state.Clone().Guard);
             Assert.Same(child.Tables!.Guard, child.Database.CreateExecutionState().Guard);
-            Assert.Throws<InvalidOperationException>(() => early.StageRemove(f, [1u]));
-            Assert.Throws<InvalidOperationException>(() => state.Clone().StageRemove(f, [1u]));
-
-            // Once the child is gone the same state may remove again.
-            child.Dispose();
-            early.StageRemove(f, [1u]);
         }
 
         /// <summary>
-        /// The buffers of <see cref="Database.NewBuffer"/> carry their database's guard, as every entry point does, and
-        /// so do their fresh handles; the buffers of a table's own rebuild (<see cref="Table.NewBuffer"/>) carry none.
+        /// Under a frozen parent a child deletes and clears, and each of its enforcement points consults its guard: a
+        /// removal staged through an execution state, a rule's remove, a buffer of <see cref="Database.NewBuffer"/>
+        /// and its fresh handle, and a clear.
         /// </summary>
-        [Fact]
-        public void RawBuffersPassTheGuard()
-        {
-            var store = new Store(ParallelHeuristics.Serial);
-            var f = store.AddTable(MaxFunction(1), name: "f");
-            var p = store.AddTable(MaxFunction(1), name: "p", contextPrivate: true);
-            var root = store.Root;
-            Insert(root, f, 1, 5, 0);
-            var early = root.Database.NewBuffer(f);
-            var child = root.CreateChild();
-
-            Assert.Throws<InvalidOperationException>(() => early.StageRemove([1u]));
-            Assert.Throws<InvalidOperationException>(() => early.FreshHandle().StageRemove([1u]));
-            Assert.Throws<InvalidOperationException>(() => root.Database.NewBuffer(f).StageRemove([1u]));
-            root.Database.NewBuffer(p).StageRemove([1u]);
-            store.Schema[f]!.Root.NewBuffer().StageRemove([1u]);
-
-            // Inserts are not retractions; nothing above was flushed, and the child still sees the root's row.
-            early.StageInsert([2u, 3u, 0u]);
-            Assert.Equal(5u, Row(child, f, 1)?[1]);
-
-            // A child's raw buffer under a writable parent refuses too, before anything is staged.
-            Assert.Throws<InvalidOperationException>(() => child.Database.NewBuffer(f).StageRemove([1u]));
-            Assert.False(child.IsFaulted);
-        }
-
         [Fact]
         public void EveryEnforcementPointConsultsTheGuard()
         {
             var store = new Store(ParallelHeuristics.Serial);
             var f = store.AddTable(MaxFunction(1), name: "f");
             var p = store.AddTable(MaxFunction(1), name: "p", contextPrivate: true);
+            var points = Enumerable.Range(0, 5).Select(i => store.AddTable(MaxFunction(1), name: $"point{i}")).ToArray();
             var root = store.Root;
             var a = root.NewId();
             Insert(root, f, a, 1, 0);
             Insert(root, p, a, 1, 0);
-            var child = root.CreateChild();
-
-            // The root has a live descendant: a staged removal, a rule's remove and clears are refused;
-            // nothing was staged, so nothing is pending afterwards.
-            var state = root.Database.CreateExecutionState();
-            Assert.Throws<InvalidOperationException>(() => state.StageRemove(f, [a]));
-            var bindings = new Bindings();
-            bindings.Insert(new Variable(0), [a]);
-            Assert.Throws<InvalidOperationException>(() => state.RunInstrs([new RemoveInstr(f, [QueryEntry.Var(new Variable(0))])], bindings));
-            Assert.Throws<InvalidOperationException>(() => root.Database.ClearTable(f));
-            Assert.Throws<InvalidOperationException>(() => root.ClearTable(f));
-            Assert.Throws<InvalidOperationException>(() => root.Database.ClearTable(store.UnionFindTable));
-            state.StageRemove(p, [a]);
-            root.ClearTable(p);
-            Assert.True(root.Database.Catalog.Notifications.IsEmpty == false);
-            root.Rebuild();
-            Assert.Equal(1u, Row(root, f, a)![1]);
-
-            // A child under a writable parent: removals and clears of shared tables are refused and change nothing.
-            var refused = child.Database.CreateExecutionState();
-            Assert.Throws<InvalidOperationException>(() => refused.StageRemove(f, [a]));
-            Assert.Throws<InvalidOperationException>(() => child.ClearTable(f));
-            Assert.Throws<InvalidOperationException>(() => child.Database.ClearTable(f));
-            Assert.False(child.IsFaulted);
-            Assert.Null(child.Tables!.TryGetLayer(f));
-
-            // Through a write batch the refusal escapes the batch and faults the child.
-            Assert.Throws<InvalidOperationException>(() => Remove(child, f, a));
-            Assert.True(child.IsFaulted);
-            child.Dispose();
 
             // Under a frozen parent the child may delete and clear.
             root.Freeze();
@@ -198,130 +120,31 @@ namespace Eggnog.Relations.Tests
             allowed.ClearTable(f);
             Assert.Equal(0, allowed.GetView(f).VisibleCount);
             Assert.Equal(1u, Row(root, f, a)![1]);
-        }
 
-        /// <summary>
-        /// A root with f(1)=5, a live child, and the root row still visible to the child.
-        /// </summary>
-        static (Store Store, TableId F, Context Child) Setup()
-        {
-            var store = new Store(ParallelHeuristics.Serial);
-            var f = store.AddTable(MaxFunction(1), name: "f");
-            Insert(store.Root, f, 1, 5, 0);
-            var child = store.Root.CreateChild();
-            Assert.Equal(5u, Row(child, f, 1)![1]);
-            return (store, f, child);
-        }
+            // Each enforcement point of a sibling stages into a shared table of its own. The guard records each
+            // retraction it allows on the table's layer (HasRetractions), and nothing else records one before a merge
+            // applies a removal: read with nothing flushed or merged, the record shows that the guard was consulted.
+            var staging = root.CreateChild();
+            var state = staging.Database.CreateExecutionState();
+            state.StageRemove(points[0], [a]);
+            Assert.True(staging.Tables!.TryGetLayer(points[0])!.HasRetractions);
 
-        /// <summary>
-        /// <see cref="Database.NewBuffer"/> is a public write entry point of the root's database (egglog's
-        /// <c>new_buffer</c>); its removals of a shared table are refused while the root has a live child, so the root
-        /// cannot delete a row its child reads.
-        /// </summary>
-        [Fact]
-        public void ARawBufferOfTheRootCannotDeleteASharedRowWhileAChildLives()
-        {
-            var (store, f, _) = Setup();
-            var db = store.Root.Database;
+            var bindings = new Bindings();
+            bindings.Insert(new Variable(0), [a]);
+            state.RunInstrs([new RemoveInstr(points[1], [QueryEntry.Var(new Variable(0))])], bindings);
+            Assert.True(staging.Tables.TryGetLayer(points[1])!.HasRetractions);
 
-            var refused = false;
-            try
-            {
-                var buffer = db.NewBuffer(f);
-                buffer.StageRemove([1u]);
-                buffer.Flush();
-                db.MergeAll();
-            }
-            catch (InvalidOperationException)
-            {
-                refused = true;
-            }
+            staging.Database.NewBuffer(points[2]).StageRemove([a]);
+            Assert.True(staging.Tables.TryGetLayer(points[2])!.HasRetractions);
 
-            // The root row is still there for the child.
-            Assert.Equal(1, store.Schema[f]!.Root.Count);
-            Assert.True(refused, "the removal was not refused");
-        }
+            // Creating the buffer records nothing; its fresh handle's removal does.
+            var buffer = staging.Database.NewBuffer(points[3]);
+            Assert.False(staging.Tables.TryGetLayer(points[3])!.HasRetractions);
+            buffer.FreshHandle().StageRemove([a]);
+            Assert.True(staging.Tables.TryGetLayer(points[3])!.HasRetractions);
 
-        /// <summary>
-        /// The child after a raw delete attempted at the root: a tombstone would leave the root layer's version
-        /// unchanged, so the child's catch-up would not see it and the child would lose a row it saw. The refused
-        /// removal leaves the row in the child's view.
-        /// </summary>
-        [Fact]
-        public void AfterARawRootDeleteTheChildStillSeesTheRow()
-        {
-            var (store, f, child) = Setup();
-            var db = store.Root.Database;
-            try
-            {
-                var buffer = db.NewBuffer(f);
-                buffer.StageRemove([1u]);
-                buffer.Flush();
-                db.MergeAll();
-            }
-            catch (InvalidOperationException)
-            {
-            }
-
-            child.Rebuild();
-            Assert.Equal(5u, Row(child, f, 1)?[1]);
-        }
-
-        /// <summary>
-        /// The same entry point in a child under a writable parent: the child may not delete a shared row it sees
-        /// through the parent, and a raw buffer of the child's database cannot hide the root row
-        /// (<see cref="HideReason.Retracted"/>) either.
-        /// </summary>
-        [Fact]
-        public void ARawBufferOfAChildCannotRetractUnderAWritableParent()
-        {
-            var (store, f, child) = Setup();
-            var db = child.Database;
-
-            // The guarded path refuses; it is tried on a sibling, since a refusal inside a write batch faults the child
-            // that made it.
-            var sibling = store.Root.CreateChild();
-            Assert.Throws<InvalidOperationException>(() => Remove(sibling, f, 1));
-            sibling.Dispose();
-
-            var refused = false;
-            try
-            {
-                var buffer = db.NewBuffer(f);
-                buffer.StageRemove([1u]);
-                buffer.Flush();
-                db.MergeAll();
-            }
-            catch (InvalidOperationException)
-            {
-                refused = true;
-            }
-
-            // NewBuffer notified the table when it created the buffer (egglog's new_buffer), so the child has a pending
-            // notification and is read only once it merged it; the refused removal staged nothing.
-            child.Rebuild();
-            Assert.Equal(5u, Row(child, f, 1)?[1]);
-            Assert.True(refused, "the retraction was not refused");
-        }
-
-        /// <summary>
-        /// A state of the root's database created before the root had a child carries the root's guard
-        /// (<see cref="Database.GuardForNewState"/>), which each removal consults, so its removals after
-        /// <see cref="Context.CreateChild"/> are checked: <see cref="Database.CreateExecutionState"/> hands out states
-        /// that can outlive a structural call.
-        /// </summary>
-        [Fact]
-        public void AStateCreatedBeforeAChildStillPassesTheGuardAfterIt()
-        {
-            var store = new Store(ParallelHeuristics.Serial);
-            var f = store.AddTable(MaxFunction(1), name: "f");
-            Insert(store.Root, f, 1, 5, 0);
-            var db = store.Root.Database;
-            var state = db.CreateExecutionState();
-            var child = store.Root.CreateChild();
-            Assert.Equal(5u, Row(child, f, 1)![1]);
-
-            Assert.Throws<InvalidOperationException>(() => state.StageRemove(f, [1u]));
+            staging.ClearTable(points[4]);
+            Assert.True(staging.Tables.TryGetLayer(points[4])!.HasRetractions);
         }
 
     }

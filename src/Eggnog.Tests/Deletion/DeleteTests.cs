@@ -10,8 +10,8 @@ namespace Eggnog.Tests.Deletion
     /// <summary>
     /// egglog's <c>delete</c>, from host calls and rule heads: the row of a key goes and nothing else; a key with no
     /// row deletes nothing; an iteration deletes before it writes; a deletion is no change for saturation; a deletion
-    /// stands in an iteration a failure stopped. And where a scope may delete: not with live descendants, not under a
-    /// writable parent.
+    /// stands in an iteration a failure stopped. And below the root: a child's deletion is hidden in it and its
+    /// descendants and not in its parent, and a child deletes nothing from a function only the root writes.
     /// </summary>
     public sealed class DeleteTests
     {
@@ -221,29 +221,9 @@ namespace Eggnog.Tests.Deletion
             Assert.True(t.Root.Check(t.Num.Of(11L)));
         }
 
-        [Fact]
-        public void AScopeWithALiveChildCannotDelete()
-        {
-            var t = new NodeTheory();
-            t.Rules.DefineRule("drop", r => r.Delete(t.Num.Of(1L)));
-            t.Root.Assume(t.Num.Of(1L));
-            var child = t.Root.CreateChild();
-            var version = t.Root.Version;
-
-            var host = Assert.Throws<InvalidOperationException>(() => t.Root.Delete(t.Num.Of(1L)));
-            var run = Assert.Throws<InvalidOperationException>(() => t.Root.Run(t.Rules));
-
-            Assert.StartsWith("Scope 'root' may not delete rows of 'num': ", host.Message, StringComparison.Ordinal);
-            Assert.Contains("live descendant", host.Message, StringComparison.Ordinal);
-            Assert.Contains("Rule 'drop' deletes rows of 'num'", run.Message, StringComparison.Ordinal);
-            Assert.Equal(version, t.Root.Version);
-            Assert.False(t.Root.IsFaulted);
-            Assert.True(child.Check(t.Num.Of(1L)));
-        }
-
         /// <summary>
-        /// A child deletes only under a frozen parent: the row is hidden in the child and its later descendants, and the
-        /// parent keeps it. Under a writable parent the child is refused, and so is a run of a rule that deletes.
+        /// A child deletes only under a frozen parent, the only parent a child has: the row is hidden in the child and
+        /// its later descendants, and the parent keeps it.
         /// </summary>
         [Fact]
         public void AChildDeletesOnlyUnderAFrozenParent()
@@ -251,18 +231,11 @@ namespace Eggnog.Tests.Deletion
             var t = new NodeTheory();
             t.Rules.DefineRule("drop", r => r.Delete(t.Num.Of(2L)));
             t.Root.Assume(t.Num.Of(1L), t.Num.Of(2L));
-            var writable = t.Root.CreateChild();
-            var deletion = Assert.Throws<InvalidOperationException>(() => writable.Delete(t.Num.Of(1L)));
-            Assert.Contains("may not delete rows of 'num': its parent is writable", deletion.Message, StringComparison.Ordinal);
-            var refused = Assert.Throws<InvalidOperationException>(() => writable.Run(t.Rules));
-            Assert.Contains("its parent is writable", refused.Message, StringComparison.Ordinal);
-            Assert.False(writable.IsFaulted);
-            writable.Dispose();
-
             t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Delete(t.Num.Of(1L));
             child.Run(t.Rules);
+            child.Freeze();
             var grandchild = child.CreateChild();
 
             Assert.Equal(0, child.CountRows(t.Num));

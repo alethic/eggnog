@@ -31,6 +31,7 @@ namespace Eggnog.Tests.Extraction
 
             // Usable where it was extracted and below.
             Assert.Equal(one.Find(wrapped), one.Find(whole));
+            one.Freeze();
             Assert.True(one.CreateChild().AreEqual(part, t.Lit.Of(1L)));
 
             // Refused in the parent and in a sibling, although the class itself is the root's.

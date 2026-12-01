@@ -11,65 +11,34 @@ namespace Eggnog.Relations
     {
 
         /// <summary>
-        /// Creates a child: a context that starts as a copy of this one and stores only what is asserted in it.
+        /// Creates a child of this frozen context: a context that starts as a copy of this one and stores only what is
+        /// asserted in it.
         /// </summary>
         /// <remarks>
         /// <para>
-        /// A context that is not frozen is entered (its domain) and rebuilt first, and the root also settles the rows
-        /// written since its last rebuild (<see cref="Settle"/>), so the child's cursors start on a clean parent whose
-        /// rows are canonical and whose union-find is current with its own parent's; the child shares that domain. A
-        /// frozen context is not entered, and the child gets a domain of its own, so children of a frozen context may
-        /// run on different threads. The child is added to this context's children under their lock, and the gate of
-        /// every ancestor, this one included, counts it until it is disposed. Before the child takes its cursors, the
-        /// container log of every ancestor that is not frozen is activated (<see cref="Relations.ContainerLog"/>), so
-        /// they start at its end. The first child seals the store's counters.
-        /// </para>
-        /// <para>
-        /// DEBUG builds check that a root that is not frozen is settled (every root row canonical in the root's view)
-        /// before the child is created.
-        /// </para>
-        /// <para>
-        /// A context that is not frozen also brings its rebuild indexes, and those of its ancestors that are not
-        /// frozen, up to date (<see cref="RefreshRebuildIndexesForChildren"/>), so the child never builds an ancestor's
-        /// whole index on its own path: its hide-and-copy of the ancestor rows that name its losers probes those
-        /// indexes and is never a scan. This is child-creation work of the parent.
-        /// </para>
-        /// <para>
-        /// Like <see cref="Write{TResult}(Func{ExecutionState, TResult})"/> and <see cref="Rebuild"/>, the rebuild and
-        /// the settle record a failure a merge function reports (<see cref="Relations.Database.Failure"/>) and do not
-        /// throw: the failure stays on this context for its caller to take (the bridge takes it right after), and the
-        /// child, which has a failure slot of its own, is created.
+        /// A context that is not frozen has no children: it is refused before it is entered, rebuilt or settled, and
+        /// stays as it was. A frozen context is not entered, and the child gets a domain of its own, so children of a
+        /// frozen context may run on different threads. The child is added to this context's children under their
+        /// lock, and the gate of every ancestor, this one included, counts it until it is disposed. The first child
+        /// seals the store's counters.
         /// </para>
         /// </remarks>
         /// <param name="options">The child's options; <see cref="ContextOptions.Default"/> if <c>null</c>.</param>
         /// <returns>The child.</returns>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The context is faulted; the call comes from inside another
-        /// operation of the same thread domain; or the domain is held by another thread.</exception>
+        /// <exception cref="InvalidOperationException">The context is faulted or not frozen; or the call comes from
+        /// inside another operation of the same thread domain.</exception>
         public Context CreateChild(ContextOptions? options = null)
         {
             ThrowIfDisposed();
             ThrowIfFaulted();
-            var current = Domain;
-            if (current.Depth > 0)
+            if (Domain.Depth > 0)
                 ThrowReentrant(nameof(CreateChild));
 
-            options ??= ContextOptions.Default;
-            if (IsFrozen)
-                return AddChild(options);
+            if (frozen == false)
+                ThrowNotFrozenForChild();
 
-            using (current.Enter())
-            {
-                Rebuild();
-                if (IsRoot)
-                {
-                    Settle();
-                    AssertRootSettled();
-                }
-
-                RefreshRebuildIndexesForChildren();
-                return AddChild(options);
-            }
+            return AddChild(options ?? ContextOptions.Default);
         }
 
         /// <summary>
@@ -485,9 +454,8 @@ namespace Eggnog.Relations
         /// Settles the root before it is shared: rewrites, at an epoch of its own, the rows written since each table
         /// last rebuilt that name a non-canonical id (a raw write may have left them stale), merges, and rebuilds if
         /// the merge staged unions, so every root row is canonical in the root's view when a child or another thread
-        /// reads it. Called by <see cref="CreateChild"/> and <see cref="Freeze"/> at the root, after its rebuild;
-        /// nothing elsewhere. Root programs that never create a child or freeze never settle, so their timestamps are
-        /// egglog's.
+        /// reads it. Called by <see cref="Freeze"/> at the root, after its rebuild; nothing elsewhere. Root programs
+        /// that never freeze never settle, so their timestamps are egglog's.
         /// </summary>
         /// <remarks>
         /// Rows before a table's rebuild mark were canonical at the mark and are kept canonical by the journal-driven
@@ -679,6 +647,13 @@ namespace Eggnog.Relations
         static void ThrowReentrant(string operation)
         {
             throw new InvalidOperationException($"{operation} cannot be called from inside another operation of the same context's thread domain (a write, a rule action or external, a visitor).");
+        }
+
+        [DoesNotReturn]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowNotFrozenForChild()
+        {
+            throw new InvalidOperationException("The context is not frozen; freeze it before creating a child of it.");
         }
 
     }

@@ -137,12 +137,12 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A failure the root's rebuild or settle records during <see cref="EGraphContext.CreateChild"/>, or one
-        /// pending on the parent, is taken right after: the new child is disposed, <see cref="PanicException"/> is
-        /// thrown, and the parent stays usable.
+        /// A failure pending on the parent is taken by the freeze that <see cref="EGraphContext.CreateChild"/> needs
+        /// first: the freeze throws <see cref="PanicException"/>, the parent stays unfrozen, childless and usable, and
+        /// once frozen it creates a child.
         /// </summary>
         [Fact]
-        public void CreateChildTakesTheParentsFailure()
+        public void TheFreezeBeforeAChildTakesTheParentsFailure()
         {
             var g = new ContextGraph();
             var keyed = g.EGraph.AddTable(new FunctionConfig
@@ -157,10 +157,12 @@ namespace Eggnog.Relations.Tests
 
             // The egglog API leaves the conflict's panic for the next run (egglog's flush_updates).
             g.EGraph.AddValues([(keyed, [a, g.Int(2)])]);
-            var error = Assert.Throws<PanicException>(() => g.Root.CreateChild());
+            var error = Assert.Throws<PanicException>(() => g.Root.Freeze());
             Assert.Contains("keyed", error.PanicMessage);
+            Assert.False(g.Root.IsFrozen);
             Assert.Equal(0, g.Root.Context.ChildCount);
 
+            g.Root.Freeze();
             using var child = g.Root.CreateChild();
             Assert.Equal(1, g.Root.Context.ChildCount);
             child.CheckInvariants();
@@ -168,7 +170,8 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// An exception escaping a child's flush (here a merge primitive that throws while the child's staged rows
-        /// merge) faults the child, which then refuses every write; the frozen parent is untouched.
+        /// merge) faults the child, which then refuses every write, and <c>CreateChild</c> as faulted rather than as
+        /// not frozen; the frozen parent is untouched.
         /// </summary>
         [Fact]
         public void AThrowingFlushFaultsTheChild()
@@ -193,6 +196,7 @@ namespace Eggnog.Relations.Tests
             child.StageRow(f, [a, g.Int(3)]);
             Assert.Throws<InvalidOperationException>(() => child.FlushUpdates());
             Assert.True(child.IsFaulted);
+            Assert.Equal("An operation of this context failed and left it inconsistent; it can only be disposed.", Assert.Throws<InvalidOperationException>(() => child.CreateChild()).Message);
             Assert.Throws<InvalidOperationException>(() => child.StageRow(f, [a, g.Int(4)]));
             Assert.Throws<InvalidOperationException>(() => child.FlushUpdates());
 

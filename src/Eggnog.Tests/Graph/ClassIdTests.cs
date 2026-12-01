@@ -144,6 +144,7 @@ namespace Eggnog.Tests.Graph
             Assert.Throws<ArgumentException>(() => schema.Find(a));
 
             // A descendant may use it.
+            one.Freeze();
             var child = one.CreateChild();
             Assert.True(child.AreEqual(a, a));
             Assert.Equal(child.Find(a), child.Find(child.Make(t.A.Of())));
@@ -155,9 +156,10 @@ namespace Eggnog.Tests.Graph
             var t = new NodeTheory();
             t.Root.Freeze();
             var schema = t.Root.CreateChild();
+            var b = schema.Make(t.B.Of());
+            schema.Freeze();
             var query = schema.CreateChild();
             var a = query.Make(t.A.Of());
-            var b = schema.Make(t.B.Of());
             Assert.True(query.AreEqual(a, a));
 
             query.Dispose();

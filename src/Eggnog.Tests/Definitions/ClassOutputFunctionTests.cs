@@ -220,6 +220,7 @@ namespace Eggnog.Tests.Definitions
             var f = t.Graph.DefineFunction<long, Node>("f");
             t.Rules.DefineRule("other", r => r.Then(f.Of(1L).Is(t.B.Of())));
             t.Root.Assume(f.Of(1L).Is(t.A.Of()));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
 
             Assert.Throws<RuleEvaluationException>(() => child.Run(t.Rules));
@@ -310,6 +311,7 @@ namespace Eggnog.Tests.Definitions
             var a = t.Root.Make(t.A.Of());
             var b = t.Root.Make(t.B.Of());
             t.Root.Assume(newest.Of(1L).Is(b));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
 
             child.Assume(f.Of(1L).Is(t.A.Of()));

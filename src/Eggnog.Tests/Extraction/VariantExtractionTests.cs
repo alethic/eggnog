@@ -263,21 +263,6 @@ namespace Eggnog.Tests.Extraction
         }
 
         [Fact]
-        public void AParentChangeMakesAChildsExtractorRefuseVariants()
-        {
-            var t = new NodeTheory();
-            var one = t.Root.Make(t.Lit.Of(1L));
-            var child = t.Root.CreateChild();
-            var extractor = child.CreateExtractor();
-            Assert.Single(extractor.ExtractVariants(one, 5));
-
-            t.Root.Union(one, t.Root.Make(t.B.Of()));
-
-            Assert.Throws<InvalidOperationException>(() => extractor.ExtractVariants(one, 5));
-            Assert.Equal(["(B)", "(Lit 1)"], child.ExtractVariants(one, 5).Select(v => v.ToString()));
-        }
-
-        [Fact]
         public void AFrozenScopesVariantsComeOnManyThreads()
         {
             var t = new NodeTheory();

@@ -16,8 +16,10 @@ namespace Eggnog.Tests.Scopes
         public void ADisposedChildWaitingForItsReleaseIsNotListed()
         {
             var t = new ScopeTheory();
+            t.Root.Freeze();
             var kept = t.Root.CreateChild();
             var waiting = t.Root.CreateChild();
+            waiting.Freeze();
             var grandchild = waiting.CreateChild();
 
             waiting.Dispose();

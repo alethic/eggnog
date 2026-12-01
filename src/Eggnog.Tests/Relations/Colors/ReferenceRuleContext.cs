@@ -29,10 +29,11 @@ namespace Eggnog.Relations.Tests
     /// one whose canonical content was not present at the rule's watermark, or was deleted since (the engine's
     /// watermark test, applied to content rather than timestamps). The watermark is the tick of the rule's last run in
     /// X when its id constants' canonical forms (K) are the same; else, for a rule that reads no table in an action, in
-    /// a context that inherits, the nearest ancestor's, bounded by the creation tick of the ancestor's child on the
-    /// path, under the same K test; else 0, a full run. The reference decides which rules may inherit from the rule
-    /// itself (<see cref="ColorRule.ReadsTables"/>), not from the engine's analysis. Ticks follow the engine's epoch
-    /// order because the harness flushes every write as it makes it.
+    /// a context that inherits, the nearest ancestor's, under the same K test; else 0, a full run. A context gets
+    /// children only once it is frozen, so an ancestor's progress is the progress it froze with, older than every tick
+    /// of the contexts below it. The reference decides which rules may inherit from the rule itself
+    /// (<see cref="ColorRule.ReadsTables"/>), not from the engine's analysis. Ticks follow the engine's epoch order
+    /// because the harness flushes every write as it makes it.
     /// </para>
     /// <para>
     /// Views are recomputed from the ops, so nothing here is incremental beyond a small cache of views at past ticks,
@@ -75,18 +76,12 @@ namespace Eggnog.Relations.Tests
             Parent = parent;
             InheritWatermarks = inheritWatermarks;
             log = new ReferenceContext(schema.Tables, parent?.log, new HashSet<ulong>());
-            CreatedAt = parent is null ? 0 : clock.Tick();
         }
 
         /// <summary>
         /// Gets the parent, or <c>null</c>.
         /// </summary>
         public ReferenceRuleContext? Parent { get; }
-
-        /// <summary>
-        /// Gets the tick of the context's creation; 0 for the root.
-        /// </summary>
-        public long CreatedAt { get; }
 
         /// <summary>
         /// Gets whether rules may seed their watermarks from an ancestor here
@@ -100,7 +95,7 @@ namespace Eggnog.Relations.Tests
         public ReferenceContext Log => log;
 
         /// <summary>
-        /// Creates a child, at the next tick.
+        /// Creates a child; the harness creates children of frozen contexts only.
         /// </summary>
         public ReferenceRuleContext CreateChild(bool inheritWatermarks = true) => new(schema, clock, this, inheritWatermarks);
 
@@ -257,7 +252,8 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// Gets rule <paramref name="rule"/>'s watermark here for a run whose id constants are canonically
-        /// <paramref name="constants"/>: its own progress, or one seeded from the nearest ancestor with progress.
+        /// <paramref name="constants"/>: its own progress, or one seeded from the nearest ancestor with progress, the
+        /// progress that ancestor froze with.
         /// </summary>
         public long Watermark(ColorRule rule, IReadOnlyList<ulong> constants)
         {
@@ -267,17 +263,15 @@ namespace Eggnog.Relations.Tests
             if (Parent is null || rule.ReadsTables || InheritWatermarks == false)
                 return 0;
 
-            var bound = long.MaxValue;
-            for (var c = this; c.Parent is { } up; c = up)
+            for (var up = Parent; up is not null; up = up.Parent)
             {
-                bound = Math.Min(bound, c.CreatedAt);
                 if (up.progress.TryGetValue(rule.Name, out var inherited))
                 {
                     if (inherited.SameConstants(constants) == false)
                         return 0;
 
                     clock.InheritedRuns++;
-                    return Math.Min(inherited.Time, bound);
+                    return inherited.Time;
                 }
             }
 

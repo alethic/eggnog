@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 
 namespace Eggnog
@@ -22,27 +23,11 @@ namespace Eggnog
         public Scope? Parent { get; }
 
         /// <summary>
-        /// Gets whether the scope is frozen: it never changes again; reads, queries and extractors on it
-        /// are thread-safe, and its children each have their own thread domain and may run concurrently.
+        /// Gets whether the scope is frozen: it never changes again; reads, queries and extractors on it are
+        /// thread-safe, and it may have children (<see cref="CreateChild"/>), which each have their own thread domain
+        /// and may run concurrently.
         /// </summary>
         public bool IsFrozen => Engine.IsFrozen;
-
-        /// <summary>
-        /// Gets the number of the scope's tables that its <see cref="Freeze"/> left uncompacted because the scope had live
-        /// descendants: 0 while the scope is writable, and for a scope frozen with no live descendant. A disposed child
-        /// whose own children are still live counts as live until they are disposed, though <see cref="Children"/> no
-        /// longer lists it.
-        /// </summary>
-        /// <remarks>
-        /// A table keeps the rows that later writes replaced until it compacts: when they outnumber the rows still
-        /// current and number more than 16, and always when its scope freezes. Compaction renumbers the rows, and the
-        /// descendants of a scope hold the numbers of the rows they have seen, so a scope's tables do not compact while
-        /// it has live descendants; once the last of them is disposed, they compact again at the next write that calls
-        /// for it. A frozen scope never changes again, so each table counted here keeps its replaced rows for the
-        /// scope's life: memory, and rows that full scans and probes step over. Results are never affected. Freezing a
-        /// scope before creating its children avoids it. Readable at any time, from any thread.
-        /// </remarks>
-        public int CompactionsBlockedAtFreeze => Engine.CompactionsBlockedAtFreeze;
 
         /// <summary>
         /// Gets whether the scope was released: disposed, with no live child, transient child or call in progress left
@@ -84,25 +69,20 @@ namespace Eggnog
         public IReadOnlyList<Rule> LocalRules => Volatile.Read(ref localRulesView);
 
         /// <summary>
-        /// Creates a child scope: it starts as a copy of this scope and costs in proportion to what it touches.
-        /// Thread-safe on a frozen scope, whose children each get their own thread domain; a child of a writable scope
-        /// shares its thread domain.
+        /// Creates a child of this frozen scope: it starts as a copy of this scope and costs in proportion to what it
+        /// touches. Thread-safe: each child has a thread domain of its own, so the children of a scope may be used on
+        /// threads of their own at once. A writable scope has no children: freeze it first (<see cref="Freeze"/>).
         /// </summary>
         /// <remarks>
-        /// While a writable scope has live descendants its tables do not compact, so the rows its later writes and runs
-        /// replace stay in memory until the last descendant is disposed (a disposed child stays live until its own
-        /// children are disposed), and for good if the scope is frozen meanwhile
-        /// (<see cref="CompactionsBlockedAtFreeze"/>). Freeze a scope before creating children of it, or dispose them
-        /// and their descendants before heavy work in it.
+        /// A writable scope is refused before the call enters it: it stays as it was, usable, with no new child and its
+        /// <see cref="Version"/> unmoved.
         /// </remarks>
         /// <param name="options">The child's options; <c>null</c> for <see cref="ScopeOptions.Default"/>.</param>
         /// <returns>The child.</returns>
         /// <exception cref="ArgumentOutOfRangeException">The options' degree of parallelism is negative.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread; or the call comes
-        /// from a run observer (a structural call), or from a primitive, lattice, filter or cost function.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
+        /// <exception cref="InvalidOperationException">The scope is writable or faulted; or the call comes from a run
+        /// observer (a structural call), or from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): no child is
         /// created, the scope is not faulted, and from then on the graph creates no child at all.</exception>
         public Scope CreateChild(ScopeOptions? options = null)
@@ -110,13 +90,13 @@ namespace Eggnog
             if (options?.DegreeOfParallelism is < 0)
                 throw new ArgumentOutOfRangeException(nameof(options), options.DegreeOfParallelism, "The degree of parallelism must not be negative.");
 
+            // A frozen scope stays frozen, so one read as frozen here is entered as one, without its guard.
+            if (IsFrozen == false)
+                RefuseWritableParent();
+
             var held = EnterRead();
             try
             {
-                // Only a writable scope can be running, so only its guard can be inside a run observer.
-                if (held && Guard.InObserver)
-                    throw new InvalidOperationException("Not allowed inside a run observer");
-
                 var contextOptions = new Relations.ContextOptions
                 {
                     Parallelism = options?.DegreeOfParallelism is { } degree ? EGraph.Parallelism(degree) : null,
@@ -130,7 +110,7 @@ namespace Eggnog
 
                     var engine = CreateEngineChild(contextOptions);
                     var path = Path + "/scope#" + Graph.NextScopeSerial().ToString(System.Globalization.CultureInfo.InvariantCulture);
-                    var child = new Scope(this, engine, IsFrozen ? new ScopeGuard() : Guard, path);
+                    var child = new Scope(this, engine, path);
                     children.Add(child);
                     return child;
                 }
@@ -142,21 +122,43 @@ namespace Eggnog
         }
 
         /// <summary>
+        /// Refuses <see cref="CreateChild"/> on this writable scope, after the checks the call makes as every call into
+        /// a scope does: one from a primitive, lattice, filter or cost function, a disposed or faulted scope, and one
+        /// from a run observer of this scope throw as they would. Nothing is entered, flushed, rebuilt or created, so
+        /// the scope stays as it was.
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
+        /// <exception cref="InvalidOperationException">Otherwise, always.</exception>
+        [DoesNotReturn]
+        void RefuseWritableParent()
+        {
+            EngineCallMarker.ThrowIfActive();
+            ThrowIfNotUsable();
+
+            // A run observer runs on the thread that holds the running scope's guard, so only that thread can be inside
+            // one of this scope's observers.
+            if (Guard.Depth > 0 && Guard.InObserver)
+                throw new InvalidOperationException("Not allowed inside a run observer");
+
+            throw new InvalidOperationException($"Scope '{Path}' is writable; freeze it before creating a child of it.");
+        }
+
+        /// <summary>
         /// Freezes the scope: the engine flushes, rebuilds, below the root plans the rules this scope's descendants can
-        /// run on its statistics, and freezes storage. The parent must be frozen. Local rules are fixed from here on,
-        /// and each live child subtree that shared this scope's thread domain gets its own; a child another thread
-        /// created once the scope read as frozen keeps the domain it was given. A second call does nothing.
+        /// run on its statistics, and freezes storage. The scope never changes again: its local rules are fixed, and
+        /// children of it may be created (<see cref="CreateChild"/>). A second call does nothing.
         /// </summary>
         /// <remarks>
-        /// Freezing compacts the scope's tables, except while the scope has live descendants: those tables keep the rows
-        /// that later writes replaced for the scope's life, and <see cref="CompactionsBlockedAtFreeze"/> counts them.
+        /// Freezing compacts the scope's tables. A table keeps the rows that later writes replaced until it compacts:
+        /// when they outnumber the rows still current and number more than 16, and always when its scope freezes.
         /// </remarks>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The parent is writable; the scope is faulted or in use on another
-        /// thread; or the call comes from a run observer ("Not allowed inside a run observer"), from inside another call of
-        /// its thread domain (a query callback, a write), or from a primitive, lattice, filter or cost function.</exception>
-        /// <exception cref="RuleEvaluationException">A merge the freeze ran failed, or a lattice merge threw in the catch-up
-        /// the freeze makes first; the scope is then faulted.</exception>
+        /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread; or the call
+        /// comes from a run observer ("Not allowed inside a run observer"), from inside another call of its thread
+        /// domain (a query callback, a write), or from a primitive, lattice, filter or cost function.</exception>
+        /// <exception cref="RuleEvaluationException">Below the root, a merge failure that an earlier write or run left
+        /// pending when the graph's epochs ran out in its rebuild (<see cref="IsFaulted"/>); the scope is then
+        /// faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) while the freeze
         /// brought the scope up to date: the scope is neither frozen nor faulted.</exception>
         public void Freeze()
@@ -244,8 +246,6 @@ namespace Eggnog
         /// call comes from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
         /// <exception cref="RuleDefinitionException">The rule is not valid; nothing is registered.</exception>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up the call makes first, here or in a
-        /// writable ancestor; the scope is faulted, and so is the ancestor.</exception>
         public Rule DefineRule(Ruleset ruleset, string name, Action<RuleBuilder> define)
         {
             ArgumentNullException.ThrowIfNull(ruleset);
@@ -311,7 +311,6 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">As for <see cref="DefineRule"/>.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
         /// <exception cref="RuleDefinitionException">A rule is not valid; nothing is registered.</exception>
-        /// <exception cref="RuleEvaluationException">As for <see cref="DefineRule"/>.</exception>
         public (Rule Forward, Rule Backward) DefineBiRewrite<TSort>(Ruleset ruleset, string name,
             Func<RuleBuilder, (Term<TSort> Left, Term<TSort> Right)> define)
             where TSort : struct, ISort<TSort>

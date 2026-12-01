@@ -26,12 +26,12 @@ namespace Eggnog.Relations.Tests
         public static Dictionary<TableId, Dictionary<string, uint[]>> Check(Context context, IEnumerable<uint[]>? probes = null) => Run(context, probes, true);
 
         /// <summary>
-        /// The same comparison on a context that has caught up with its ancestors but may have rebuild work of its own
-        /// pending (unions merged since its last rebuild): what a write leaves behind. The layering is coherent then (every
-        /// hidden set sealed, every cached view current with the ancestors' hides); only the context's own read API, which
-        /// requires a clean context, is left out.
+        /// The same comparison on a context that may have rebuild work of its own pending (unions merged since its last
+        /// rebuild): what a write leaves behind. Its ancestors are frozen, so the layering is coherent then (every
+        /// hidden set sealed, every cached view current with the ancestors' hides); only the context's own read API,
+        /// which requires a clean context, is left out.
         /// </summary>
-        /// <param name="context">A context caught up with its ancestors.</param>
+        /// <param name="context">The root, or a child of a frozen context.</param>
         /// <returns>The visible rows, by table, by key.</returns>
         public static Dictionary<TableId, Dictionary<string, uint[]>> CheckLayers(Context context)
         {

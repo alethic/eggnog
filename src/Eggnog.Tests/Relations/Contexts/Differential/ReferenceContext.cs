@@ -6,21 +6,22 @@ namespace Eggnog.Relations.Tests
     /// <summary>
     /// The oracle of the context differentials: a context that records what was asserted in it, in order
     /// (<see cref="ReferenceContextOp"/>, deletes and clears included), and computes its view from scratch on demand by
-    /// replaying its ancestors' assertions and then its own into one <see cref="ReferenceContextView"/>.
+    /// replaying the assertions it started with and then its own into one <see cref="ReferenceContextView"/>.
     /// </summary>
     /// <remarks>
-    /// Replaying ancestors first and then the context's own assertions is the order they took effect in: an ancestor
-    /// changes after a child exists only by monotone assertions (an ancestor with live descendants retracts nothing),
-    /// and a child retracts only under a frozen parent, after which no ancestor changes. Nothing here is incremental,
-    /// shared or clever, which is the point.
+    /// A child is a copy of its parent at its creation, as egglog's push copies the e-graph: it takes the assertions of
+    /// its parent's chain as they are then, and nothing its parent asserts afterwards (only a frozen context has
+    /// children, so its parent asserts nothing more). Replaying those first and then the child's own is the order they
+    /// took effect in. Nothing here is incremental, shared or clever, which is the point.
     /// </remarks>
     sealed class ReferenceContext
     {
 
+        readonly List<ReferenceContextOp> inherited;
         readonly List<ReferenceContextOp> ops = new();
 
         /// <summary>
-        /// Initializes a context over <paramref name="tables"/>.
+        /// Initializes a context over <paramref name="tables"/>: a copy of <paramref name="parent"/> as it is now.
         /// </summary>
         /// <param name="tables">The tables.</param>
         /// <param name="parent">The parent, or <c>null</c> for the root.</param>
@@ -31,6 +32,7 @@ namespace Eggnog.Relations.Tests
             Tables = tables;
             Parent = parent;
             DisplacedInParentAtCreation = displacedInParentAtCreation;
+            inherited = parent?.ChainOps() ?? new List<ReferenceContextOp>();
         }
 
         /// <summary>
@@ -100,18 +102,13 @@ namespace Eggnog.Relations.Tests
         public void DeriveUnion(ulong a, ulong b) => ops.Add(new ReferenceContextOp(ReferenceContextOpKind.Derived, null, null, a, b));
 
         /// <summary>
-        /// Gets the assertions of the chain from the root to this context, in replay order.
+        /// Gets the assertions of the chain from the root to this context, in replay order: those of its parent's chain
+        /// when it was created, then its own.
         /// </summary>
         public List<ReferenceContextOp> ChainOps()
         {
-            var chain = new List<ReferenceContext>();
-            for (var context = this; context is not null; context = context.Parent)
-                chain.Insert(0, context);
-
-            var all = new List<ReferenceContextOp>();
-            foreach (var context in chain)
-                all.AddRange(context.ops);
-
+            var all = new List<ReferenceContextOp>(inherited);
+            all.AddRange(ops);
             return all;
         }
 

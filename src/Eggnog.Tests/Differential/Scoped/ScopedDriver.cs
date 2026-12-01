@@ -123,6 +123,9 @@ namespace Eggnog.Tests.Differential
                     Saturate(scopes[command.Scope]);
                     scopes[command.Scope].Freeze();
                     return null;
+                case ScopedCommandKind.FreezeAsIs:
+                    scopes[command.Scope].Freeze();
+                    return null;
                 default:
                 {
                     foreach (var scope in scopes)

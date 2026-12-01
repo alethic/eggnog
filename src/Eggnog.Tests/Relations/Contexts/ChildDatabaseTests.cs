@@ -17,10 +17,23 @@ namespace Eggnog.Relations.Tests
     public class ChildDatabaseTests
     {
 
-        static (Store Store, TableId F, Context Child) Setup()
+        /// <summary>
+        /// A store with a function table <c>f</c>, its root writable.
+        /// </summary>
+        static (Store Store, TableId F) RootSetup()
         {
             var store = new Store(ParallelHeuristics.Serial);
             var f = store.AddTable(StoreTests.Function(store), [], [store.UnionFindTable], "f");
+            return (store, f);
+        }
+
+        /// <summary>
+        /// The store of <see cref="RootSetup"/> with its root frozen, and a child of the root.
+        /// </summary>
+        static (Store Store, TableId F, Context Child) Setup()
+        {
+            var (store, f) = RootSetup();
+            store.Root.Freeze();
             return (store, f, store.Root.CreateChild());
         }
 
@@ -135,10 +148,13 @@ namespace Eggnog.Relations.Tests
             Assert.False(db.Catalog.Notifications.IsEmpty);
             Assert.False(db.MergeAll(1));
 
-            // The root stages into its own tables, and its catalog has no resolver.
+            // The root stages into its own tables, and its catalog has no resolver: a writable root, in a store of its
+            // own, refuses an id it does not hold.
+            var (rootStore, _) = RootSetup();
             Assert.Null(store.Root.Database.Catalog.Resolver);
+            Assert.Null(rootStore.Root.Database.Catalog.Resolver);
             Assert.NotNull(db.Catalog.Resolver);
-            Assert.Throws<KeyNotFoundException>(() => store.Root.Database.NewBuffer(new TableId(9)));
+            Assert.Throws<KeyNotFoundException>(() => rootStore.Root.Database.NewBuffer(new TableId(9)));
         }
 
         /// <summary>
@@ -150,10 +166,9 @@ namespace Eggnog.Relations.Tests
         [Fact]
         public void AChildAnswersNoQueryFromItsOwnLayersAsIfTheyWereItsView()
         {
-            var (store, f, child) = Setup();
+            var (store, f) = RootSetup();
             var root = store.Root;
             var uf = store.UnionFindTable;
-            var db = child.Database;
 
             // The root has a union the child must not be told is absent.
             var a = root.NewId();
@@ -178,6 +193,13 @@ namespace Eggnog.Relations.Tests
                 return rsb.Build();
             }
 
+            // A rule set built at the root runs there, before the root freezes.
+            using var rootRules = OverUnionFind(root.Database, uf);
+            Assert.Equal(1L, root.Database.RunRuleSet(rootRules, ReportLevel.WithPlan).NumMatches("over-uf"));
+            root.Freeze();
+            var child = root.CreateChild();
+            var db = child.Database;
+
             // The union-find is not a query atom in a child, for planning, statistics or estimates: only its lookups
             // reach a child's union-find.
             var fast = new List<Constraint>();
@@ -198,13 +220,9 @@ namespace Eggnog.Relations.Tests
             Assert.Throws<InvalidOperationException>(() => ((IHeaderEvaluator)db).Evaluate(uf, [], fast, slow));
             Assert.Throws<InvalidOperationException>(() => ((IHeaderEvaluator)db).Evaluate(f, [], fast, slow));
 
-            // A rule set built at the root is not run against the child's tables (it was built on another view); the
+            // The rule set built at the root is not run against the child's tables (it was built on another view); the
             // child runs its own.
-            using (var rootRules = OverUnionFind(root.Database, uf))
-            {
-                Assert.Throws<ArgumentException>(() => db.RunRuleSet(rootRules));
-                Assert.Equal(1L, root.Database.RunRuleSet(rootRules, ReportLevel.WithPlan).NumMatches("over-uf"));
-            }
+            Assert.Throws<ArgumentException>(() => db.RunRuleSet(rootRules));
 
             using (var empty = db.NewRuleSet().Build())
                 Assert.Same(RuleSetReport.Empty, db.RunRuleSet(empty));
@@ -261,14 +279,14 @@ namespace Eggnog.Relations.Tests
             Assert.Throws<InvalidOperationException>(() => db.RebuildPass(uf, [f]));
             Assert.Throws<InvalidOperationException>(() => db.Rebuild(uf, [f], store.ClockCounter));
 
-            // The root's entry points run.
-            Assert.False(store.Root.Database.RebuildPass(uf, [f]));
+            // A writable root's entry points run, in a store of its own.
+            var (rootStore, rootF) = RootSetup();
+            Assert.False(rootStore.Root.Database.RebuildPass(rootStore.UnionFindTable, [rootF]));
         }
 
         /// <summary>
         /// Every way a child mints a term id (directly, through its database, a state or a cloned state) draws from the
-        /// child's own id blocks, so its ids are local to it; root mints, shared mints and other counters are not
-        /// redirected.
+        /// child's own id blocks, so its ids are local to it; shared mints and other counters are not redirected.
         /// </summary>
         [Fact]
         public void AChildMintsTermIdsFromItsOwnBlocks()
@@ -276,6 +294,7 @@ namespace Eggnog.Relations.Tests
             var store = new Store();
             var extra = store.AddCounter();
             var root = store.Root;
+            root.Freeze();
             var child = root.CreateChild();
             var sibling = root.CreateChild();
             var ids = store.IdCounter;
@@ -294,9 +313,7 @@ namespace Eggnog.Relations.Tests
             Assert.Null(root.IdBlocks);
             Assert.Equal(4, child.IdBlocks!.Minted);
 
-            // Root mints, shared mints and other counters are not redirected.
-            var rootId = root.NewId();
-            Assert.False(child.IsLocalId(rootId));
+            // Shared mints and other counters are not redirected.
             var shared = (uint)state.IncrementSharedCounter(ids);
             Assert.False(child.IsLocalId(shared));
             Assert.Equal(0, child.Database.IncrementCounter(extra));
@@ -322,6 +339,7 @@ namespace Eggnog.Relations.Tests
             // A container over base values (holdsIds: false), which every context interns in the root's environment; one
             // that holds ids a writable child interns in its own layers.
             root.Database.Containers.RegisterType<VecContainer>(store.IdCounter, new UnionContainerMerge(store.UnionFindTable, store.ClockCounter), holdsIds: false);
+            root.Freeze();
             var child = root.CreateChild();
             Assert.Same(root.Database.Containers, child.Database.Containers);
 
@@ -361,6 +379,7 @@ namespace Eggnog.Relations.Tests
             store.Counters.IncrementBy(store.IdCounter, UnionFind.MaxId);
             Assert.Equal(UnionFind.MaxId, store.Root.NewId());
             Assert.Throws<OverflowException>(() => store.Root.NewId());
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             Assert.Throws<OverflowException>(() => child.NewId());
         }

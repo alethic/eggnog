@@ -38,12 +38,11 @@ namespace Eggnog.Relations
         /// with each content once), and at every level the container-log part
         /// (<see cref="Relations.ContainerLog.CheckInvariants"/>: an inactive log empty, a frozen one not grown) and
         /// the executor part (<see cref="ExecutorInvariants.Check"/>: views, frozen catalogs, sort order, stamps and
-        /// keys as the executor reads them). The root's rows are checked canonical where the root settles, at
-        /// <see cref="CreateChild"/> and <see cref="Freeze"/>, in DEBUG builds (<see cref="CheckRootSettled"/>):
-        /// elsewhere a raw root write may leave a stale row until the next rebuild, as in egglog. Cost: linear in the
-        /// context's overlay and journal, its parent's displacements since its creation, its ancestors' overlays,
-        /// journals and root rows (checked for the context's local ids), the root's id range at the root, and the
-        /// tables part's cost.
+        /// keys as the executor reads them). The root's rows are checked canonical where the root settles, at its
+        /// <see cref="Freeze"/>, in DEBUG builds (<see cref="CheckRootSettled"/>): elsewhere a raw root write may leave
+        /// a stale row until the next rebuild, as in egglog. Cost: linear in the context's overlay and journal, its
+        /// parent's displacements since its creation, its ancestors' overlays, journals and root rows (checked for the
+        /// context's local ids), the root's id range at the root, and the tables part's cost.
         /// </para>
         /// <para>
         /// A context that is not frozen is checked inside its thread domain, so nothing it reads changes under the
@@ -85,8 +84,8 @@ namespace Eggnog.Relations
         /// <summary>
         /// Checks that the root is settled: every id cell of every live row of every registered table is canonical in
         /// the root's view, as after <see cref="Settle"/>; throws listing the violations, each starting with
-        /// <c>root settled:</c>. The root part of the tables
-        /// check, which DEBUG builds run where the root settles (<see cref="CreateChild"/>, <see cref="Freeze"/>).
+        /// <c>root settled:</c>. The root part of the tables check, which DEBUG builds run where the root settles, at
+        /// its <see cref="Freeze"/>.
         /// </summary>
         /// <remarks>Cost: O(root rows × id columns), plus the union-find's finds.</remarks>
         /// <exception cref="InvalidOperationException">This is not the root, or a root row names a non-canonical

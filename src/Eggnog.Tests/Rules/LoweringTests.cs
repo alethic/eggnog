@@ -206,6 +206,7 @@ namespace Eggnog.Tests.Rules
         public void ALocalRuleIsDescribedAsSpecified()
         {
             var t = new ScopeTheory();
+            t.Root.Freeze();
             var outer = t.Root.CreateChild();
             var local = outer.DefineRule(t.Rules, "local", r =>
             {

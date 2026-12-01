@@ -10,17 +10,17 @@ namespace Eggnog.Relations.Tests
     /// <remarks>
     /// <para>
     /// Programs write, union, run rules once or to saturation (through the API and step by step), and create, freeze
-    /// and dispose contexts up to three below the root, ancestors changing after their children exist. Family A uses
-    /// explicit ids and no minting, compared cell for cell; family B adds terms and minting rules, compared by term
-    /// names. Odd seeds run the history family: assert-ne filters, an id-order filter (family A), actions that read a
-    /// table, and deletes and clears wherever asked, applied where the engine's retraction rule allows them (no live
-    /// descendants, and the root or a child of a frozen parent) and refused elsewhere.
+    /// and dispose contexts up to three below the root, each context frozen before its children are created, so a
+    /// child starts from the rule progress its parent froze with. Family A uses explicit ids and no minting, compared
+    /// cell for cell; family B adds terms and minting rules, compared by term names. Odd seeds run the history family:
+    /// assert-ne filters, an id-order filter (family A), actions that read a table, and deletes and clears in the
+    /// contexts written, at the root and in children of frozen contexts.
     /// </para>
     /// <para>
     /// After every write, run and rebuild the harness checks <see cref="EGraphContext.CheckInvariants"/> and the
-    /// lookup-path comparison (<see cref="LookupPaths"/>), compares the view, and checks <c>RestampedCopies == 0</c>.
-    /// <c>EGGNOG_CONTEXT_SEEDS</c>, <c>EGGNOG_CONTEXT_SOAK</c>, <c>EGGNOG_CONTEXT_SEED_BASE</c> and
-    /// <c>EGGNOG_CONTEXT_RULE_SEED</c> as in <see cref="ColorDifferential"/>.
+    /// lookup-path comparison (<see cref="LookupPaths"/>), and compares the view. <c>EGGNOG_CONTEXT_SEEDS</c>,
+    /// <c>EGGNOG_CONTEXT_SOAK</c>, <c>EGGNOG_CONTEXT_SEED_BASE</c> and <c>EGGNOG_CONTEXT_RULE_SEED</c> as in
+    /// <see cref="ColorDifferential"/>.
     /// </para>
     /// </remarks>
     public class ContextRuleDifferentialTests
@@ -53,7 +53,7 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// Guards against vacuous programs: across 40 seeds of each family, children run rules that change their views,
-        /// inherit watermarks, retract under frozen parents, see refusals, freeze and dispose.
+        /// inherit watermarks, retract under frozen parents, freeze and dispose.
         /// </summary>
         [Fact]
         public void TheProgramsExerciseTheContexts()
@@ -72,7 +72,6 @@ namespace Eggnog.Relations.Tests
             Assert.True(stats.ReferenceMatches >= 500, stats.ToString());
             Assert.True(stats.ChildRetractions >= 10, stats.ToString());
             Assert.True(stats.RootRetractions >= 5, stats.ToString());
-            Assert.True(stats.Refusals >= 10, stats.ToString());
             Assert.True(stats.Freezes >= 20, stats.ToString());
             Assert.True(stats.Disposals >= 10, stats.ToString());
         }

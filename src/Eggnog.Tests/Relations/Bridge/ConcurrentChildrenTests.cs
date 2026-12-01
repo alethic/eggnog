@@ -31,8 +31,7 @@ namespace Eggnog.Relations.Tests
         static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
 
         /// <summary>
-        /// A child of a frozen context is serial, a child of a writable context inherits its parent's heuristics (so a
-        /// grandchild under a writable child of a frozen root is serial too), and the options override both.
+        /// A child of a frozen context is serial, whatever the context's heuristics, and the options override that.
         /// </summary>
         [Fact]
         public void ChildrenTakeTheDefaultParallelism()
@@ -40,27 +39,19 @@ namespace Eggnog.Relations.Tests
             var parallel = new ParallelHeuristics(4);
             var g = new ContextGraph(parallel);
             Assert.Same(parallel, g.Root.Parallelism);
-            using (var writable = g.Root.CreateChild())
-            using (var grandchild = writable.CreateChild())
-            {
-                Assert.Same(parallel, writable.Parallelism);
-                Assert.Same(parallel, grandchild.Parallelism);
-            }
 
             g.Root.Freeze();
             var wide = new ParallelHeuristics(3);
             using var serial = g.Root.CreateChild();
             using var widened = g.Root.CreateChild(new ContextOptions { Parallelism = wide });
-            using var underSerial = serial.CreateChild();
-            using var underWide = widened.CreateChild();
             Assert.Same(ParallelHeuristics.Serial, serial.Parallelism);
-            Assert.Same(ParallelHeuristics.Serial, underSerial.Parallelism);
             Assert.Same(wide, widened.Parallelism);
-            Assert.Same(wide, underWide.Parallelism);
 
-            underWide.Dispose();
+            serial.Freeze();
             widened.Freeze();
+            using var underSerial = serial.CreateChild();
             using var underFrozen = widened.CreateChild();
+            Assert.Same(ParallelHeuristics.Serial, underSerial.Parallelism);
             Assert.Same(ParallelHeuristics.Serial, underFrozen.Parallelism);
         }
 
@@ -102,7 +93,7 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// Two threads on one thread domain throw: while one thread is inside a read of a writable child, a second
-        /// thread's write to that child, to its sibling or to their writable parent is refused, not serialized.
+        /// thread's write to that child, or its read, is refused, not serialized.
         /// </summary>
         [Fact]
         public void TwoThreadsOnOneDomainThrow()
@@ -111,8 +102,8 @@ namespace Eggnog.Relations.Tests
             var a = g.Root.FreshId();
             var b = g.Root.FreshId();
             g.Root.AddValues([(g.Edge, [a, b, g.Unit])]);
+            g.Root.Freeze();
             using var child = g.Root.CreateChild();
-            using var sibling = g.Root.CreateChild();
             using var inside = new ManualResetEventSlim();
             using var done = new ManualResetEventSlim();
 
@@ -127,9 +118,6 @@ namespace Eggnog.Relations.Tests
                 Assert.True(inside.Wait(TimeSpan.FromSeconds(60)));
                 Assert.Throws<InvalidOperationException>(() => child.FlushUpdates());
                 Assert.Throws<InvalidOperationException>(() => child.TableSize(g.Edge));
-                Assert.Throws<InvalidOperationException>(() => sibling.RunRules(g.EdgeToPath()));
-                Assert.Throws<InvalidOperationException>(() => g.Root.FlushUpdates());
-                Assert.Throws<InvalidOperationException>(() => g.Root.CreateChild());
             }
             finally
             {
@@ -139,7 +127,6 @@ namespace Eggnog.Relations.Tests
 
             Assert.True(holder.IsCompletedSuccessfully);
             Assert.False(child.IsFaulted);
-            Assert.False(sibling.IsFaulted);
             Assert.Equal(1, child.TableSize(g.Edge));
         }
 

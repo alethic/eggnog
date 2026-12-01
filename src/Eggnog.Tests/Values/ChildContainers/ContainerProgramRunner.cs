@@ -15,15 +15,15 @@ namespace Eggnog.Tests.Values
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The replay is the reference egglog has no form of for a child under a writable ancestor (decisions row 9): the
-    /// root's and the scope's ancestors' operations and its own, applied to one root in the order they ran, refused ones
-    /// too. An operation the program refused (an outcome starting with <c>E:</c>) must be refused by the replay as well:
-    /// the program writes a key twice only in an echo, whose value is the first write's in the replay, so a refusal is a
-    /// read of a missing key, a primitive without a result, or a refusal the root makes as well, and a child that refuses
-    /// a write the root accepts fails the property. A read of an ancestor is not compared, since the replay has applied
-    /// the operations of the chain below it that ran before it; its writes are, and its <see cref="ContainerProgramStep.LeafOnly"/>
-    /// operations, which ran before any scope below it in the chain existed. An exception other than a refusal, a faulted
-    /// scope, a disposal that fails, or an invariant violation is a failure on its own.
+    /// The replay is the copy egglog's push makes of the scope's chain: the root's and the scope's ancestors'
+    /// operations and its own, applied to one root in the order they ran, refused ones too. Every ancestor froze before
+    /// its first child, so its writes all ran before any scope below it in the chain existed. An operation the program
+    /// refused (an outcome starting with <c>E:</c>) must be refused by the replay as well: the program never writes a
+    /// key twice, so a refusal is a read of a missing key, a primitive without a result, or a refusal the root makes as
+    /// well, and a child that refuses a write the root accepts fails the property. A read of an ancestor is not
+    /// compared, since the replay has applied the operations of the chain below it that ran before it; its writes are.
+    /// An exception other than a refusal, a faulted scope, a disposal that fails, or an invariant violation is a
+    /// failure on its own.
     /// </para>
     /// <para>
     /// Single-threaded and deterministic: the program's scopes run serially, and every comparison is free of ids.

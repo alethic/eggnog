@@ -50,8 +50,8 @@ namespace Eggnog.Relations.Benchmarks
         /// (<see cref="ContextFootprint"/>);</item>
         /// <item><c>--executor-counts</c> prints the executor's clone, buffer and buffer-map counts for the BasicMath
         /// workload (<see cref="ExecutorCountsReport"/>);</item>
-        /// <item><c>--stale-probe &lt;iterations&gt; none|held|caughtup</c> prints what the compaction gate keeps while
-        /// the bridge math program runs (<see cref="StaleProbe"/>);</item>
+        /// <item><c>--stale-probe &lt;iterations&gt;</c> prints the tombstones and the storage of the bridge math
+        /// program's tables while it runs at the root (<see cref="StaleProbe"/>);</item>
         /// <item><c>--plan-footprint [rules...]</c> prints the bytes a freeze spends per planned rule
         /// (<see cref="PlanFootprint"/>);</item>
         /// <item><c>--allocation-probe</c> counts one case's allocated bytes, by type (<see cref="AllocationProbe"/>);</item>

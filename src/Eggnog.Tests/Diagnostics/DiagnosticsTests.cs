@@ -302,7 +302,7 @@ namespace Eggnog.Tests.Diagnostics
         /// An observer may only read: a write, a <c>Run</c>, any other call that changes a scope, and every structural
         /// call throw <see cref="InvalidOperationException"/> with the message
         /// <c>Not allowed inside a run observer</c>. <c>CreateChild</c> adds a child to the running scope's tree, so it
-        /// is refused.
+        /// is refused with that message, which comes before the refusal of a writable parent.
         /// </summary>
         [Fact]
         public void CreateChildFromARunObserverIsRefused()
@@ -314,6 +314,7 @@ namespace Eggnog.Tests.Diagnostics
                 r.When(t.Fact.Of(x));
                 r.Then(t.Seen.Of(x));
             });
+            t.Root.Freeze();
             var scope = t.Root.CreateChild();
             scope.Assume(t.Fact.Of("a"));
             Exception? refused = null;

@@ -169,20 +169,6 @@ namespace Eggnog.Relations.Tests
             child.CheckInvariants();
         }
 
-        [Fact]
-        public void FreezeNeedsAFrozenParentAndChangesNothingOtherwise()
-        {
-            var g = new ContextGraph();
-            using var child = g.Root.CreateChild();
-            var a = child.FreshId();
-            g.Assert(child, g.Mark, a);
-            Assert.Throws<InvalidOperationException>(() => child.Freeze());
-            Assert.False(child.IsFrozen);
-            Assert.False(child.IsClean);
-            child.FlushUpdates();
-            Assert.Equal([$"{a.Rep}"], ContextGraph.Keys(child, g.Mark));
-        }
-
         /// <summary>
         /// A frozen chain answers reads on any thread, and its children run concurrently, each in a domain of its own.
         /// </summary>

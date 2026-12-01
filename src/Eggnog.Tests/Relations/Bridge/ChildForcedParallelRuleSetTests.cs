@@ -18,16 +18,14 @@ namespace Eggnog.Relations.Tests
     {
 
         /// <summary>
-        /// A child of four threads whose rule sets are forced parallel runs two rules on two threads at once: each rule
-        /// matches one edge and calls a primitive that meets the other's call at a barrier and records its thread. A
-        /// child that ran the forced rule set serially would leave each call waiting out the barrier's timeout alone;
-        /// the soak of <see cref="ConcurrentChildRulesTests"/> relies on the force to create a child's layers
-        /// concurrently, and would lose that reach without failing.
+        /// A child of the frozen root given four threads, whose rule sets are forced parallel, runs two rules on two
+        /// threads at once: each rule matches one edge and calls a primitive that meets the other's call at a barrier
+        /// and records its thread. A child that ran the forced rule set serially would leave each call waiting out the
+        /// barrier's timeout alone; the soak of <see cref="ConcurrentChildRulesTests"/> relies on the force to create a
+        /// child's layers concurrently, and would lose that reach without failing.
         /// </summary>
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void AForcedChildRunsItsRulesOnTwoThreadsAtOnce(bool freezeRoot)
+        [Fact]
+        public void AForcedChildRunsItsRulesOnTwoThreadsAtOnce()
         {
             var g = new ContextGraph(new ParallelHeuristics(4));
             using var barrier = new Barrier(2);
@@ -49,11 +47,9 @@ namespace Eggnog.Relations.Tests
             }).ToArray();
 
             var (a, b) = (g.Root.FreshId(), g.Root.FreshId());
-            if (freezeRoot)
-                g.Root.Freeze();
+            g.Root.Freeze();
 
-            var options = freezeRoot ? new ContextOptions { Parallelism = new ParallelHeuristics(4) } : null;
-            using var child = g.Root.CreateChild(options);
+            using var child = g.Root.CreateChild(new ContextOptions { Parallelism = new ParallelHeuristics(4) });
             Assert.Equal(4, child.Parallelism.DegreeOfParallelism);
             child.Context.Database.ParallelRuleSetsOverride = true;
             g.Assert(child, g.Edge, a, b);

@@ -21,9 +21,9 @@ namespace Eggnog.Relations.Tests
     /// </para>
     /// <para>
     /// Family A replays with the same explicit ids and compares cell for cell; family B re-adds the terms and compares
-    /// by term names. Frozen contexts are saturated through a fresh child. Each query runs in a child of the saturated
-    /// context and of the copy. <c>EGGNOG_CONTEXT_SEEDS</c> and <c>EGGNOG_CONTEXT_SOAK</c> as in
-    /// <see cref="ColorDifferential"/>.
+    /// by term names. Frozen contexts are saturated through a fresh child. The saturated context and the copy are then
+    /// frozen, and each query runs in a child of each. <c>EGGNOG_CONTEXT_SEEDS</c> and <c>EGGNOG_CONTEXT_SOAK</c> as
+    /// in <see cref="ColorDifferential"/>.
     /// </para>
     /// </remarks>
     public class ContextRuleCopyTests

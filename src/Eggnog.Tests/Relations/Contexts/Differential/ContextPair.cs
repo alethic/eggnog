@@ -110,11 +110,6 @@ namespace Eggnog.Relations.Tests
         public bool IsFrozen => Engine.IsFrozen;
 
         /// <summary>
-        /// Gets whether the pair may be frozen: its parent is.
-        /// </summary>
-        public bool CanFreeze => IsFrozen == false && (Parent is null || Parent.IsFrozen);
-
-        /// <summary>
         /// Gets the ids the pair can name: minted in it or an ancestor.
         /// </summary>
         public List<uint> VisibleIds()
@@ -196,19 +191,10 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Retracts the row with key <paramref name="key"/> where the engine's retraction rule allows it
-        /// (<see cref="ContextFacade.CanRetract"/>), and otherwise asserts that the engine refuses without changing
-        /// anything.
+        /// Retracts the row with key <paramref name="key"/> in each.
         /// </summary>
         public void Delete(LogicalTable table, ulong[] key)
         {
-            if (Facade.CanRetract == false)
-            {
-                Note($"refused delete {table.Name}({string.Join(",", key)})");
-                Facade.AssertRetractionRefused(table, key);
-                return;
-            }
-
             Note($"delete {table.Name}({string.Join(",", key)})");
             var canonical = Facade.Delete(table, key);
             Reference.Delete(table, canonical.Select(c => (ulong)c).ToArray());
@@ -216,18 +202,10 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Clears <paramref name="table"/> where the engine's retraction rule allows it, and otherwise asserts that the
-        /// engine refuses.
+        /// Clears <paramref name="table"/> in each.
         /// </summary>
         public void Clear(LogicalTable table)
         {
-            if (Facade.CanRetract == false)
-            {
-                Note($"refused clear {table.Name}");
-                Facade.AssertRetractionRefused(table, new ulong[table.KeyCount]);
-                return;
-            }
-
             Note($"clear {table.Name}");
             Facade.Clear(table);
             Reference.Clear(table);
@@ -253,7 +231,8 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Creates a child in each.
+        /// Creates a child in each; the pair must be frozen. The reference child is a copy of the reference as it is
+        /// now.
         /// </summary>
         public ContextPair CreateChild()
         {
@@ -360,8 +339,8 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Compares the engine's lookup paths after a write: on the written context, which has caught up with its
-        /// ancestors even when its own unions await a rebuild.
+        /// Compares the engine's lookup paths on the written context after a write: every path when it is clean, and
+        /// every path but its own read API while its own unions await a rebuild.
         /// </summary>
         void AfterWrite()
         {

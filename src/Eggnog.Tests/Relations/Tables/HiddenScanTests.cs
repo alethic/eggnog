@@ -465,6 +465,7 @@ namespace Eggnog.Relations.Tests
                     store.Root.Union((uint)random.Next(1, 60), (uint)random.Next(1, 60));
 
                 store.Root.Rebuild();
+                store.Root.Freeze();
                 var child = store.Root.CreateChild();
                 for (var i = random.Next(0, 60); i > 0; i--)
                     child.Union((uint)random.Next(1, 90), (uint)random.Next(1, 90));

@@ -61,11 +61,6 @@ namespace Eggnog.Relations.Tests
         public long RootRetractions;
 
         /// <summary>
-        /// The deletes and clears the engine refused, as its retraction rule requires.
-        /// </summary>
-        public long Refusals;
-
-        /// <summary>
         /// The contexts frozen, the root's included.
         /// </summary>
         public long Freezes;
@@ -105,7 +100,6 @@ namespace Eggnog.Relations.Tests
             UnseededMatches += other.UnseededMatches;
             ChildRetractions += other.ChildRetractions;
             RootRetractions += other.RootRetractions;
-            Refusals += other.Refusals;
             Freezes += other.Freezes;
             Disposals += other.Disposals;
             Copies += other.Copies;
@@ -119,7 +113,7 @@ namespace Eggnog.Relations.Tests
             var b = new StringBuilder();
             b.Append($"{Commands} commands, {RootIterations} root and {ChildIterations} child iterations ({ChangingIterations} changing), ");
             b.Append($"{ReferenceMatches} reference matches, {InheritedRuns} inherited runs, matches {SeededMatches} seeded / {UnseededMatches} unseeded, ");
-            b.Append($"{ChildRetractions} child and {RootRetractions} root retractions, {Refusals} refusals, {Freezes} freezes, {Disposals} disposals, ");
+            b.Append($"{ChildRetractions} child and {RootRetractions} root retractions, {Freezes} freezes, {Disposals} disposals, ");
             b.Append($"{Copies} copies, {Queries} queries, {RowsCompared} rows compared");
             return b.ToString();
         }

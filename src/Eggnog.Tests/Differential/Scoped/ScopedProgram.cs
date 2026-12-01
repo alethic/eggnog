@@ -7,8 +7,8 @@ namespace Eggnog.Tests.Differential
 
     /// <summary>
     /// A random scoped program (run by <c>ScopeDifferentialTests</c> and <c>InheritanceOffEquivalenceTests</c>):
-    /// tables, global rules, queries, and a sequence of scope commands that build a tree up to four deep with frozen
-    /// prefixes, host writes into writable ancestors between child runs, and local rules.
+    /// tables, global rules, queries, and a sequence of scope commands that build a tree up to four deep, each child
+    /// under a frozen parent, with host writes and runs in the writable scopes, and local rules.
     /// </summary>
     /// <param name="Seed">The seed it was generated from.</param>
     /// <param name="Tables">The tables.</param>

@@ -207,6 +207,7 @@ namespace Eggnog.Tests.Values
             var graph = new EGraph();
             var sum = graph.DefineFunction<string, long>("sum", Sum);
             graph.Root.Assume(sum.Of("k").Is(1L));
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
 
             var e = Assert.Throws<InvalidOperationException>(() => child.Assume(sum.Of("k").Is(2L)));
@@ -217,17 +218,15 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
-        /// A child's run of a rule that writes such a function is refused before any work, whether or not the rule would
-        /// match, and the child is not faulted.
+        /// A child's run of a rule that writes such a function is refused before any work, whether or not the rule
+        /// would match, and the child is not faulted. The root runs the rule: the root of a fresh graph that runs the
+        /// commands before the child again, since the child's parent is frozen.
         /// </summary>
         [Fact]
         public void AChildCannotRunARuleThatWritesAFunctionWithAMerge()
         {
-            var graph = new EGraph();
-            var sum = graph.DefineFunction<string, long>("sum", Sum);
-            var rules = graph.DefineRuleset("rules");
-            rules.DefineRule("add one", r => r.Then(sum.Of("k").Is(1L)));
-            graph.Root.Assume(sum.Of("k").Is(1L));
+            var (graph, sum, rules) = Program();
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
 
             var e = Assert.Throws<InvalidOperationException>(() => child.Run(rules));
@@ -235,25 +234,49 @@ namespace Eggnog.Tests.Values
             Assert.Contains("Rule 'add one' writes 'sum', whose merge 'sum' is not a lattice", e.Message);
             Assert.False(child.IsFaulted);
             Assert.Equal(1L, child.Get(sum.Of("k")));
+            (graph, sum, rules) = Program();
             graph.Root.Run(rules);
             Assert.Equal(2L, graph.Root.Get(sum.Of("k")));
+
+            // The commands before the child: sum at 1, and a rule that writes it.
+            static (EGraph Graph, Function<string, long> Total, Ruleset Rules) Program()
+            {
+                var graph = new EGraph();
+                var sum = graph.DefineFunction<string, long>("sum", Sum);
+                var rules = graph.DefineRuleset("rules");
+                rules.DefineRule("add one", r => r.Then(sum.Of("k").Is(1L)));
+                graph.Root.Assume(sum.Of("k").Is(1L));
+                return (graph, sum, rules);
+            }
         }
 
+        /// <summary>
+        /// A rule local to a child may not write such a function, and one local to the root may: the root of a fresh
+        /// graph that runs the commands before the child again, since the child's parent is frozen and its local
+        /// rules fixed.
+        /// </summary>
         [Fact]
         public void ARuleLocalToAChildCannotWriteAFunctionWithAMerge()
         {
-            var graph = new EGraph();
-            var sum = graph.DefineFunction<string, long>("sum", Sum);
-            var rules = graph.DefineRuleset("rules");
+            var (graph, sum, rules) = Program();
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
 
             var e = Assert.Throws<RuleDefinitionException>(() => child.DefineRule(rules, "add one", r => r.Then(sum.Of("k").Is(1L))));
 
             Assert.Contains("a rule local to", e.Message);
             Assert.Empty(child.LocalRules);
+            (graph, sum, rules) = Program();
             graph.Root.DefineRule(rules, "add one", r => r.Then(sum.Of("k").Is(1L)));
             graph.Root.Run(rules);
             Assert.Equal(1L, graph.Root.Get(sum.Of("k")));
+
+            // The commands before the child: sum, and a ruleset.
+            static (EGraph Graph, Function<string, long> Total, Ruleset Rules) Program()
+            {
+                var graph = new EGraph();
+                return (graph, graph.DefineFunction<string, long>("sum", Sum), graph.DefineRuleset("rules"));
+            }
         }
 
         /// <summary>
@@ -274,6 +297,7 @@ namespace Eggnog.Tests.Values
             var wrapped = t.Root.Make(t.Wrap.Of(two));
             var later = t.Root.Make(t.Lit.Of(3L));
             t.Root.Assume(sum.Of(b).Is(2L), sum.Of(wrapped).Is(3L), sum.Of(one).Is(1L));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
 
             var direct = Assert.Throws<InvalidOperationException>(() => child.Union(a, b));
@@ -358,11 +382,9 @@ namespace Eggnog.Tests.Values
         /// restore them. The library writes such a function only at the root (decisions row 2).
         /// </summary>
         [Theory]
-        [InlineData("union", true)]
-        [InlineData("union", false)]
-        [InlineData("vec-union", true)]
-        [InlineData("vec-union", false)]
-        public void AChildCannotMergeAwayAClassAVectorHoldsThatItsRebuildMergesIntoARowsVector(string merge, bool frozen)
+        [InlineData("union")]
+        [InlineData("vec-union")]
+        public void AChildCannotMergeAwayAClassAVectorHoldsThatItsRebuildMergesIntoARowsVector(string merge)
         {
             var graph = new EGraph();
             graph.DefineSort<Node>("Math");
@@ -388,8 +410,7 @@ namespace Eggnog.Tests.Values
             root.Assume(k5.Of().Is(of.Of(num.Of(5L))), last2.Of().Is(of.Of(num.Of(0L))));
             var five = root.Make(num.Of(5L));
             var nc = root.Make(c.Of());
-            if (frozen)
-                root.Freeze();
+            root.Freeze();
 
             using (var child = root.CreateChild())
             {
@@ -543,10 +564,8 @@ namespace Eggnog.Tests.Values
         /// (set (sum (vec-of (X))) 2); in a push (union (A) (B)) rebuilds (k) to (vec-of (A)) and leaves
         /// (sum (vec-of (X))) at 2, and the pop restores (k).
         /// </summary>
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void AChildMergesClassesAVectorHoldsWhereARowIsKeyedByAVectorOfAnotherSort(bool frozen)
+        [Fact]
+        public void AChildMergesClassesAVectorHoldsWhereARowIsKeyedByAVectorOfAnotherSort()
         {
             var graph = new EGraph();
             graph.DefineSort<Node>("Math");
@@ -564,8 +583,7 @@ namespace Eggnog.Tests.Values
             var na = root.Make(a.Of());
             var nb = root.Make(b.Of());
             root.Assume(k.Of().Is(of.Of(b.Of())), keyed.Is(2L));
-            if (frozen)
-                root.Freeze();
+            root.Freeze();
 
             using (var child = root.CreateChild())
             {
@@ -589,10 +607,8 @@ namespace Eggnog.Tests.Values
         /// (union (A) (B)) rebuilds (k) to (vec-of (A) (A)) and (k2) to (set-of (A) (C)) and leaves the row at 2, and the
         /// pop restores them.
         /// </summary>
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void AChildMergesAClassContainersHoldWhoseRebuildsMeetNoRowOfAFunctionWithAMerge(bool frozen)
+        [Fact]
+        public void AChildMergesAClassContainersHoldWhoseRebuildsMeetNoRowOfAFunctionWithAMerge()
         {
             var graph = new EGraph();
             graph.DefineSort<Node>("Math");
@@ -610,8 +626,7 @@ namespace Eggnog.Tests.Values
             var na = root.Make(a.Of());
             var nb = root.Make(b.Of());
             root.Assume(k.Of().Is(of.Of(b.Of(), b.Of())), k2.Of().Is(set.Of(b.Of(), c.Of())), sum.Of(of.Of(a.Of())).Is(2L));
-            if (frozen)
-                root.Freeze();
+            root.Freeze();
 
             using (var child = root.CreateChild())
             {
@@ -692,13 +707,10 @@ namespace Eggnog.Tests.Values
         /// function only at the root (decisions row 2).
         /// </summary>
         [Theory]
-        [InlineData("constructor", true)]
-        [InlineData("constructor", false)]
-        [InlineData("function", true)]
-        [InlineData("function", false)]
-        [InlineData("map", true)]
-        [InlineData("map", false)]
-        public void AChildCannotMergeAwayARowsContainerThatAnotherTypeOfItsLayoutMade(string alias, bool frozen)
+        [InlineData("constructor")]
+        [InlineData("function")]
+        [InlineData("map")]
+        public void AChildCannotMergeAwayARowsContainerThatAnotherTypeOfItsLayoutMade(string alias)
         {
             var graph = new EGraph();
             graph.DefineSort<Node>("Math");
@@ -754,8 +766,7 @@ namespace Eggnog.Tests.Values
             // The other type made the row's container, and the holder's id is the smaller.
             Assert.Equal(made, named);
             Assert.True(held < named);
-            if (frozen)
-                root.Freeze();
+            root.Freeze();
 
             using (var child = root.CreateChild())
             {
@@ -786,13 +797,10 @@ namespace Eggnog.Tests.Values
         /// were. The library writes such a function only at the root (decisions row 2).
         /// </summary>
         [Theory]
-        [InlineData("vec", true)]
-        [InlineData("vec", false)]
-        [InlineData("class", true)]
-        [InlineData("class", false)]
-        [InlineData("winner", true)]
-        [InlineData("winner", false)]
-        public void AChildCannotMakeRowsOfAConstructorKeyedByMapsMeetWhereARowOfAFunctionWithAMergeNamesTheClassThatLoses(string row, bool frozen)
+        [InlineData("vec")]
+        [InlineData("class")]
+        [InlineData("winner")]
+        public void AChildCannotMakeRowsOfAConstructorKeyedByMapsMeetWhereARowOfAFunctionWithAMergeNamesTheClassThatLoses(string row)
         {
             var graph = new EGraph();
             graph.DefineSort<Node>("Math");
@@ -816,8 +824,7 @@ namespace Eggnog.Tests.Values
                 _ => f2.Of(k.Of(insert.Of(empty, num.Of(1L), 0L))).Is(7L),
             });
             var named = row == "vec" ? (TableHandle)f : f2;
-            if (frozen)
-                root.Freeze();
+            root.Freeze();
 
             using (var child = root.CreateChild())
             {
@@ -864,11 +871,9 @@ namespace Eggnog.Tests.Values
         /// The library writes such a function only at the root (decisions row 2).
         /// </summary>
         [Theory]
-        [InlineData(true, true)]
-        [InlineData(true, false)]
-        [InlineData(false, true)]
-        [InlineData(false, false)]
-        public void AChildsMergeOnlyTheReplayFindsIsRefusedWhereAVectorOfTheClassThatLosesMergesARowsVectorAway(bool holderFirst, bool frozen)
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AChildsMergeOnlyTheReplayFindsIsRefusedWhereAVectorOfTheClassThatLosesMergesARowsVectorAway(bool holderFirst)
         {
             var graph = new EGraph();
             graph.DefineSort<Node>("Math");
@@ -893,8 +898,7 @@ namespace Eggnog.Tests.Values
             else
                 root.Assume(keyed, holder);
 
-            if (frozen)
-                root.Freeze();
+            root.Freeze();
 
             using (var child = root.CreateChild())
             {
@@ -934,10 +938,8 @@ namespace Eggnog.Tests.Values
         /// engine's own verdict, the merge's unions staged directly on the engine of a new scope that the merges before it
         /// the library kept brought to the same state, so that no check of the library's stands between them. egglog
         /// accepts every one of these merges in a push; the library refuses those decisions row 2 requires and no others.
-        /// A writable root's write between the child's batches that the child's catch-up would have to rewrite a row of
-        /// such a function for faults the child at its next call, which only the engine refuses (architecture 2.3); the
-        /// program's later batches are then left out. 30 seeds, each with a frozen and a writable root, or more where
-        /// <c>EGGNOG_SEEDS</c> asks for more. At most three disagreements are reported.
+        /// The root is frozen, and the child freezes after its two batches, before the grandchild is made of it. 60
+        /// seeds, or more where <c>EGGNOG_SEEDS</c> asks for more. At most three disagreements are reported.
         /// </summary>
         [Fact]
         public void AHostMergeBelowTheRootIsRefusedExactlyWhenItsRebuildWouldWriteARowOfAFunctionWithAMerge()
@@ -946,30 +948,27 @@ namespace Eggnog.Tests.Values
             var verdicts = new HashSet<(int Kind, int Batch, bool Refused)>();
             for (var seed = 0; seed < Seeds() && failures.Count < 3; seed++)
             {
-                foreach (var frozen in new[] { true, false })
+                var program = new RootOnlyMergeProgram(seed);
+                var kept = Verdicts(program, out var fault);
+                if (fault is not null)
+                    failures.Add($"seed {seed}, {fault}; program: {program.Description}");
+
+                for (var batch = 0; batch < kept.Count; batch++)
                 {
-                    var program = new RootOnlyMergeProgram(seed, frozen);
-                    var kept = Verdicts(program, out var fault);
-                    if (fault is not null)
-                        failures.Add($"seed {seed}, {(frozen ? "frozen" : "writable")} root, {fault}; program: {program.Description}");
-
-                    for (var batch = 0; batch < kept.Count; batch++)
+                    var before = new List<int>();
+                    for (var i = 0; i < kept[batch].Count; i++)
                     {
-                        var before = new List<int>();
-                        for (var i = 0; i < kept[batch].Count; i++)
-                        {
-                            if (kept[batch][i] is not bool accepted)
-                                continue;
+                        if (kept[batch][i] is not bool accepted)
+                            continue;
 
-                            var merge = program.Batches[batch][i];
-                            var faults = EngineFaults(program.WritesBetween ? new RootOnlyMergeProgram(seed, frozen) : program, kept, batch, [.. before, i]);
-                            verdicts.Add((merge.Kind, batch, accepted == false));
-                            if (faults == accepted)
-                                failures.Add($"seed {seed}, {(frozen ? "frozen" : "writable")} root, batch {batch}, merge {i} {merge}: the library {(accepted ? "accepted" : "refused")} it, and the engine {(faults ? "faults" : "does not fault")} the scope; program: {program.Description}");
+                        var merge = program.Batches[batch][i];
+                        var faults = EngineFaults(program, kept, batch, [.. before, i]);
+                        verdicts.Add((merge.Kind, batch, accepted == false));
+                        if (faults == accepted)
+                            failures.Add($"seed {seed}, batch {batch}, merge {i} {merge}: the library {(accepted ? "accepted" : "refused")} it, and the engine {(faults ? "faults" : "does not fault")} the scope; program: {program.Description}");
 
-                            if (accepted)
-                                before.Add(i);
-                        }
+                        if (accepted)
+                            before.Add(i);
                     }
                 }
             }
@@ -1026,12 +1025,6 @@ namespace Eggnog.Tests.Values
                             }
                         });
                     }
-                    catch (InvalidOperationException e) when (batch == 1 && program.WritesBetween && kept.Count == 0 && e.Message.Contains("not a lattice merge", StringComparison.Ordinal))
-                    {
-                        // The child's catch-up with the root's writes, before the batch planned anything.
-                        Assert.True(scope.IsFaulted);
-                        break;
-                    }
                     catch (InvalidOperationException e) when (kept.Count > 0 && e.Message.Contains("not a lattice merge", StringComparison.Ordinal))
                     {
                         fault = $"batch {batch}: the library accepted merges ({string.Join(", ", kept)}) whose flush the engine refused: {e.Message}";
@@ -1052,10 +1045,10 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
-        /// Gets whether the engine faults the scope of batch <paramref name="batch"/> when its rebuild meets the unions of
-        /// <paramref name="merges"/>, staged on the scope's engine, after the batches before it, made through the library
-        /// with the merges it kept: in new scopes under the program's root, which the scopes before them left as it was,
-        /// unless the root writes between the batches, when the program is a new build.
+        /// Gets whether the engine faults the scope of batch <paramref name="batch"/> when its rebuild meets the unions
+        /// of <paramref name="merges"/>, staged on the scope's engine, after the batches before it, made through the
+        /// library with the merges it kept: in new scopes under the program's frozen root, which the scopes before them
+        /// left as it was.
         /// </summary>
         static bool EngineFaults(RootOnlyMergeProgram program, List<List<bool?>> verdicts, int batch, List<int> merges)
         {
@@ -1107,36 +1100,13 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
-        /// The number of seeds: 30, or <c>EGGNOG_SEEDS</c> where it is more, since the test's coverage of accepted and
+        /// The number of seeds: 60, or <c>EGGNOG_SEEDS</c> where it is more, since the test's coverage of accepted and
         /// refused merges needs that many programs.
         /// </summary>
         static int Seeds() =>
-            int.TryParse(Environment.GetEnvironmentVariable("EGGNOG_SEEDS"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var seeds) && seeds > 30
+            int.TryParse(Environment.GetEnvironmentVariable("EGGNOG_SEEDS"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var seeds) && seeds > 60
                 ? seeds
-                : 30;
-
-        /// <summary>
-        /// A root write keyed by a class that a live child has merged away needs the child's catch-up to rewrite the row,
-        /// which the engine refuses: the child is faulted at its next call, and the root is not.
-        /// </summary>
-        [Fact]
-        public void ARootWriteKeyedByAClassAChildMergedAwayFaultsTheChild()
-        {
-            var t = new NodeTheory();
-            var sum = t.Graph.DefineFunction<Node, long>("sum", Sum);
-            var a = t.Root.Make(t.A.Of());
-            var b = t.Root.Make(t.B.Of());
-            var child = t.Root.CreateChild();
-            child.Union(a, b);
-
-            t.Root.Assume(sum.Of(b).Is(1L));
-            var e = Assert.Throws<InvalidOperationException>(() => child.CountRows(sum));
-
-            Assert.Contains("Table sum has a merge that is not a lattice merge", e.Message);
-            Assert.True(child.IsFaulted);
-            Assert.False(t.Root.IsFaulted);
-            Assert.Equal(1L, t.Root.Get(sum.Of(b)));
-        }
+                : 60;
 
         /// <summary>
         /// A rule's union below the root that would rewrite a row of such a function depends on the data, so the run
@@ -1157,6 +1127,7 @@ namespace Eggnog.Tests.Values
                 r.When(choice.Of("k").Is(Set.Of([1L])));
                 r.Then(t.A.Of().Is(t.B.Of()));
             });
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Assume(choice.Of("k").Is(Set.Of([1L])));
 

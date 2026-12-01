@@ -275,7 +275,7 @@ scope:
 |---|---|
 | A host write (`Make`, `Assume`, `Union`, `Write`) | each new constant that is not stored inline (strings, doubles, `BigInt`s, `BigRat`s, sets, containers, registered values, and `long`s outside `[0, 2^31)`), each fact's in egglog's order, and then each new result of a computation it writes |
 | A rule's primitive, in its body or head, during a run | each new result, such as a set that `SetUnion` or `SetIntersect` computes |
-| A lattice merge, in a run or in a child's catch-up | each new merged value |
+| A lattice merge, in a run, a write or a rebuild | each new merged value |
 | `DefineRule` (local or global) and `EGraph.DefineQuery` | each new constant, when the rule or query is defined; none when the definition is refused |
 
 Reads, checks and `Until` conditions never intern (`TryEncodeExisting`); a query interns its constants when it is
@@ -392,11 +392,9 @@ root from that merge on, at the end of each fact that changes the batch's congru
 check) each time. A merge whose rebuilt containers meet none that such a row names, or meet one that keeps its smaller
 id, leaves the row as it is and is not refused. Also refused: a rule local to a child that writes one; and a run in
 which a rule that writes one would run below the root, in a child, before any work. One defined on another thread
-during a child's run takes no part in it, as a deleting rule defined during a run takes part only in the iterations
-where it may run (section 2.5). Two cases depend on the data, so only the engine refuses them, with its
+during a child's run takes no part in it. One case depends on the data, so only the engine refuses it, with its
 `InvalidOperationException`: a rule's union below the root that would rewrite one of the function's rows fails the run
-(and faults a child); and a root write or merge that a live child would have to rewrite at its catch-up, because the
-child merged away a class keying or held by the row, faults that child at its next call, and not the root.
+(and faults a child).
 
 Each kind of table has its own options, so that each offers only what applies to it. `ConstructorOptions` sets whether
 extraction skips its rows (`Unextractable`, egglog's `:unextractable`); a constructor's cost is not an option but a
@@ -491,10 +489,9 @@ rules.DefineRule("a singleton domain makes a path present", r =>
   its writes, so a row the same iteration writes stays, and a deletion is no change for saturation, as in egglog. A
   relation's fact or a constructor's term in a head writes nothing when the table already holds the row, since egglog
   makes a relation a constructor and looks the row up, so a deletion of it in the same iteration wins and a rule that
-  deletes a row and writes it back settles. A scope deletes only when the engine's retraction guard lets it (section
-  3.8): not with live descendants, which would not see the deletion, and not under a writable parent. `Run` refuses,
-  before any work, a rule that deletes where the scope may not; one defined on another thread during the run takes part
-  only in the iterations where it may run.
+  deletes a row and writes it back settles. Every writable scope may delete, as egglog's e-graph may, but below the
+  root not from a function whose merge is not a lattice (section 2.3): no deletion can hide a row from a descendant,
+  since only a frozen scope has children, and a frozen scope is never written.
 - **Heads never read tables**, but in a full rule callback (`ThenCallFull`) or a primitive of full access, a function
   value's application among them, whose rule is naive. A function's output used
   in a head must be matched in the body. This keeps every match a function of the body alone, which is what lets a
@@ -541,17 +538,16 @@ Upstream never combines the two: egglog-experimental's `repeat` always runs its 
 no scheduler steps; a `Repeat` of `RunWith` steps is this library's. `BackOffScheduler` is egglog-experimental's
 back-off scheduler (release 1.0.0, for egglog 3.0.0), without the node limit of its later versions. Each scope steps its
 own clone of the scheduler, with its own matches left and its own worklists, which are context-private tables
-(`FunctionConfig.ContextPrivate`): bookkeeping that descendants never read, that moves no `Version`, and that a scope
-may delete from where a rule may not. A child starts from what its parent held when the child was made, as egglog's
-`push` clones the e-graph with its schedulers: the matches its parent left wait in the child, as do those a failed step
-of the parent chose but did not apply (section 2.11), and the child's queries continue
-from its parent's progress (the query rules never seed a watermark from an ancestor's; the step sets the child's own).
-This is where egglog's defect 10 goes ([`history/egglog-engine-map.md`](history/egglog-engine-map.md)): egglog's clone
-and original share part of the buffers. Its defect 9 goes too: the matches offered hold classes as the scope's canonical
-members, where egglog's left matches keep the ids they were found with. As at 5e655cae, the query matches subsumed rows
-too, and a rule whose head uses no variable of its body cannot be scheduled (egglog panics; 3.0.0 fires it). A scheduler
-runs on the scope's thread under the engine-call marker, so it cannot call into a graph; one that throws faults the
-scope.
+(`FunctionConfig.ContextPrivate`): bookkeeping that descendants never read and that moves no `Version`. A child starts
+from what its parent held when the child was made, as egglog's `push` clones the e-graph with its schedulers: the
+matches its parent left wait in the child, as do those a failed step of the parent chose but did not apply (section
+2.11), and the child's queries continue from its parent's progress (the query rules never seed a watermark from an
+ancestor's; the step sets the child's own). This is where egglog's defect 10 goes
+([`history/egglog-engine-map.md`](history/egglog-engine-map.md)): egglog's clone and original share part of the buffers.
+Its defect 9 goes too: the matches offered hold classes as the scope's canonical members, where egglog's left matches
+keep the ids they were found with. As at 5e655cae, the query matches subsumed rows too, and a rule whose head uses no
+variable of its body cannot be scheduled (egglog panics; 3.0.0 fires it). A scheduler runs on the scope's thread under
+the engine-call marker, so it cannot call into a graph; one that throws faults the scope.
 
 `RunOptions` bounds a run: `IterationLimit` (iterations, a `RunWith` step counting as one), `TimeLimit` and `RowLimit`
 (rows in the scope's own layers). All three are off by default, so a `Saturate` runs until nothing changes, as egglog's
@@ -593,11 +589,8 @@ fact on its own, after the batch's earlier calls when they merged classes, so th
 keeps, and the fact then fails keeping all it staged, as egglog's command fails at its rebuild (section 2.3). Its
 primitives run once, as egglog's command evaluates them: one over the tables or over classes is planned after the flush
 of the earlier calls in the first place, and a pure one over values gives the second plan the result it gave the first.
-The same holds in a child.
-While a scope under the batch's has a `Write` batch open, the flush is refused, and so is the fact, which writes
-nothing, as any call that needs a flush then is. The unions of a fact that fails where it runs, or for a write its
-primitives made, are rebuilt with the batch, where egglog's command leaves them unrebuilt (section 2.12, item 7). A
-refusal egglog's type
+The same holds in a child. The unions of a fact that fails where it runs, or for a write its primitives made, are
+rebuilt with the batch, where egglog's command leaves them unrebuilt (section 2.12, item 7). A refusal egglog's type
 checker or the library makes, before anything runs, writes nothing. An `Assume` of several facts then stops, as egglog's
 program stops at an error, and the facts before stand; a `Write` callback may catch the failure and go on. A batch is
 planned first, reading only: it validates the facts, checks class origins, interns constants, evaluates primitives and
@@ -630,43 +623,40 @@ the scope, since it wrote nothing.
 
 ### 2.8 Scopes and local rules
 
-Scopes form a tree under `EGraph.Root`. `CreateChild(options)` makes a child that starts as a copy of its parent and
-costs in proportion to what it touches: it stores only its own writes, and reads everything else from its ancestors. A
-child sees what its ancestors write later, too; it catches up lazily at its next call.
+Scopes form a tree under `EGraph.Root`. `CreateChild(options)` makes a child of a frozen scope that starts as a copy of
+its parent and costs in proportion to what it touches: it stores only its own writes, and reads everything else from
+its ancestors, which are frozen and never change again. A writable scope has no children: `CreateChild` refuses it
+with `InvalidOperationException` before it enters it, so it stays as it was.
 
 ```
-root              empty and frozen, or a shared theory
+root              frozen: empty, or a shared theory
  +- scope#1       a schema: frozen once its facts and rules are settled
  |   +- scope#3   a query: a writable child per question, disposed after it
  |   +- scope#4   another query, on another thread: children of a frozen scope run concurrently
  +- scope#2       another schema
 ```
 
-- **Freeze.** `Freeze()` makes a scope read-only for good. Its parent must be frozen (the root has none). Freezing
+- **Freeze.** `Freeze()` makes a scope read-only for good; its parent is frozen already (the root has none). Freezing
   rebuilds the scope and, below the root, plans the rules its descendants can run on its statistics and builds the
   indexes those plans probe. Reads, queries and extractors of a frozen scope are thread-safe, and each child of a frozen
   scope is independent of its siblings, so a frozen scope is a base that many threads can query and extend at once.
-- **Freeze before creating children.** A table keeps the rows that later writes replaced until it compacts, which it
-  does when they outnumber the rows still current and number more than 16, and when its scope freezes. Compaction
-  renumbers rows, and live descendants hold the numbers of the rows they have seen, so the tables of a scope with live
-  descendants do not compact; a disposed child stays live until its own children are disposed. Once the last
-  descendant is disposed, the tables compact again at the next write that calls for it. Results never depend on it,
-  but memory and full scans do. So freeze a scope before creating children of it, and do not hold descendants of a
-  large writable scope across heavy work in it. A scope frozen with live descendants keeps its replaced rows for good,
-  and `Scope.CompactionsBlockedAtFreeze` counts the tables that kept them.
+- **Compaction.** A table keeps the rows that later writes replaced until it compacts, which it does when they
+  outnumber the rows still current and number more than 16, and always when its scope freezes, so a frozen scope keeps
+  none of them for its children to step over. Results never depend on it, but memory and full scans do.
 - **Local rules.** `Scope.DefineRule(ruleset, name, define)` defines a rule that is active only in that scope and its
   descendants, for the rulesets a schedule runs. Local rules may be added until the scope is frozen, and are freed when
   it is released. A schema can therefore carry rules compiled from its own declarations.
 - **Subsumption in scopes.** A subsumption is a sticky change of the row's subsumption cell, written in the scope that
   makes it, like any other write (decision 1 in [`engine/decisions.md`](engine/decisions.md)). A child's shadows its
   ancestors' row: the child and its descendants stop matching the row, while the ancestors and the siblings still match
-  it. An ancestor's reaches its descendants when they catch up, and a frozen scope's stays for its children.
+  it. A subsumption a scope made before it froze is part of what its children copy.
 - **Queries on frozen scopes** run in a transient child created for the call and disposed after it, so the frozen
   scope stays read-only. In a writable scope a query runs as an iteration that writes nothing.
 - **Terms that differ by case.** The library does not reason by cases; a host that needs a term that differs by case,
-  for a few if-then-else guards, builds it with children: it opens a child per distinct condition and assumes the
-  condition, runs the theory there, and extracts the then-branch's best term; it then `Make`s that term in the parent
-  inside the theory's if-then-else constructor and `Union`s it with the original term.
+  for a few if-then-else guards, builds it with children: it freezes the scope, opens a child of it per distinct
+  condition and assumes the condition, runs the theory there, and extracts the then-branch's best term; it then goes on
+  in another child of the frozen scope, where it `Make`s that term inside the theory's if-then-else constructor and
+  `Union`s it with the original term.
 
 ### 2.9 Extraction
 
@@ -691,11 +681,10 @@ Extractors over a frozen scope may run concurrently, one per thread.
 
 ### 2.10 Threading
 
-- **Thread domains.** A writable scope and every scope created under it while it is writable form one thread domain.
-  A domain is used by one thread at a time: every scope call (a batch, a run, a read, a query) holds the domain's
-  guard for its whole length, and a second thread gets `InvalidOperationException` at once instead of waiting or
-  interleaving. Freezing a scope gives each child subtree its own domain. Each child of a frozen scope has a domain of
-  its own, so siblings under a frozen scope run concurrently.
+- **Thread domains.** Each scope is a thread domain of its own. A domain is used by one thread at a time: every call of
+  a writable scope (a batch, a run, a read, a query) holds the domain's guard for its whole length, and a second thread
+  gets `InvalidOperationException` at once instead of waiting or interleaving. Only a frozen scope has children, and
+  each child has a domain of its own, so siblings under a frozen scope run concurrently.
 - **Frozen scopes** are immutable, and their reads, queries and extractors are safe from any number of threads.
 - **Parallelism inside one operation** is opt-in. `EGraphOptions.DegreeOfParallelism` sets the root's (default 1:
   serial and deterministic, extraction ties included); with more, the facts are the same but fresh ids, and so
@@ -726,10 +715,11 @@ Extractors over a frozen scope may run concurrently, one per thread.
   applies and a child takes from its parent, as egglog's `push` clones them. A failed host write keeps what its calls
   staged before the failure (section 2.7); a flush that fails before a later call of a batch fails that call, and the
   batch goes on.
-- A failure with no egglog counterpart faults the scope: a lattice merge that throws while a call catches its scope up
-  with an ancestor's writes, a scheduler that throws, and an exception the engine cannot undo in a child (section 3.8).
-  `Failure` keeps the exception, and every later call except `Dispose` throws `InvalidOperationException` with it as the
-  inner exception. A faulted root makes the graph unusable.
+- A failure with no egglog counterpart faults the scope: a scheduler that throws; below the root, a merge failure that
+  a write or run left pending when the epochs ran out in its rebuild, so that the call threw `OverflowException`
+  instead, once the scope's next read, write, run or freeze that brings it up to date reports the failure; and an
+  exception the engine cannot undo in a child (section 3.8). `Failure` keeps the exception, and every later call except
+  `Dispose` throws `InvalidOperationException` with it as the inner exception. A faulted root makes the graph unusable.
 - Refusals made before anything changes (`ArgumentException`, a write's `FactConflictException`, a definition error)
   do not fault, nor does the `FactConflictException` of a merge whose rows conflict, which comes after its rebuild.
 - A disposed scope gives back its own state, but not what it drew from the graph:
@@ -747,11 +737,11 @@ Extractors over a frozen scope may run concurrently, one per thread.
   billion epochs, shared by every scope of the graph. `EGraph.Usage` returns a `GraphUsage`: `InternedValues`,
   `IdsReserved` against `IdLimit`, `Epochs` against `EpochLimit`, and `FractionUsed`, the larger share. When either
   runs out, every call that needs one throws `OverflowException`: a write that makes a term or merges, a run whose rule
-  makes a term or that needs another iteration or pass, `CreateChild`, a freeze that must catch up, a query read
-  (`Any`, `Count` and `ForEachMatch` run the query as a rule, which takes an epoch even on a frozen scope), and any
-  other read of a writable scope that must catch up first (`Check`, `TryGet`, `AreEqual`, `CountRows` and the rest,
-  when an ancestor changed since the scope last caught up, or its own rebuild ran out before it finished). A frozen
-  scope, and a writable one with nothing to catch up, reads facts and terms without an epoch.
+  makes a term or that needs another iteration or pass, `CreateChild`, a freeze that must rebuild, a query read (`Any`,
+  `Count` and `ForEachMatch` run the query as a rule, which takes an epoch even on a frozen scope), and any other read
+  of a writable scope whose own rebuild ran out before it finished, which the read would finish first (`Check`,
+  `TryGet`, `AreEqual`, `CountRows` and the rest). A frozen scope, and a writable one whose rebuilds finished, reads
+  facts and terms without an epoch.
 - Running out is not a fault, and the scope can be disposed. A write that ran out before its merge is dropped, so the
   scope reads as before. One that ran out in the rebuild after its merge stays written, with the rebuild's finished
   passes committed, so the scope reads it without an epoch unless that rebuild left work undone. Every later call that
@@ -791,10 +781,16 @@ lists:
    `(rule ((tag x) (= y (W x))) ((union x y)))` and `(rule ((tag x)) ((set (h x) 3)))` after `(set (h (Num 4)) 2)
    (tag (Num 4)) (W (Num 4))`, the run fails in both, and `(check (= (Num 4) (W (Num 4))))` passes here, and in egglog
    only after another command's union.
+8. There is no `push` and `pop`. A child of a frozen scope starts as egglog's copy of it at a push (section 2.8), and
+   disposing the child goes back to the scope, but the frozen scope takes no more writes, where egglog's e-graph takes
+   commands again after its `pop`; and what is defined while the child lives, other than its local rules, stays in the
+   graph after it is disposed, where egglog's `pop` drops what its `push` defined. A child also refuses writes to a
+   function whose merge is not a lattice (decision 2 of [`engine/decisions.md`](engine/decisions.md)), which egglog's
+   pushed e-graph accepts.
 
-Kept by choice, and not a departure to remove: there is no `.egg` front end. Programs are written in C#, egglog's `push`
-and `pop` become child scopes, and egglog's tests are ported to the C# API, their answers checked against the egglog
-binary (the roadmap's "Closed").
+Kept by choice, and not a departure to remove: there is no `.egg` front end. Programs are written in C#, and egglog's
+tests are ported to the C# API, its `push` and `pop` programs among them (section 5.3), their answers checked against
+the egglog binary (the roadmap's "Closed").
 
 ---
 
@@ -930,14 +926,14 @@ records the versions of what the extractor read, so a stale extractor throws ins
 
 A colored context is a view of a store: its parent's view plus what was asserted in it. The root context is egglog's
 database, unchanged; a child context is a copy of its parent that stores only what differs and costs in proportion to
-what it touches.
+what it touches. Only a frozen context has children, so a child's ancestors never change once it exists.
 
 ```
 Store
   schema (every table, added at any time), union-find table, id counter, clock
   Root Context ---------- Database (egglog's), DisplacedTable
     Child Context ------- Database of its own layers, UnionFindOverlay + DisplacedJournal,
-      |                   HiddenSets over ancestor layers, cursors into its ancestors
+      |                   HiddenSets over ancestor layers
       Grandchild ...
 ```
 
@@ -975,14 +971,12 @@ rebuilds:
 - a child's constructor reads the clock before it is published.
 
 `Store.IdsReserved` and `Store.EpochsUsed` report the counters, capped at `Store.IdLimit` and `Store.EpochLimit`; the
-library's `EGraph.Usage` is built on them. A read of a writable child that must catch up (its parent changed, or its
-own rebuild stopped short) takes an epoch for the catch-up's passes; a frozen context's reads take none, and a query,
-which runs as a rule, always takes one.
+library's `EGraph.Usage` is built on them. A read of a writable child whose own rebuild stopped short takes an epoch for
+the rest of its passes; a frozen context's reads take none, and a query, which runs as a rule, always takes one.
 
 **The layered union-find.** A child's union-find is a `UnionFindOverlay`, a class table over ids that are canonical in
 its parent, with each class's member list, plus a `DisplacedJournal` of the ids that stopped being canonical in it.
-`find_child = overlay ∘ find_parent`, one hash probe per level that has merged something. When the parent's union-find
-grows, the child re-keys its overlay at its next call through one cursor into the parent's journal.
+`find_child = overlay ∘ find_parent`, one hash probe per level that has merged something.
 
 **Layered tables and hidden rows.** A child creates its layer of a table lazily, on its first write or hide of that
 table; the layer is an ordinary single-shard `SortedWritesTable`. What a context sees of a table is a `TableView`: one
@@ -1006,31 +1000,28 @@ bindings through the view of the execution state's context; the two differ only 
 runs in a transient child of it that holds no layer, and DEBUG asserts that they read alike. In DEBUG a read of a
 container of classes through the root's view also asserts while an engine call of a child whose chain holds a layer
 runs. A container's cell that its view does not resolve formats as `#17`, as a class's does. What fills a child's
-layers is what it interns ("Interning in a child" below) and its container pass, with its catch-up (decisions row 9),
-over the displacements of its own unions, whatever made them: a host write's union or constructor write, a rule's, a
+layers is what it interns ("Interning in a child" below) and its container pass (decisions row 9), over the
+displacements of its own unions, whatever made them: a host write's union or constructor write, a rule's, a
 write primitive's such as `vec-union`'s, or a merge its rebuild derives. A child's host batch reads the holders the pass
 would claim, through the same element indexes and shadow tests (`ContainerView.AddHolders`), to refuse a merge whose
 pass would rewrite a row of a function whose merge is not a lattice before anything is written (section 2.3).
 
 **Interning in a child.** A writable child interns a container of classes as egglog interns in the copy its push makes
 (`ContainerLayers.GetOrInsert`): it looks the content up through its view, and on a miss its own layer of the type, made
-on first use, probes again under the content's shard lock, mints an id from the child's id blocks and inserts it,
-recording the entry in the child's container log while the child has live descendants, so the child's rule tasks that
-race to intern one content agree on one id and only the winner mints. Rule actions and external functions reach it
-through their execution state (`ContainerEnv.GetOrInsert` redirects a child's state there, one field test at the root),
-the bridge's `EGraphContext.GetContainerValue` through the child's view, and the library's encodes through the scope's
-(`ContainerClasses.Intern`). The id is local to the child, so the layer owns it, no ancestor or sibling sees the
-container, and disposing the child drops it with its layers. The child's id blocks are reserved on the shared counter
-after it was created, so the local id is larger than every id that existed then, and a container that existed before the
-child wins any later merge with it, as in egglog's push; a container a writable ancestor makes after one of the child's
-blocks was reserved may have the larger id. When a writable ancestor later gains an equal content, the child's catch-up
-merges the two, the smaller id winning ("Catch-up" below), so the child matches a fresh root replaying the same commands
-up to the ids of what it interned. The child's container pass rebuilds what it interned as it rebuilds what it claimed.
-A frozen context interns no new container of classes, nor does a query on a frozen scope, which runs in a transient
-child but uses only what the frozen scope's view holds; a transient child keeps no layer, and in DEBUG the query asserts
-that no cell it returns is an id local to the transient. Interning is immediate and never rolled back, as in egglog. The
-bridge registers a container type from a child as from the root; registration takes the container environments' writer
-lock, so children of a frozen root, each on its own thread domain, may register at once.
+on first use, probes again under the content's shard lock, mints an id from the child's id blocks and inserts it, so the
+child's rule tasks that race to intern one content agree on one id and only the winner mints. Rule actions and external
+functions reach it through their execution state (`ContainerEnv.GetOrInsert` redirects a child's state there, one field
+test at the root), the bridge's `EGraphContext.GetContainerValue` through the child's view, and the library's encodes
+through the scope's (`ContainerClasses.Intern`). The id is local to the child, so the layer owns it, no ancestor or
+sibling sees the container, and disposing the child drops it with its layers. The child's id blocks are reserved on the
+shared counter after it was created, so the local id is larger than every id that existed then, and a container that
+existed before the child wins any later merge with it, as in egglog's push. The child's container pass rebuilds what it
+interned as it rebuilds what it claimed. A frozen context interns no new container of classes, nor does a query on a
+frozen scope, which runs in a transient child but uses only what the frozen scope's view holds; a transient child keeps
+no layer, and in DEBUG the query asserts that no cell it returns is an id local to the transient. Interning is immediate
+and never rolled back, as in egglog. The bridge registers a container type from a child as from the root; registration
+takes the container environments' writer lock, so children of a frozen root, each on its own thread domain, may register
+at once.
 
 **The container pass.** Each pass of a child's rebuild starts with its container pass (`ContainerLayers.RebuildPass`),
 egglog's `rebuild_containers` over the child's view, before its tables' pass, as egglog's rebuild loop runs containers
@@ -1038,173 +1029,65 @@ first. Its delta is the journal's rows since the container mark (`ContainerLayer
 end. For each container type that holds ids:
 
 - Phase A claims what holds one of the delta's own losers, or is one: every container that a level below lists for
-  it in its element index and that the child sees, and the ancestor containers the first pass's catch-up found the
-  child sees under an id or with an element not canonical in it. A claim shadows the id and places a copy of every
-  entry under it, read from the nearest level that owns the id, in the child's layer, merging with an equal content
-  already there (`ContainerLayers.Claim`). Every insert or rename into a layer goes through this ownership rule: an own
-  entry's id is shadowed there. An imported displacement needs no claim, since the ancestor that made it rebuilt its own
-  view.
+  it in its element index and that the child sees. A claim shadows the id and places a copy of every entry under it,
+  read from the nearest level that owns the id, in the child's layer, merging with an equal content already there
+  (`ContainerLayers.Claim`). Every insert or rename into a layer goes through this ownership rule: an own entry's id is
+  shadowed there.
 - Phase B rebuilds the layer's own environment: incrementally, over the delta's ids, what its element index lists for
   them and the claims, when egglog's test for an incremental rebuild holds (more than 1000 containers), and in full
   otherwise, serially. It runs egglog's rebuild loops, which are generic over an insert policy
   (`IContainerInsertPolicy`): the root's (`RootInsertPolicy`) is egglog's `insert_owned` and compiles to the loops
   without a policy; the child's (`LayeredInsertPolicy`) merges a rebuilt content with an equal one wherever its view
   holds it, the smaller id winning, claiming the other id when it wins, and renames an entry in place only to an id
-  the layer owns. After the rebuild it adopts the contents the catch-up found arrived under an id the child claimed.
-  Every id a pass claims is rebuilt in that pass.
+  the layer owns. Every id a pass claims is rebuilt in that pass.
 
 The unions the merges stage are merged into the union-find before the tables' pass, so that it rewrites, and hides and
-copies, the rows naming the containers merged away. Only the union-find merges then: the first pass's catch-up has
-staged copies of ancestor rows, one kept as it is beside an own row with its key, and merged after a container union
-such a copy would land under the winner while the own row, which only the tables' pass rewrites, still names the loser,
-two rows with one key that a function without a merge refuses; the tables' pass merges the copies with the
-rewrites. When the first pass's catch-up staged such copies, its container step repeats, at the pass's epoch, until a
-container pass changes nothing (`Context.RebuildContainerLayers`): the ancestor content the copies name was made against
-the ancestor's union-find, and a nested container of it, a vector of vectors or a set of pairs, rebuilds equal to one
-the child holds only in the container pass after the one that merges its inner container, whose loser that pass's
-delta brings; one container pass would leave the outer ids apart while the tables' pass met the copy with the own row.
-Every other pass runs one container pass, as egglog's rebuild loop does at the root, so a child whose own unions
-collapse rows before the nested containers they name are equal refuses them as egglog does, except in a first pass
-that repeats. The ids of the containers the pass changed in place, with the Dirty ids of the
-unsettled ancestors' container logs that no level up to the child shadows, are closed upward over the view, egglog's
-`expand_dirty_id_closure`: the containers of the child's layers that hold a dirty id are dirty, and, from an id the pass
-found, so are the containers below that the child sees and that hold one, which are re-stamped but not claimed. The
-child's own rows naming a dirty id are re-stamped; the visible ancestor rows naming one the pass found are hidden and
-copied with the pass's epoch (`HideReason.Refreshed`), so the child's semi-naive evaluation sees their new meaning;
-and, while the child has live descendants, the ids it found join its container log's Dirty stream. The child keeps the
-contents it rebuilt, and no ancestor sees them, so egglog's pop holds. A child is clean only once its container pass has
-consumed its journal and its catch-up has handled what the pre-loop scan kept. Cost: nothing without a registered type
-that holds ids, or without a displacement since the last pass, an inherited Dirty id or work the catch-up queued;
-otherwise O(own losers × depth × types) element-index probes, plus O(size) per revisited container, or the layer's size
-for a full rebuild, plus the closure's index fan-out and the rows re-stamped.
+copies, the rows naming the containers merged away; only the union-find merges then. Each pass runs one container pass,
+as egglog's rebuild loop does at the root, so a child whose own unions collapse rows before the nested containers they
+name are equal refuses them as egglog does. The ids of the containers the pass changed in place are closed upward over
+the view, egglog's `expand_dirty_id_closure`: the containers of the child's layers that hold a dirty id are dirty, and,
+from an id the pass found, so are the containers below that the child sees and that hold one, which are re-stamped but
+not claimed. The child's own rows naming a dirty id are re-stamped; the visible ancestor rows naming one the pass found
+are hidden and copied with the pass's epoch (`HideReason.Refreshed`), so the child's semi-naive evaluation sees their
+new meaning. The child keeps the contents it rebuilt, and no ancestor sees them, so egglog's pop holds. A child is
+clean only once its container pass has consumed its journal. Cost: nothing without a registered type that holds ids,
+or without a displacement since the last pass; otherwise O(own losers × depth × types) element-index probes, plus
+O(size) per revisited container, or the layer's size for a full rebuild, plus the closure's index fan-out and the rows
+re-stamped.
 
 A container type may be registered, or a type of values made to hold ids, while the root is frozen and its children
 run on other threads, as egglog declares a container sort inside a `(push)`: that changes a definition, not the
 root's state, so it takes no domain. The root's container environments publish a new type copy-on-write, and the flag
-of one that comes to hold ids with a volatile write after giving it the root's container log, under a writer lock
-(`ContainerValues.RegisterType`). A child's container pass, pre-loop scan and catch-up look the types up on each
-pass, and its layers make a type's layer on first use whatever its id, so such a type joins every live child's passes
-from their next one. It holds no container of classes itself, since a frozen root interns none: what children interned
-into it holds values only, the containers of classes they make live in their own layers, and a frozen root's container
-log never grows.
+of one that comes to hold ids with a volatile write, under a writer lock (`ContainerValues.RegisterType`). A child's
+container pass looks the types up on each pass, and its layers make a type's layer on first use whatever its id, so
+such a type joins every live child's passes from their next one. It holds no container of classes itself, since a
+frozen root interns none: what children interned into it holds values only, and the containers of classes they make
+live in their own layers.
 
-**Container logs.** Each level has a container log (`ContainerLog`): the store's for the root, owned by its
-container environments, and each child's in its container layers. A log records only while its level has live
-descendants: creating a child activates the log of every ancestor that is not frozen before the child takes its
-cursors, so they start at the end, and disposing the last descendant of a level clears and deactivates that level's
-log. Its Added stream records every container of classes that appears in the level's environments, interned, reinserted
-by a rebuild or renamed, as (type, id, content hash). Each environment buffers its entries per hash-cons shard under
-the shard lock the recording path already holds, so interning and the parallel rebuild take no second lock, and sets
-a pending flag; a reader drains the buffers into the stream before it reads. Its Dirty stream records the ids the
-level's container rebuild changed in place: the root's, or a child's container pass, closed over its view. Each child
-keeps, in its cursor into every unsettled ancestor, a position in both streams. The first pass of its rebuild closes
-the Dirty ids its view sees over its own layers and re-stamps its own rows that name one; a child is not clean while an
-unsettled ancestor's Dirty stream lies past its cursor, since a level's catch-up may rebuild a container in place
-without a displacement or a row change. Before the rebuild's loop, the pre-loop scan reads the Added entries that
-appeared at every unsettled ancestor since the child's cursor and keeps those that concern the child for the catch-up
-("Catch-up" below). A child with a displacement or a container layer is not clean while such containers wait unread, nor
-while the scan keeps entries for the catch-up. A frozen level records nothing: it interns no container of classes and
-never rebuilds. A root without descendants pays one test of its log's active flag where a container of
-classes appears. A log keeps its entries until that clear, even once every live cursor has passed them: while a level
-has live descendants, its log grows by one 16-byte entry per container of classes that appears at the level and one id
-per container its rebuild changes in place.
+**Rebuild.** `Context.Rebuild` is the one rebuild loop at every level: egglog's passes at the root; in a child, per
+pass the container pass and the merge of its unions, the hide-and-copy of ancestor rows that name its new losers or a
+container its container pass changed in place, the rewrite of its own rows, and the merge, which folds rows that come
+to share a key in the order egglog's table after a push holds them (section 2.3). Before the root is shared, at its
+freeze, it settles: the rows written since its last rebuild are canonicalized.
 
-**Catch-up.** A writable ancestor may keep writing after its children exist. Each child keeps cursors into its
-ancestors' layers and journals, and at its next call (a write, a run, a read) catches up: it re-keys its union-find,
-absorbs the ancestor rows appended since its cursors that mention its own losers, catches up with the containers of
-classes its ancestors gained, and then rebuilds its own rows. `Context.Rebuild` is the one rebuild loop at every level:
-egglog's passes at the root; in a child, the catch-up in the first pass, then per pass the container pass and the merge
-of its unions, the hide-and-copy of ancestor rows that name its new losers or a container its container pass changed
-in place, the rewrite of its own rows, and the merge, which folds rows that come to share a key in the order egglog's
-table after a push holds them (section 2.3). Before the root is first shared (a child created from it, or a
-freeze), it settles: the rows written since its last rebuild are canonicalized.
+**Freeze and thread domains.** `Freeze` requires a frozen parent (or none), and only a frozen context has children:
+`CreateChild` refuses one that is not before it enters, rebuilds or settles it, so the context stays as it was. Freezing
+rebuilds, compacts, builds rebuild and plan indexes, seals staging, compresses or flattens the union-find, builds every
+view, and publishes. Each context is a thread domain of its own (`ThreadAffinityGuard`). A second thread entering a
+domain is refused rather than made to wait. Children of frozen contexts run side by side, each on the thread its caller
+drives it from (section 3.9). A chain may be any depth, as egglog's stack of pushes may: a `LayeredSubset` keeps a
+64-bit mask of its nonempty layers below 64 and finds deeper ones by their per-layer entries, and a frame's dense
+refinement of a layer past 255, which its entry's layer byte does not hold, is a node the frame owns. Every walk over
+the levels of a chain (a rebuild, a clean test, a view build, a release) is a loop rather than a recursion, so depth
+costs no stack. A child's clean test stops at its parent, which is frozen, and a level's view is built in O(d) plus the
+levels that hide rows of the table. Building a chain of n levels costs O(n²) in all, the per-ancestor gate entries of
+each new child, where egglog's push copies the e-graph.
 
-The containers of classes come in two steps. Before the loop, the pre-loop scan (`ContainerLayers.ScanAdds`) drains
-every unsettled ancestor log with something new; a child with neither a displacement nor a container layer moves its
-cursors to the end unread, since only a later displacement of its own can make such a container concern it, and that
-displacement's pass finds the container through the element indexes. Otherwise the scan sorts the entries by ancestor,
-type, id and content hash, classifies each (`ContainerCatchUpClass`), consumes those that do not concern the child,
-keeps the others, and commits its cursors. It stages nothing and changes no view, so it may run inside a callback, and a
-child that no new container concerns stays clean and takes no epoch. Then the first pass's catch-up
-(`ContainerLayers.CatchUp`) classifies the kept entries again, against the caught-up union-find. The ancestors' Dirty
-ids need no classifying: a level that rebuilds a container in place under the id it keeps records the new content in an
-Added entry too.
-
-- An entry under an id that a level strictly between the ancestor and the child shadows is left to that level, which
-  catches up with it itself and logs what it does, which the child reads from that level's log.
-- An entry the child sees whose id or one of whose elements is not canonical in the child is claimed in the pass's
-  phase A, so that phase B rebuilds the copy.
-- An entry the child sees, canonical, whose content the child's layer holds under another id, claimed or interned by
-  the child, is a collision, settled at once: the two ids merge, the smaller winning, as in egglog's one hash-cons, and
-  when the ancestor's id wins the layer's entry is taken out, since the child sees the content there, while when the
-  layer's wins the child claims the ancestor's id, whose placement merges into it. The unions merge into the union-find
-  before the pass, and the rows naming the losing id are rewritten by the tables' pass. A level strictly between the
-  ancestor and the child that holds the content under a third id settled the same collision in its own catch-up, which
-  runs first, as every writable level up to the parent rebuilds before the child: the child then imports that level's
-  union, or finds the ancestor's entry hidden above.
-- An entry under an id the child claimed is content the ancestor put on that id, which the child's shadow hides. When a
-  displacement the child imports in this catch-up is that id in the parent, and the child does not shadow the displaced
-  id, content arrived under the id, renamed or reinserted there after the displaced id lost to it, and the child adopts
-  it: phase B rebuilds it against the child's union-find and inserts it under the id's canonical id, merging with an
-  equal content the view holds. A level in between that shadows the displaced id holds no copy of its content under the
-  id, since it would have claimed the id to put one there, and the entry would be hidden above: it merged the id into
-  that of an equal content, so that no displacement is the id in the parent, or dropped its copy, the same content
-  being visible under the id below it, which then only the adoption keeps in the child's view. When the child shadows
-  the displaced id, as it does every container id it displaced itself, its own copy of the content follows the
-  displacement onto the id, and the ancestor's version is left alone; so is an entry the ancestor rebuilt in place under
-  the id, a content the child copied, which the child's copy stands for. For containers whose rebuild does not depend on
-  the order of their unions, adopting either would give the same view.
-- Any other entry is consumed.
-
-For containers whose rebuild does not depend on the order of the unions, the result is what a fresh root replaying the
-same commands in the same order holds, up to the ids of what the child interned, which egglog cannot be asked, since it
-has no writable parent under a live push. But a child and a writable ancestor that both write one key of a function
-without a merge, with a value whose constructor term neither saw the other make, a class or a container of classes
-that holds one, each make a class for the term, and the child's catch-up compares its row with the copy of the
-ancestor's in the pass in which congruence on the two terms' rows makes the classes one: the assert-equal merge
-refuses them and faults the child, where the replay, whose second write finds the first's class, holds one row. A
-value that makes no new term merges (decisions row 9).
-A map whose keys collapse depends on that order, and so does a container that holds one, and each copy follows the
-history of the level that holds it: the child's for a copy it claimed, the ancestor's for one it sees there. So for such
-a map a child may depart from the replay (decisions row 9): a content the ancestor rebuilds in place under an id the
-child claimed, or a copy an intermediate level claims later, may end elsewhere; when content arrives under a claimed id
-in the catch-up that brings such a rebuild, both are adopted, and the id holds the two; when the child claims an id
-after the ancestor merged into it another id the child had claimed, the claim copies the ancestor's version of that id's
-content beside the child's own; and the child imports the merges of container ids that the ancestor's rebuilds derive
-from its own history, so it may equate ids, and hold two contents under one, where the replay keeps them apart. An
-Added entry stands for every content under its id with its content hash, usually one, though two contents that share an
-id after a rename may share the hash too. Cost: nothing when no log moved; per new entry a shadow test per level above
-its ancestor, one probe sequence there, and per content a rebuild and one probe of the child's layer; and, when an
-entry is to be adopted, one find in the parent per displacement imported and a shadow test for each one that is the
-entry's id in the parent.
-
-**Freeze and thread domains.** `Freeze` requires a frozen parent (or none). It rebuilds, compacts, builds rebuild and
-plan indexes, seals staging, compresses or flattens the union-find, builds every view, and publishes. A context that is
-not frozen shares one thread domain (`ThreadAffinityGuard`) with the descendants created under it; each child of a
-frozen context gets its own. A second thread entering a domain is refused rather than made to wait. Children of frozen
-contexts run side by side, each on the thread its caller drives it from (section 3.9). A chain may be any depth, as
-egglog's stack of pushes may: a `LayeredSubset` keeps a 64-bit mask of its nonempty layers below 64 and finds deeper
-ones by their per-layer entries, and a frame's dense refinement of a layer past 255, which its entry's layer byte does
-not hold, is a node the frame owns. Every walk over the levels of a chain (a rebuild, a clean test, a catch-up, a view
-build, a freeze's new domain, a release) is a loop rather than a recursion, so depth costs no stack. A child keeps a
-cursor into each unsettled ancestor, and a clean test that reads them goes by the store's `ChangeClock`, which every
-change of a level with live descendants moves (its change stamp, an entry of its container log): while the clock has not
-moved since a level last found itself current, the level needs no ancestor read. A catch-up walks the chain root first
-and rebuilds each level once. So testing or catching up a chain that nothing changed costs O(d) at depth d, and after a
-change each level reads its d cursors once; a level's view is built in O(d) plus the levels that hide rows of the table.
-Building a chain of n levels costs O(n²) in all, the per-ancestor cursors and gates of each new child, where egglog's
-push copies the e-graph.
-
-**Compaction under live descendants.** A table compacts on egglog's trigger (more tombstones than half its physical
-rows, and more than 16), and at freeze whenever it has a tombstone. Compaction renumbers rows and starts a new
-generation, while every live descendant holds cursors and hidden sets over its ancestors' row ids of the current
-generation, which `ContextTables.CheckGenerations` and the invariant checker verify. So a table does not compact while
-its gate has live descendants: the owner's `DescendantGate` for a child's layer, the store root's for a shared root
-table; context-private tables are never gated. `SortedWritesTable.CompactionsBlocked` counts the skips. The gate opens
-when the last descendant is disposed, and the next merge that meets the trigger compacts. A frozen table never changes
-again, so a context frozen with live descendants keeps the tombstones of every gated table that had one;
-`Database.Freeze` counts those tables, which the context reports (`Context.CompactionsBlockedAtFreeze`) and the library
-surfaces as `Scope.CompactionsBlockedAtFreeze`.
+**Compaction.** A table compacts on egglog's trigger (more tombstones than half its physical rows, and more than 16),
+and at freeze whenever it has a tombstone. Compaction renumbers rows and starts a new generation, while every live
+descendant holds hidden sets over its ancestors' row ids of the current generation, which the invariant checker
+verifies. Only a frozen context has descendants, and a frozen table never compacts again, so no compaction renumbers the
+rows a live descendant names.
 
 **Queries in a child.** A rule set snapshots the views of the tables it reads when it is built (`ViewSnapshot`), and
 the search reads only that snapshot. An atom's rows are a `LayeredSubset` over the layers of its view; each prober has
@@ -1223,12 +1106,11 @@ which the tests check, except after a deletion, in the child or in an ancestor b
 inheriting rule, as egglog's semi-naive rules after `push`, does not derive again what the deletion removed, while a
 rule that matches in full there (a naive rule, or one that subsumes and so cannot inherit) may.
 
-**Retraction.** The engine supports deletion under strict rules ("Deletion across contexts" in
-[`engine/decisions.md`](engine/decisions.md)): a context with live descendants may not retract rows, and a child may
-delete its own rows and hide visible ancestor rows. A merge that is not a lattice merge may be used only at the root.
-The library's deletion (section 2.5) is the engine's, and the library refuses before any work what the guard would
-refuse. Subsumption is not a retraction: a sticky value change of the row's subsumption cell, merged like an output
-(decision 1).
+**Retraction.** The engine supports deletion in every context that can be written ("Deletion across contexts" in
+[`engine/decisions.md`](engine/decisions.md)): such a context has no live descendant, which would not see the deletion,
+and a child deletes its own rows and hides visible ancestor rows. A merge that is not a lattice merge may be used only
+at the root. The library's deletion (section 2.5) is the engine's. Subsumption is not a retraction: a sticky value
+change of the row's subsumption cell, merged like an output (decision 1).
 
 **What the root pays.** A few per-call, per-batch, per-probe and per-refinement branches, freeze-time and child-creation
 work (each child, a query's transient child included, also allocates its empty container layers, one small object), one
@@ -1274,7 +1156,7 @@ Scope.Run(schedule)                     enters the scope's ScopeGuard for the wh
   ScheduleExecutor                      walks the schedule; checks limits and cancellation
     for each Run(rulesets) node:
       rules active in the scope         global rules of the rulesets + local rules of the scope and its ancestors
-      EGraphContext.RunRules            catch-up, then one iteration:
+      EGraphContext.RunRules            one iteration:
         RuleSetBuilder / QueryPlanner     plan each variant (once per rule), snapshot the views
         Database.RunRuleSet               join and run actions, staging writes
         Database.MergeAll                 merge in stratum order
@@ -1283,7 +1165,7 @@ Scope.Run(schedule)                     enters the scope's ScopeGuard for the wh
 ```
 
 A host write takes the same guard, plans its batch in `HostBatch`, stages it on the context and flushes; a read takes
-the guard (on a writable scope), makes sure the scope is caught up, and reads the context's view.
+the guard (on a writable scope), makes sure the scope's rebuild is finished, and reads the context's view.
 
 ---
 
@@ -1326,12 +1208,11 @@ harnesses shrink it first), and each family's seed count can be raised with an e
 |---|---|---|
 | Database (`Relations/Differential`) | random tables, merges, unions, rebuilds, rule sets, clones, layered semi-naive steps | a reference model of tables, union-find and joins |
 | Bridge (`Relations/BridgeDifferential`) | random bridge programs, egglog test programs rewritten by hand, programs that panic | three ways: semi-naive bridge, naive bridge, and a naive reference oracle |
-| Contexts (`Relations/Contexts`) | random storage programs over context trees (writes, unions, retractions, rebuilds, freeze, dispose, ancestors writing after children exist) | a reference context that replays every assertion of the chain into a naive e-graph; a reference union-find context |
-| Containers in contexts (`Relations/Contexts`) | random vectors and sets of classes and of containers, with rows naming them, at a root; batches of row writes and unions in a child and a grandchild | a fresh root replaying the batches, the copy egglog's push makes, exactly: every id's class, every container by id and by content, the containers the view holds (each content once), every row; and a naive partition closed under congruence of the containers and of a constructor |
-| Containers under writing ancestors (`Relations/Contexts`) | the same worlds, with a writable root, or a writable parent of a frozen root, that interns containers (the root), unions classes and container ids and writes rows while a child and a grandchild live, interleaved with their own unions and writes, some left waiting for their container pass while the ancestor writes; and small worlds, a few classes and containers of one or two elements, whose ancestor also repeats its descendants' unions, checked after every step that is not deferred | for each descendant, a fresh root replaying the steps it sees in order, exactly, several contents under one id where a rename put them there; and the naive partition |
-| Rules in contexts (`Relations/Colors`) | random rule programs over context trees | an operational reference of rules in contexts, in lockstep; the *context = copy* property (a context's saturated view equals a fresh root that replays the chain's writes); seeded against unseeded watermarks |
+| Contexts (`Relations/Contexts`) | random storage programs over context trees (writes, unions, retractions, rebuilds, freeze, dispose), every child created under a frozen context, so only leaves are written | a reference context that copies its parent's chain as it was at its creation, as egglog's push copies the e-graph, and replays it and then its own assertions into a naive e-graph; a reference union-find context that copies its parent's ids and unions at its creation |
+| Containers in contexts (`Relations/Contexts`) | random vectors and sets of classes and of containers, with rows naming them, at a root; batches of row writes and unions in a child of the frozen root, and in a grandchild under the child, frozen in turn | a fresh root replaying the batches, the copy egglog's push makes, exactly: every id's class, every container by id and by content, the containers the view holds (each content once), every row; and a naive partition closed under congruence of the containers and of a constructor |
+| Rules in contexts (`Relations/Colors`) | random rule programs over context trees, every child created under a frozen context | an operational reference of rules in contexts, in lockstep; the *context = copy* property (a context's saturated view equals a fresh root that replays the chain's writes); seeded against unseeded watermarks |
 | Rule layer (`Differential`) | random rule-layer programs with host writes, runs and queries | three ways: semi-naive, naive twins, and a reference interpreter |
-| Scopes (`Differential`) | random scope trees with frozen prefixes, host writes into writable ancestors, local rules and queries | the same program's literal encoding at one root, with contexts as data |
+| Scopes (`Differential`) | random scope trees, every child created under a frozen scope, with host writes and runs in the writable scopes, local rules and queries | the same program's literal encoding at one root, with contexts as data |
 | Case rules (`Differential`) | random discriminated schemas of the predicate test fixture and queries over them | a model-based oracle: what `PredicateTheory`'s case rules derive holds in every model of the program |
 
 Inheritance and parallelism have their own equivalence tests: watermark inheritance on and off must give equal views
@@ -1344,8 +1225,19 @@ counts and thread counts.
 
 ### 5.3 Conformance programs
 
-- egglog's test and web-demo programs that use `push` and `pop`, translated by hand into programs over child contexts,
-  must give egglog's answers. There is no `.egg` reader; the translations are C#.
+- egglog's test and web-demo programs that use `push` and `pop`, translated by hand into bridge programs, must give
+  egglog's answers. A translation runs every command at one writable root and records it in a log: a `push` marks the
+  log, and a `pop` replays the log up to the mark into a fresh e-graph, the copy egglog's `push` saved, so ids rewind
+  and what the push defined is gone, while interned base values stay, as egglog's copies share them. The replay is
+  exact because the e-graph runs serially. `bdd.egg`'s push block runs instead in a child of the frozen root, as
+  egglog runs it in the e-graph its `push` copied, and its `pop` disposes the child; it is also compared with the same
+  commands run at a fresh root. There is no `.egg` reader; the translations are C#.
+- egglog's programs and probes that use `push` and `pop`, ported by hand to the library, freeze the scope a push copies
+  and run the push's commands in a child of it, as egglog runs them in the e-graph its `push` copied. After the `pop`,
+  checks of what the `pop` restores read the frozen scope, and a later `push` is another child of it. From the first
+  write or run after the `pop`, the commands, and the checks after them, run at the root of a fresh graph that runs the
+  commands before the `push` again: the e-graph egglog's `pop` restores. A port of a push block that nothing follows in
+  the port may run the block at a fresh root, without the `push`.
 
 ### 5.4 Invariant checkers
 

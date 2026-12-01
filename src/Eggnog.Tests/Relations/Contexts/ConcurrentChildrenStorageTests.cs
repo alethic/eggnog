@@ -12,10 +12,9 @@ namespace Eggnog.Relations.Tests
     /// <summary>
     /// Contexts driven concurrently, each by a task of its own as a host drives them. Children of a frozen root: 16
     /// children, each with its own thread domain, run random programs 8 at a time (grandchildren and freezes included),
-    /// and each agrees with the reference afterwards; the frozen root is untouched. Grandchildren of frozen children,
-    /// created, driven and disposed concurrently on their shared frozen parents. And the subtrees of a context frozen
-    /// under them, which get thread domains of their own. <see cref="Soak"/> runs all three over fresh seeds, child
-    /// counts and numbers of tasks at a time.
+    /// and each agrees with the reference afterwards; the frozen root is untouched. And grandchildren of frozen
+    /// children, created, driven and disposed concurrently on their shared frozen parents. <see cref="Soak"/> runs both
+    /// over fresh seeds, child counts and numbers of tasks at a time.
     /// </summary>
     public class ConcurrentChildrenStorageTests
     {
@@ -55,24 +54,9 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Freezing a context with live children gives each child subtree its own thread domain; the subtrees then
-        /// catch up with the frozen context and run concurrently, and every context of them agrees with the reference.
-        /// </summary>
-        [Theory]
-        [InlineData(11)]
-        [InlineData(12)]
-        [InlineData(13)]
-        [InlineData(14)]
-        public void SubtreesOfAContextFrozenUnderThemRunConcurrently(int seed)
-        {
-            SubtreesOfAContextFrozenUnderThem(seed, 200, 8);
-        }
-
-        /// <summary>
-        /// The soak (<see cref="ConcurrentSoak"/>, <c>EGGNOG_CONCURRENT_SOAK</c>): each seed picks one of the three
+        /// The soak (<see cref="ConcurrentSoak"/>, <c>EGGNOG_CONCURRENT_SOAK</c>): each seed picks one of the two
         /// scenarios and draws its shape: 2 to 32 children of a frozen root; or 1 to 8 frozen children under 2 to 64
-        /// concurrent tasks of grandchildren; or 40 to 400 steps of a writable tree before its root freezes under its
-        /// subtrees. Each runs 2 to 8 tasks at a time.
+        /// concurrent tasks of grandchildren. Each runs 2 to 8 tasks at a time.
         /// </summary>
         [Fact]
         public void Soak()
@@ -80,21 +64,17 @@ namespace Eggnog.Relations.Tests
             ConcurrentSoak.Run(output, nameof(ConcurrentChildrenStorageTests), seed =>
             {
                 var random = new Random(seed);
-                var scenario = random.Next(3);
+                var scenario = random.Next(2);
                 var threads = random.Next(2, 9);
-                switch (scenario)
+                if (scenario == 0)
                 {
-                    case 0:
-                        var children = random.Next(2, 33);
-                        return ($"{children} children of a frozen root, {threads} at a time", () => ChildrenOfAFrozenRoot(seed, unchecked(seed * 1000), children, threads));
-                    case 1:
-                        var parents = random.Next(1, 9);
-                        var tasks = random.Next(2, 65);
-                        return ($"{tasks} tasks of grandchildren under {parents} frozen children, {threads} at a time", () => GrandchildrenOfFrozenChildren(seed, parents, tasks, threads));
-                    default:
-                        var steps = random.Next(40, 401);
-                        return ($"subtrees of a root frozen after {steps} steps, {threads} at a time", () => SubtreesOfAContextFrozenUnderThem(seed, steps, threads));
+                    var children = random.Next(2, 33);
+                    return ($"{children} children of a frozen root, {threads} at a time", () => ChildrenOfAFrozenRoot(seed, unchecked(seed * 1000), children, threads));
                 }
+
+                var parents = random.Next(1, 9);
+                var tasks = random.Next(2, 65);
+                return ($"{tasks} tasks of grandchildren under {parents} frozen children, {threads} at a time", () => GrandchildrenOfFrozenChildren(seed, parents, tasks, threads));
             });
         }
 
@@ -134,11 +114,10 @@ namespace Eggnog.Relations.Tests
                     lives[i] = own;
                     for (var step = 0; step < 150; step++)
                     {
-                        var writable = own.Where(p => p.IsFrozen == false).ToList();
-                        if (writable.Count == 0)
+                        if (ContextDifferentialTests.PickWritable(random, own) is not { } pair)
                             break;
 
-                        ContextDifferentialTests.Step(random, writable[random.Next(writable.Count)], own, allowChildren: true, retractions: true);
+                        ContextDifferentialTests.Step(random, pair, own, allowChildren: true, retractions: true);
                     }
                 });
 
@@ -199,11 +178,10 @@ namespace Eggnog.Relations.Tests
                     var own = new List<ContextPair> { grandchild };
                     for (var step = 0; step < 80; step++)
                     {
-                        var writable = own.Where(p => p.IsFrozen == false).ToList();
-                        if (writable.Count == 0)
+                        if (ContextDifferentialTests.PickWritable(random, own) is not { } pair)
                             break;
 
-                        ContextDifferentialTests.Step(random, writable[random.Next(writable.Count)], own, allowChildren: true, retractions: true);
+                        ContextDifferentialTests.Step(random, pair, own, allowChildren: true, retractions: true);
                     }
 
                     foreach (var pair in own)
@@ -221,60 +199,6 @@ namespace Eggnog.Relations.Tests
 
             foreach (var child in children)
                 child.Check();
-        }
-
-        /// <summary>
-        /// Builds a tree up to two deep under a writable root, which keeps changing after its children exist, by
-        /// <paramref name="steps"/> random steps; freezes the root; then drives each child subtree by its own program on
-        /// a task of its own, at most <paramref name="threads"/> at a time, and checks every live context of it against
-        /// the reference.
-        /// </summary>
-        /// <param name="seed">The seed of every program.</param>
-        /// <param name="steps">The number of steps before the root freezes.</param>
-        /// <param name="threads">The most tasks that drive the subtrees at once.</param>
-        static void SubtreesOfAContextFrozenUnderThem(int seed, int steps, int threads)
-        {
-            var random = new Random(seed);
-            var root = ContextPair.Root();
-            var live = new List<ContextPair> { root };
-
-            // Children two deep under a writable root, which keeps changing after they exist.
-            for (var step = 0; step < steps; step++)
-            {
-                var writable = live.Where(p => p.IsFrozen == false).ToList();
-                var pair = writable[random.Next(writable.Count)];
-                ContextDifferentialTests.Step(random, pair, live, allowChildren: true, retractions: false);
-            }
-
-            root.Freeze();
-            var subtrees = root.Children.ToArray();
-            var failures = HostTasks.Run(subtrees.Length, threads, i =>
-            {
-                var local = new Random(unchecked(seed * 100 + i));
-                var own = new List<ContextPair>();
-                void Collect(ContextPair p)
-                {
-                    own.Add(p);
-                    foreach (var c in p.Children)
-                        Collect(c);
-                }
-
-                Collect(subtrees[i]);
-                for (var step = 0; step < 150; step++)
-                {
-                    var writable = own.Where(p => p.IsFrozen == false && p.Engine.IsDisposed == false).ToList();
-                    if (writable.Count == 0)
-                        break;
-
-                    ContextDifferentialTests.Step(local, writable[local.Next(writable.Count)], own, allowChildren: true, retractions: true);
-                }
-
-                foreach (var p in own.Where(p => p.Engine.IsDisposed == false))
-                    p.Check();
-            });
-
-            if (failures.Length > 0)
-                throw new Xunit.Sdk.XunitException($"{failures.Length} subtree(s) failed; first: {failures[0]}{Environment.NewLine}{root.Program.Trace}");
         }
 
     }

@@ -69,7 +69,8 @@ namespace Eggnog.Tests.Scheduling
         /// <summary>
         /// A child starts from its parent's scheduler as it was when the child was made: the matches its parent left wait
         /// in the child, which continues its parent's query rather than finding the old matches again; and the parent's
-        /// state is its own.
+        /// state is its own. The child is a push of the frozen root, and the parent steps after the pop: at the root of
+        /// a fresh graph that runs the commands before the push again, the e-graph egglog's pop restores.
         /// </summary>
         [Fact]
         public void AChildContinuesFromItsParentsScheduler()
@@ -78,6 +79,7 @@ namespace Eggnog.Tests.Scheduling
             var first = new FirstNScheduler(10);
             var scheduler = graph.AddScheduler(first);
             graph.Root.Run(Schedule.RunWith(scheduler, test));
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
 
             var fired = 0L;
@@ -97,6 +99,10 @@ namespace Eggnog.Tests.Scheduling
             Assert.Equal(101, child.CountRows(s));
 
             child.Dispose();
+            (graph, test, s, _) = Hundred();
+            first = new FirstNScheduler(10);
+            scheduler = graph.AddScheduler(first);
+            graph.Root.Run(Schedule.RunWith(scheduler, test));
             graph.Root.Run(Schedule.RunWith(scheduler, test));
             Assert.Equal(91, first.Offered[^1]);
             Assert.Equal(20, graph.Root.CountRows(s));
@@ -104,7 +110,9 @@ namespace Eggnog.Tests.Scheduling
 
         /// <summary>
         /// A child made before its parent stepped starts afresh, as egglog's clone of a scheduler never stepped does,
-        /// whatever its parent steps later.
+        /// whatever its parent steps later. The child is a clone of the frozen root, and the parent, which egglog's
+        /// clone leaves writable, steps at the root of a fresh graph that runs the commands before the clone again,
+        /// with the same scheduler, whose clones share its log.
         /// </summary>
         [Fact]
         public void AChildMadeBeforeItsParentStepsStartsAfresh()
@@ -112,8 +120,10 @@ namespace Eggnog.Tests.Scheduling
             var (graph, test, _, _) = Hundred();
             var first = new FirstNScheduler(10);
             var scheduler = graph.AddScheduler(first);
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
-            graph.Root.Run(Schedule.RunWith(scheduler, test));
+            var (original, originalTest, _, _) = Hundred();
+            original.Root.Run(Schedule.RunWith(original.AddScheduler(first), originalTest));
 
             child.Run(Schedule.RunWith(scheduler, test));
 
@@ -267,6 +277,7 @@ namespace Eggnog.Tests.Scheduling
         {
             var (graph, test, _, _) = Hundred();
             var scheduler = graph.AddScheduler(new DelegateScheduler((_, _) => throw new InvalidOperationException("no")));
+            graph.Root.Freeze();
             var child = graph.Root.CreateChild();
 
             var e = Assert.Throws<RuleEvaluationException>(() => child.Run(Schedule.RunWith(scheduler, test)));

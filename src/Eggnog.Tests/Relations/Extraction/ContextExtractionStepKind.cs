@@ -23,7 +23,7 @@ namespace Eggnog.Relations.Tests
         Saturate,
 
         /// <summary>
-        /// Creates the next level's context under the step's level, freezing that level first if asked.
+        /// Freezes the step's level and creates the next level's context under it.
         /// </summary>
         Child,
 

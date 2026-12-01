@@ -8,17 +8,17 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// The tables part of the context checker, its container-layers part and its container-log part catch violations:
-    /// each test corrupts one invariant deliberately, through internal members no correct operation uses that way, and
-    /// asserts that <see cref="Context.CheckInvariants"/> reports it under the checker's label for that invariant.
+    /// The tables part of the context checker and its container-layers part catch violations: each test corrupts one
+    /// invariant deliberately, through internal members no correct operation uses that way, and asserts that
+    /// <see cref="Context.CheckInvariants"/> reports it under the checker's label for that invariant.
     /// </summary>
     public class CheckInvariantsCatchesViolations
     {
 
         /// <summary>
-        /// Builds a store with <c>f(id) → value</c> and a root holding <c>f(a) = 1</c>.
+        /// Builds a store with <c>f(id) → value</c> and a frozen root holding <c>f(a) = 1</c>.
         /// </summary>
-        static (Store Store, TableId F, uint A, uint B) Setup(bool freeze)
+        static (Store Store, TableId F, uint A, uint B) Setup()
         {
             var store = new Store(ParallelHeuristics.Serial);
             var f = store.AddTable(MaxFunction(1), name: "f");
@@ -26,9 +26,7 @@ namespace Eggnog.Relations.Tests
             var a = root.NewId();
             var b = root.NewId();
             Insert(root, f, a, 1, 0);
-            if (freeze)
-                root.Freeze();
-
+            root.Freeze();
             return (store, f, a, b);
         }
 
@@ -67,7 +65,7 @@ namespace Eggnog.Relations.Tests
         [Fact]
         public void AStaleOwnRowBreaksCanonicalIds()
         {
-            var (store, f, a, b) = Setup(freeze: true);
+            var (store, f, a, b) = Setup();
             var child = store.Root.CreateChild();
             Insert(child, f, b, 5, 0);
             child.Union(a, b);
@@ -83,7 +81,7 @@ namespace Eggnog.Relations.Tests
         [Fact]
         public void AHideWithoutACarrierBreaksHiddenContent()
         {
-            var (store, f, a, _) = Setup(freeze: true);
+            var (store, f, a, _) = Setup();
             var child = store.Root.CreateChild();
             var row = store.Schema[f]!.Root.FindRow([a]);
             child.Tables!.GetOrCreateLayer(f).Hide(0, row, HideReason.KeyHeld);
@@ -117,77 +115,37 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// An ancestor appended a row under a key the context holds, and the context's cursor was moved past it without
-        /// the catch-up that would fold it in, so two visible rows hold one key.
+        /// The key of an own row was rewritten in place to the key of a visible ancestor row, past the hide a write of
+        /// that key makes, so two visible rows hold one key.
         /// </summary>
         [Fact]
         public void TwoVisibleRowsWithOneKeyBreakUniqueKeys()
         {
-            var (store, f, a, b) = Setup(freeze: false);
-            var root = store.Root;
-            var child = root.CreateChild();
+            var (store, f, a, b) = Setup();
+            var child = store.Root.CreateChild();
             Insert(child, f, b, 5, 0);
-            Insert(root, f, b, 3, 0);
-            Assert.False(child.IsClean);
-            SkipCatchUp(child, f);
+            var own = child.Tables!.TryGetLayer(f)!.Own;
+            Assert.Equal(1, own.Rows.Count);
+            own.Rows.Data[0] = a;
             Assert.True(child.IsClean);
             AssertViolates(child, "unique keys");
         }
 
         /// <summary>
-        /// A cursor whose stamp moved past an ancestor's change without its row versions.
-        /// </summary>
-        [Fact]
-        public void ACursorBehindItsAncestorBreaksCursors()
-        {
-            var (store, f, a, _) = Setup(freeze: false);
-            var root = store.Root;
-            var child = root.CreateChild();
-            Insert(root, f, root.NewId(), 3, 0);
-            var cursor = child.Tables!.CursorAt(0)!;
-            cursor.SetPendingStamp(root.Version);
-            cursor.CommitPending();
-            Assert.True(child.IsClean);
-            AssertViolates(child, "cursors");
-        }
-
-        /// <summary>
-        /// An ancestor layer compacted under a hidden set (past the gate), so the set names rows of another
-        /// generation.
-        /// </summary>
-        [Fact]
-        public void AHiddenSetOfAnotherGenerationBreaksGenerations()
-        {
-            var (store, f, a, _) = Setup(freeze: false);
-            var root = store.Root;
-            var child = root.CreateChild();
-            Insert(child, f, a, 5, 0);
-            Assert.True(child.Tables!.TryGetLayer(f)!.HasHidden);
-            store.Schema[f]!.Root.Rehash();
-            SkipCatchUp(child, f);
-            AssertViolates(child, "generations");
-        }
-
-        /// <summary>
-        /// An ancestor row names an id local to the context (the tables part of the check that local ids stay local).
+        /// An ancestor row names an id local to the context (the tables part of the check that local ids stay local):
+        /// the root wrote a row naming an id no mint had returned, and the child's first block reserved it.
         /// </summary>
         [Fact]
         public void AnAncestorRowNamingALocalIdBreaksLocalIds()
         {
-            var (store, f, _, _) = Setup(freeze: false);
+            var store = new Store(ParallelHeuristics.Serial);
+            var f = store.AddTable(MaxFunction(1), name: "f");
             var root = store.Root;
-            var child = root.CreateChild();
-            var local = child.NewId();
+            var local = (uint)store.IdsReserved;
             Insert(root, f, local, 2, 0);
-            try
-            {
-                child.Rebuild();
-            }
-            catch (InvalidOperationException)
-            {
-                // DEBUG builds check the invariants at the end of the rebuild, which has caught up by then.
-            }
-
+            root.Freeze();
+            var child = root.CreateChild();
+            Assert.Equal(local, child.NewId());
             Assert.True(child.IsClean);
             AssertViolates(child, "local ids");
         }
@@ -198,7 +156,7 @@ namespace Eggnog.Relations.Tests
         [Fact]
         public void StagedWritesInALayerBreakAdoption()
         {
-            var (store, f, a, _) = Setup(freeze: true);
+            var (store, f, a, _) = Setup();
             var child = store.Root.CreateChild();
             Insert(child, f, a, 5, 0);
             var buffer = child.Tables!.TryGetLayer(f)!.Own.NewBuffer();
@@ -209,29 +167,23 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// An eq-sort container the root interned after the child displaced one of its elements holds the child's
-        /// loser, and the child's Added cursor into the root's container log was moved past the container's entry
-        /// behind the pre-loop scan's back, so the child's catch-up never claimed the container: the child's view holds
-        /// a container naming an id that is not canonical in it.
+        /// An eq-sort container of the root holds the child's loser, and the child was marked rebuilt without its
+        /// container pass, which would have claimed the container: the child's view holds a container naming an id
+        /// that is not canonical in it.
         /// </summary>
         [Fact]
         public void AnEqContainerHoldingAnOwnLoserIsReported()
         {
-            var store = new Store(ParallelHeuristics.Serial);
-            var containers = store.Root.Database.Containers;
-            containers.RegisterType<VecContainer>(store.IdCounter, new UnionContainerMerge(store.UnionFindTable, store.ClockCounter));
+            var (store, _) = SetupContainers();
             var root = store.Root;
             var x = root.NewId();
             var y = root.NewId();
+            Intern(root, new VecContainer(y));
+            root.Freeze();
             var child = root.CreateChild();
             child.Union(x, y);
-            child.Rebuild();
-            child.CheckInvariants();
-
-            root.Database.WithExecutionState(state => state.Containers.GetOrInsert(new VecContainer(y), state));
-            Assert.False(child.IsClean);
-            store.ContainerLog.Drain();
-            child.Tables!.CursorAt(0)!.Added = store.ContainerLog.AddedCount;
+            child.JournalMark = child.Journal!.Count;
+            child.ContainerLayers!.ContainerMark = child.JournalMark;
             Assert.True(child.IsClean);
             Assert.Contains($"holds {y}, which is not canonical in the context", AssertViolates(child, "container view"));
         }
@@ -315,6 +267,7 @@ namespace Eggnog.Relations.Tests
             var root = store.Root;
             var a = root.NewId();
             var b = root.NewId();
+            root.Freeze();
             var child = root.CreateChild();
             child.Union(a, b);
             child.Rebuild();
@@ -328,77 +281,12 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A cursor whose Added position lies past the end of its ancestor's container log: only a clear could leave one
-        /// there, and the log is not cleared while the context lives.
-        /// </summary>
-        [Fact]
-        public void ACursorPastItsAncestorsContainerLogBreaksCursors()
-        {
-            var (store, _, _, _) = Setup(freeze: false);
-            var child = store.Root.CreateChild();
-            child.CheckInvariants();
-            child.Tables!.CursorAt(0)!.Added = store.ContainerLog.AddedCount + 1;
-            Assert.True(child.IsClean);
-            Assert.Contains("the cursor into the container log at depth 0", AssertViolates(child, "cursors"));
-        }
-
-        /// <summary>
-        /// A container of classes recorded in a frozen level's container log, through the library's root intern, which
-        /// trusts its caller to keep the root writable: a frozen level's log never grows, neither in its buffers nor,
-        /// once drained, in its Added list.
-        /// </summary>
-        [Fact]
-        public void AFrozenLevelsLogThatGrowsBreaksTheContainerLog()
-        {
-            var (store, env) = SetupContainers();
-            var root = store.Root;
-            var w = root.NewId();
-            var child = root.CreateChild();
-            root.Freeze();
-            Assert.True(store.ContainerLog.Active);
-            root.CheckInvariants();
-
-            env.GetOrInsertAtRoot(new VecContainer(w, w), store.Counters);
-            Assert.True(store.ContainerLog.Pending);
-            Assert.True(root.IsClean);
-            Assert.Contains("when its level froze", AssertViolates(root, "container log"));
-            store.ContainerLog.Drain();
-            Assert.Equal(1, store.ContainerLog.AddedCount);
-            Assert.Contains("when its level froze", AssertViolates(root, "container log"));
-            child.Dispose();
-        }
-
-        /// <summary>
-        /// A root environment that buffered an entry for the root's container log is attached to a child's log behind
-        /// the root log's back: the root's log drains an environment that records into another log, and the child's,
-        /// inactive since the child has no descendant, holds the entry.
-        /// </summary>
-        [Fact]
-        public void AnEnvironmentMovedToAnotherLogBreaksTheContainerLog()
-        {
-            var (store, env) = SetupContainers();
-            var root = store.Root;
-            var w = root.NewId();
-            var child = root.CreateChild();
-            root.Database.WithExecutionState(state => state.Containers.GetOrInsert(new VecContainer(w), state));
-            Assert.True(store.ContainerLog.Pending);
-            root.CheckInvariants();
-            child.CheckInvariants();
-
-            child.ContainerLog.Attach(env);
-            Assert.False(child.ContainerLog.Active);
-            Assert.True(child.IsClean);
-            Assert.Contains("records into another log", AssertViolates(root, "container log"));
-            Assert.Contains("is inactive but holds", AssertViolates(child, "container log"));
-        }
-
-        /// <summary>
         /// A clean, correct context passes, and so does its frozen form.
         /// </summary>
         [Fact]
         public void ACorrectContextPasses()
         {
-            var (store, f, a, b) = Setup(freeze: true);
+            var (store, f, a, b) = Setup();
             var child = store.Root.CreateChild();
             Insert(child, f, a, 5, 0);
             Insert(child, f, b, 2, 0);
@@ -407,21 +295,6 @@ namespace Eggnog.Relations.Tests
             child.CheckInvariants();
             child.Freeze();
             child.CheckInvariants();
-        }
-
-        /// <summary>
-        /// Moves every cursor of <paramref name="child"/> to its ancestors' current state without catching up.
-        /// </summary>
-        static void SkipCatchUp(Context child, TableId table)
-        {
-            var tables = child.Tables!;
-            for (var a = tables.SettledDepth; a < child.Depth; a++)
-            {
-                var cursor = tables.CursorAt(a)!;
-                cursor.SetPendingRows(table, tables.AncestorLayer(a, table)?.Version ?? default);
-                cursor.SetPendingStamp(child.Ancestors[a].Version);
-                cursor.CommitPending();
-            }
         }
 
         /// <summary>
@@ -471,8 +344,8 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// A grandchild hides its parent's row while a row with the same key stays visible below it (here the root's,
-        /// which the parent never hid because its cursor skipped the catch-up): a hidden row must not let a row of its
-        /// key show through from below.
+        /// which the parent never hid: the key of the parent's own row was rewritten in place to the root row's, past
+        /// the hide a write of that key makes): a hidden row must not let a row of its key show through from below.
         /// </summary>
         [Fact]
         public void AHiddenRowWhoseKeyIsVisibleBelowIsReported()
@@ -481,22 +354,21 @@ namespace Eggnog.Relations.Tests
             var f = store.AddTable(MaxFunction(1), name: "f");
             var root = store.Root;
             var b = root.NewId();
-            var child = root.CreateChild();
-            Insert(child, f, b, 5, 0);
+            var c = root.NewId();
             Insert(root, f, b, 3, 0);
+            root.Freeze();
+            var child = root.CreateChild();
+            Insert(child, f, c, 5, 0);
 
-            // The child skips the catch-up that would fold the root's row into its own, so both rows stay visible.
-            var tables = child.Tables!;
-            var cursor = tables.CursorAt(0)!;
-            cursor.SetPendingRows(f, tables.AncestorLayer(0, f)!.Version);
-            cursor.SetPendingStamp(root.Version);
-            cursor.CommitPending();
+            // The child's own row takes the root row's key without hiding it, so both rows stay visible.
+            var own = child.Tables!.TryGetLayer(f)!.Own;
+            Assert.Equal(1, own.Rows.Count);
+            own.Rows.Data[0] = b;
             Assert.True(child.IsClean);
+            child.Freeze();
 
             var grandchild = child.CreateChild();
-            var row = tables.TryGetLayer(f)!.Own.FindRow([b]);
-            Assert.True(row >= 0);
-            grandchild.Tables!.GetOrCreateLayer(f).Hide(1, row, HideReason.KeyHeld);
+            grandchild.Tables!.GetOrCreateLayer(f).Hide(1, 0, HideReason.KeyHeld);
             grandchild.Tables.SealHidden();
             AssertViolates(grandchild, "keys below a hide");
         }

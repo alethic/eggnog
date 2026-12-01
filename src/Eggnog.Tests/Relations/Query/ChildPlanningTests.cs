@@ -38,6 +38,7 @@ namespace Eggnog.Relations.Tests
                 return 0;
             });
 
+            root.Freeze();
             return (store, f, g, root, ids);
         }
 
@@ -179,13 +180,15 @@ namespace Eggnog.Relations.Tests
             var (_, f, _, root, ids) = Setup();
             using var child = root.CreateChild();
 
-            // The parent changes after the child was created: the child's views are stale until it catches up.
-            Insert(root, f, root.NewId(), 3, 0);
+            // A union the child has not rebuilt yet: its views are stale until it rebuilds.
+            child.Union(ids[0], ids[1]);
             Assert.False(child.IsViewCurrent);
             var fast = new List<Constraint>();
             var slow = new List<Constraint>();
             Assert.Throws<InvalidOperationException>(() => child.Database.View.Evaluate(f, [], fast, slow));
             child.Rebuild();
+
+            // Every root row, the two the union hid among them, and the child's merged copy at the winner.
             var all = child.Database.View.Evaluate(f, [], fast, slow);
             Assert.Equal(ids.Length + 1, all.Size);
             all.Dispose(null);

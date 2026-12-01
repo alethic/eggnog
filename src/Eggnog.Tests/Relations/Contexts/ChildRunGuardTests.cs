@@ -18,8 +18,8 @@ namespace Eggnog.Relations.Tests
     {
 
         /// <summary>
-        /// A store with <c>f(x)</c> holding a few ids at the root, an empty <c>g(x)</c>, and a child of the root, which
-        /// is left writable so a test can change it after the child exists.
+        /// A store with <c>f(x)</c> holding a few ids at the root, an empty <c>g(x)</c>, and a child of the frozen
+        /// root.
         /// </summary>
         static (Store Store, TableId F, TableId G, Context Root, Context Child) Setup()
         {
@@ -36,6 +36,7 @@ namespace Eggnog.Relations.Tests
                 return 0;
             });
 
+            root.Freeze();
             return (store, f, g, root, root.CreateChild());
         }
 
@@ -81,28 +82,6 @@ namespace Eggnog.Relations.Tests
                 using var again = Build(store, f, g, child);
                 child.Database.RunRuleSet(again, ReportLevel.TimeOnly, store.ReadClock());
                 Assert.Equal(6, LayeredRuleUtil.Visible(child, g).Count);
-            }
-        }
-
-        /// <summary>
-        /// A rule set is refused, without faulting the child, while the parent has changed since the child caught up.
-        /// </summary>
-        [Fact]
-        public void ARuleSetIsRefusedWhileTheChildIsBehindItsParent()
-        {
-            var (store, f, g, root, child) = Setup();
-            using (child)
-            {
-                using var rs = Build(store, f, g, child);
-
-                // The parent changes after the rule set was built: the child's views are not current until it catches
-                // up.
-                Insert(root, f, root.NewId(), 0);
-                Assert.False(child.IsViewCurrent);
-                Assert.Throws<InvalidOperationException>(() => child.Database.RunRuleSet(rs, ReportLevel.TimeOnly, store.ReadClock()));
-                Assert.False(child.IsFaulted);
-                child.Rebuild();
-                Assert.Empty(LayeredRuleUtil.Visible(child, g));
             }
         }
 
@@ -249,8 +228,6 @@ namespace Eggnog.Relations.Tests
             root.EndEpoch();
             Assert.Equal(1, store.RootUnionFind.UnionFind.Count);
 
-            var child = root.CreateChild();
-
             int RunOver(Database db)
             {
                 var rsb = db.NewRuleSet();
@@ -266,6 +243,8 @@ namespace Eggnog.Relations.Tests
             }
 
             Assert.Equal(1, RunOver(root.Database));
+            root.Freeze();
+            var child = root.CreateChild();
 
             int childMatches;
             try

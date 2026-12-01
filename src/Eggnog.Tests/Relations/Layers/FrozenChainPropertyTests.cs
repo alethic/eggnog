@@ -10,11 +10,12 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// Random chains in which ancestors freeze after their descendants exist, which is allowed (the descendants catch
-    /// up once), then the deepest context and new siblings keep writing, hiding and retracting. Every context is
-    /// compared with a replayed reference and checked with <see cref="LookupPaths"/>.
+    /// Random chains frozen as they grow: the root and every level but the deepest are written (below the root, hiding
+    /// and retracting) and frozen before they create the next level; then the deepest context keeps writing, and new
+    /// siblings under a prefix of the chain write too. Every context is compared with a replayed reference and checked
+    /// with <see cref="LookupPaths"/>.
     /// </summary>
-    public class LateFreezePropertyTests
+    public class FrozenChainPropertyTests
     {
 
         public static TheoryData<int> Seeds()
@@ -28,7 +29,7 @@ namespace Eggnog.Relations.Tests
 
         [Theory]
         [MemberData(nameof(Seeds))]
-        public void LateFreezesKeepEveryViewACopy(int seed)
+        public void FrozenChainsKeepEveryViewACopy(int seed)
         {
             var random = new Random(seed);
             var store = new Store(ParallelHeuristics.Serial);
@@ -44,12 +45,10 @@ namespace Eggnog.Relations.Tests
             for (var batch = random.Next(1, 4); batch > 0; batch--)
                 Write(random, root, rootReference, tables, ids, false);
 
-            if (random.Next(2) == 0)
-                root.Freeze();
-
+            root.Freeze();
             contexts.Add((root, rootReference));
 
-            // A chain written top down, each level before it creates the next.
+            // A chain written top down, each level frozen before it creates the next; the deepest stays writable.
             var depth = random.Next(2, 5);
             for (var level = 1; level <= depth; level++)
             {
@@ -58,28 +57,27 @@ namespace Eggnog.Relations.Tests
                 var reference = parentReference.Select(r => new Dictionary<string, uint>(r)).ToArray();
                 contexts.Add((child, reference));
                 for (var batch = random.Next(1, 5); batch > 0; batch--)
-                    Write(random, child, reference, tables, ids, parent.IsFrozen);
-            }
+                    Write(random, child, reference, tables, ids, true);
 
-            // Freeze a prefix of the chain while its descendants live.
-            var frozenTo = random.Next(0, depth);
-            for (var level = 0; level <= frozenTo; level++)
-                contexts[level].Context.Freeze();
+                if (level < depth)
+                    child.Freeze();
+            }
 
             foreach (var (context, reference) in contexts)
                 Compare(context, reference, tables, ids);
 
-            // The deepest context writes on, hiding and (under a frozen parent) retracting.
+            // The deepest context writes on, hiding and retracting.
             var (deepest, deepestReference) = contexts[^1];
             for (var batch = random.Next(1, 5); batch > 0; batch--)
             {
-                Write(random, deepest, deepestReference, tables, ids, contexts[^2].Context.IsFrozen);
+                Write(random, deepest, deepestReference, tables, ids, true);
                 Compare(deepest, deepestReference, tables, ids);
             }
 
-            // New siblings under frozen contexts, written and checked; the chain is unchanged.
+            // New siblings under a prefix of the chain's frozen contexts, written and checked; the chain is unchanged.
             var siblings = new List<(Context, Dictionary<string, uint>[])>();
-            for (var level = 0; level <= frozenTo; level++)
+            var prefix = random.Next(0, depth);
+            for (var level = 0; level <= prefix; level++)
             {
                 var (parent, parentReference) = contexts[level];
                 var sibling = parent.CreateChild();

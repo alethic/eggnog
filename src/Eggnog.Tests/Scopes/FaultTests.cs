@@ -8,9 +8,11 @@ namespace Eggnog.Tests.Scopes
 {
 
     /// <summary>
-    /// Faults in children: a child that throws is faulted, since the failure may have left a hide whose copy was never
-    /// merged, which cannot be repaired. A child faulted by a <see cref="RuleEvaluationException"/> allows only
-    /// <see cref="Scope.Dispose"/>, keeps its cause, and leaves its parent and siblings unaffected.
+    /// Failures in children of a frozen root. A run that fails, on a filter that throws or on two values for one row of
+    /// a function without a merge, leaves the child usable, as egglog's failed run leaves its e-graph. A scheduler that
+    /// throws has no egglog counterpart and faults the child: it keeps the run's exception as its cause and refuses
+    /// every later call but <see cref="Scope.Dispose"/>, with the cause as the inner exception. Neither failure touches
+    /// the parent or the siblings.
     /// </summary>
     public sealed class FaultTests
     {
@@ -43,6 +45,7 @@ namespace Eggnog.Tests.Scopes
             bad.Assume(t.Fact.Of("x"));
             bad.Run(t.Rules);
             Assert.True(bad.Check(t.Seen.Of("x")));
+            bad.Freeze();
             bad.CreateChild().Dispose();
 
             // The parent and the sibling are unaffected.
@@ -58,7 +61,7 @@ namespace Eggnog.Tests.Scopes
         }
 
         [Fact]
-        public void AWritableParentStaysUsableAfterItsChildsRunFails()
+        public void AFrozenParentStaysUsableAfterItsChildsRunFails()
         {
             var t = new ScopeTheory();
             var function = t.Graph.DefineFunction<string, long>("plain");
@@ -68,6 +71,8 @@ namespace Eggnog.Tests.Scopes
                 r.When(t.Fact.Of(x));
                 r.Then(function.Of(x).Is(1L), function.Of(x).Is(2L));
             });
+            t.Root.Assume(t.Seen.Of("root"));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
             child.Assume(t.Fact.Of("a"));
 
@@ -75,10 +80,62 @@ namespace Eggnog.Tests.Scopes
             Assert.False(child.IsFaulted);
             Assert.True(child.Check(t.Fact.Of("a")));
             Assert.False(t.Root.IsFaulted);
-            t.Root.Assume(t.Seen.Of("root"));
             Assert.True(t.Root.Check(t.Seen.Of("root")));
+            using (var other = t.Root.CreateChild())
+                Assert.True(other.Check(t.Seen.Of("root")));
+
             child.Dispose();
             Assert.Empty(t.Root.Children);
+        }
+
+        /// <summary>
+        /// A child faulted by a scheduler that throws keeps the run's exception as its <see cref="Scope.Failure"/>, and
+        /// every later call but <see cref="Scope.Dispose"/> throws <see cref="InvalidOperationException"/> with it as
+        /// the inner exception: a read, a write, a run, <c>CreateExtractor</c>, <c>Freeze</c>, the queries of an
+        /// extractor created before the fault, and <c>CreateChild</c>, which adds no child and is refused as faulted,
+        /// not as writable. The frozen root and a sibling are not faulted and stay usable.
+        /// </summary>
+        [Fact]
+        public void AFaultedChildRefusesEveryCallButDisposeWithItsCause()
+        {
+            var t = new NodeTheory();
+            t.Rules.DefineRule("tag", r =>
+            {
+                var x = r.Var<long>("x");
+                r.When(t.Num.Of(x));
+                r.Then(t.Tag.Of(t.Lit.Of(x)));
+            });
+            var scheduler = t.Graph.AddScheduler(new DelegateScheduler((_, _) => throw new InvalidOperationException("no")));
+            var a = t.Root.Make(t.A.Of());
+            t.Root.Assume(t.Num.Of(1L));
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+            var sibling = t.Root.CreateChild();
+            var extractor = child.CreateExtractor();
+            Assert.Equal("(A)", extractor.Extract(a).ToString());
+
+            var failure = Assert.Throws<RuleEvaluationException>(() => child.Run(Schedule.RunWith(scheduler, t.Rules)));
+            Assert.Same(failure, child.Failure);
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => child.Check(t.Num.Of(1L))).InnerException);
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => child.Assume(t.Num.Of(2L))).InnerException);
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => child.Run(t.Rules)).InnerException);
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => child.CreateExtractor()).InnerException);
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => child.CreateChild()).InnerException);
+            Assert.Empty(child.Children);
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(child.Freeze).InnerException);
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => extractor.Extract(a)).InnerException);
+            Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => extractor.ExtractVariants(a, 2)).InnerException);
+
+            Assert.False(t.Root.IsFaulted);
+            Assert.False(sibling.IsFaulted);
+            Assert.True(t.Root.Check(t.Num.Of(1L)));
+            sibling.Run(t.Rules);
+            Assert.True(sibling.Check(t.Tag.Of(t.Lit.Of(1L))));
+
+            child.Dispose();
+            Assert.True(child.IsDisposed);
+            Assert.True(child.Engine.IsDisposed);
+            Assert.Equal(new[] { sibling }, t.Root.Children);
         }
 
     }

@@ -598,7 +598,7 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
-        /// A child sees what the root's merge of a class constant wrote, also after the child was created.
+        /// A child sees what the root's merge of a class constant wrote.
         /// </summary>
         [Fact]
         public void AChildSeesTheRootsMergeOfAClassConstant()
@@ -607,9 +607,9 @@ namespace Eggnog.Tests.Values
             var g = t.Root.Make(t.Lit.Of(1L));
             var h = t.Graph.DefineFunction<string, Node>("h", FunctionMerge.Expression<Node>((old, @new) => g));
             t.Root.Assume(h.Of("x").Is(t.A.Of()));
-            var child = t.Root.CreateChild();
-
             t.Root.Assume(h.Of("x").Is(t.B.Of()));
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
 
             Assert.True(child.AreEqual(child.Get(h.Of("x")), g));
             Assert.Throws<InvalidOperationException>(() => child.Assume(h.Of("x").Is(t.A.Of())));
@@ -628,6 +628,7 @@ namespace Eggnog.Tests.Values
             var a = t.Root.Make(t.A.Of());
             var b = t.Root.Make(t.B.Of());
             t.Root.Assume(joined.Of(b).Is(a));
+            t.Root.Freeze();
             var child = t.Root.CreateChild();
 
             Assert.Throws<InvalidOperationException>(() => child.Assume(sum.Of("k").Is(1L)));
@@ -638,7 +639,8 @@ namespace Eggnog.Tests.Values
         /// <summary>
         /// The expression is checked when its function is defined: it may hold only its own old and new values, class
         /// constants only from the root, as a global rule's, and no table of another graph; and it is a term, not
-        /// <c>null</c>. A refused definition leaves no table behind.
+        /// <c>null</c>. A refused definition leaves no table behind. The classes of children come from children of the
+        /// root, which freezes after its batch that does not commit.
         /// </summary>
         [Fact]
         public void AnExpressionIsCheckedWhenItsFunctionIsDefined()
@@ -651,15 +653,16 @@ namespace Eggnog.Tests.Values
                 leaked = q.Var<long>("v");
                 q.When(t.Num.Of(leaked));
             });
-            var child = t.Root.CreateChild();
-            var local = child.Make(t.A.Of());
-            var foreignClass = other.Root.Make(other.A.Of());
             var uncommitted = default(Node);
             t.Root.Write(w =>
             {
                 uncommitted = w.Make(t.B.Of());
                 BatchRejection.FromAnotherThread(w, t.Num.Of(1L));
             });
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+            var local = child.Make(t.A.Of());
+            var foreignClass = other.Root.Make(other.A.Of());
             var gone = t.Root.CreateChild();
             var stale = gone.Make(t.Lit.Of(3L));
             gone.Dispose();

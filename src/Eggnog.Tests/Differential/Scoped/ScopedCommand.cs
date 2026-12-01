@@ -29,6 +29,7 @@ namespace Eggnog.Tests.Differential
         {
             ScopedCommandKind.Create => $"create s{Scope} under s{Parent}" + string.Concat(Rules.Select(r => "\n    local " + r)),
             ScopedCommandKind.Assume => $"assume s{Scope}: {string.Join(", ", Facts.Select(f => f.ToString()))}",
+            ScopedCommandKind.FreezeAsIs => $"freeze s{Scope} as is",
             _ => $"{Kind.ToString().ToLowerInvariant()} s{Scope}",
         };
 

@@ -7,12 +7,16 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// The naive model of one context's union-find: the ids minted in it and the unions asserted in it, in order.
-    /// Context = copy: the context's partition is the closure of every union asserted in it or in any ancestor,
-    /// whenever the ancestor asserted it, and its canonical ids are the class minima.
+    /// Context = copy: a child starts as a copy of its parent, the ids and unions of the parent's chain as they are at
+    /// the child's creation, and nothing the parent asserts afterwards (only a frozen context has children, so the
+    /// parent asserts nothing more); the context's partition is the closure of those unions and its own, and its
+    /// canonical ids are the class minima.
     /// </summary>
     sealed class ReferenceUnionFindContext
     {
 
+        readonly List<(uint A, uint B)> inheritedUnions;
+        readonly uint[] inheritedIds;
         readonly List<(uint A, uint B)> unions = new();
         readonly HashSet<uint> minted = new();
 
@@ -21,17 +25,22 @@ namespace Eggnog.Relations.Tests
         /// </summary>
         public ReferenceUnionFindContext()
         {
+            inheritedUnions = new List<(uint, uint)>();
+            inheritedIds = [];
             DisplacedInParentAtCreation = new HashSet<uint>();
         }
 
         /// <summary>
-        /// Initializes a child of <paramref name="parent"/>, recording the ids displaced in the parent's view now.
+        /// Initializes a child of <paramref name="parent"/>: a copy of the ids and unions of its chain now, recording
+        /// the ids displaced in its view.
         /// </summary>
         /// <param name="parent">The parent.</param>
         ReferenceUnionFindContext(ReferenceUnionFindContext parent)
         {
             Parent = parent;
             Depth = parent.Depth + 1;
+            inheritedUnions = parent.ChainUnions();
+            inheritedIds = parent.VisibleIds();
             var canonicals = parent.Canonicals();
             DisplacedInParentAtCreation = canonicals.Where(pair => pair.Key != pair.Value).Select(pair => pair.Key).ToHashSet();
         }
@@ -63,7 +72,7 @@ namespace Eggnog.Relations.Tests
         public bool IsFrozen { get; set; }
 
         /// <summary>
-        /// Creates a child.
+        /// Creates a child: a copy of this context as it is now.
         /// </summary>
         /// <returns>The child.</returns>
         public ReferenceUnionFindContext CreateChild() => new(this);
@@ -93,21 +102,19 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Gets the ids visible here: minted here or in any ancestor.
+        /// Gets the ids visible here: those of the parent's chain at the context's creation, and those minted here.
         /// </summary>
         /// <returns>The ids, ascending.</returns>
         public uint[] VisibleIds()
         {
-            var ids = new SortedSet<uint>();
-            for (var c = this; c is not null; c = c.Parent)
-                ids.UnionWith(c.minted);
-
+            var ids = new SortedSet<uint>(inheritedIds);
+            ids.UnionWith(minted);
             return ids.ToArray();
         }
 
         /// <summary>
-        /// Gets every visible id's canonical id in this context: the minimum of its class under every union of the
-        /// chain.
+        /// Gets every visible id's canonical id in this context: the minimum of its class under the unions of the
+        /// parent's chain at the context's creation and the context's own.
         /// </summary>
         /// <returns>The canonical id of each visible id.</returns>
         public Dictionary<uint, uint> Canonicals()
@@ -124,15 +131,12 @@ namespace Eggnog.Relations.Tests
                 return x;
             }
 
-            for (var c = this; c is not null; c = c.Parent)
+            foreach (var (a, b) in ChainUnions())
             {
-                foreach (var (a, b) in c.unions)
-                {
-                    var ra = Root(a);
-                    var rb = Root(b);
-                    if (ra != rb)
-                        parent[Math.Max(ra, rb)] = Math.Min(ra, rb);
-                }
+                var ra = Root(a);
+                var rb = Root(b);
+                if (ra != rb)
+                    parent[Math.Max(ra, rb)] = Math.Min(ra, rb);
             }
 
             var result = new Dictionary<uint, uint>();
@@ -140,6 +144,17 @@ namespace Eggnog.Relations.Tests
                 result[id] = Root(id);
 
             return result;
+        }
+
+        /// <summary>
+        /// Gets the unions of the chain: the parent chain's at the context's creation, then the context's own.
+        /// </summary>
+        /// <returns>The unions, in order.</returns>
+        List<(uint A, uint B)> ChainUnions()
+        {
+            var all = new List<(uint A, uint B)>(inheritedUnions);
+            all.AddRange(unions);
+            return all;
         }
 
     }

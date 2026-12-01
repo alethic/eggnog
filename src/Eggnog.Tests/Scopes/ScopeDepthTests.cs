@@ -13,7 +13,7 @@ namespace Eggnog.Tests.Scopes
 
     /// <summary>
     /// A scope tree has no depth limit, as egglog's stack of pushes has none: chains far deeper than the 32 and 64
-    /// layers a machine word holds write, run, read, extract, rebuild containers of classes, catch up and dispose at
+    /// layers a machine word holds write, run, read, extract, rebuild containers of classes, freeze and dispose at
     /// every level, and need no more stack than a shallow chain.
     /// </summary>
     public sealed class ScopeDepthTests
@@ -21,14 +21,13 @@ namespace Eggnog.Tests.Scopes
 
         /// <summary>
         /// Probe deep_push.egg, which egglog at 5e655cae runs clean: <c>(datatype N (Z) (S N))</c>,
-        /// <c>(function ns (i64) (Set N) :no-merge)</c>, <c>(relation seen (i64))</c> and the rule
+        /// <c>(sort NS (Set N))</c>, <c>(function ns (i64) NS :no-merge)</c>, <c>(relation seen (i64))</c> and the rule
         /// <c>((seen x) (&lt; x 1000)) ((seen (+ x 1000)))</c>; then 100 nested pushes, push <c>d</c> making
         /// <c>$td = (S $t(d-1))</c>, asserting <c>(seen d)</c>, setting <c>(ns d)</c> to <c>(set-of $td $t(d-10))</c> from
         /// 10 on, running once and checking <c>(seen d+1000)</c>. At the bottom <c>(union $t50 $t60)</c> makes the sets
         /// of <c>ns</c> 60 to 100 one element and <c>$t100</c> extract as 50 <c>S</c>s, and <c>(union $t20 $t30)</c> does
         /// the same from 30 on and makes it 20; <c>seen</c> has 200 rows. Popping undoes it all level by level, down to
-        /// an empty root. Here the second union is written at depth 50 while its 50 descendants live, so the deepest
-        /// scope sees it by catching up, as a writable ancestor's writes reach every descendant.
+        /// an empty root. Each push freezes the scope it copies and goes on in a child of it.
         /// </summary>
         [Fact]
         public void AHundredNestedScopesBehaveAsAHundredNestedPushes()
@@ -56,6 +55,7 @@ namespace Eggnog.Tests.Scopes
             var terms = new List<Node> { graph.Root.Make(z.Of()) };
             for (var d = 1; d <= Depth; d++)
             {
+                scopes[^1].Freeze();
                 var scope = scopes[^1].CreateChild();
                 scopes.Add(scope);
                 terms.Add(scope.Make(s.Of(terms[d - 1])));
@@ -82,20 +82,14 @@ namespace Eggnog.Tests.Scopes
             Assert.True(deepest.Check(length.Of(ns.Of(59L)).Is(2L)));
             Assert.Equal(Nested(50), deepest.Extract(terms[Depth]).ToString());
 
-            // A union written halfway up, which the deepest scope catches up with.
-            Assert.True(scopes[50].Union(terms[20], terms[30]));
+            // The probe's second union, at the bottom too.
+            Assert.True(deepest.Union(terms[20], terms[30]));
             Assert.True(deepest.AreEqual(terms[25], terms[35]));
             Assert.True(deepest.Check(length.Of(ns.Of(30L)).Is(1L)));
             Assert.True(deepest.Check(length.Of(ns.Of(29L)).Is(2L)));
             Assert.True(deepest.Check(length.Of(ns.Of(10L)).Is(2L)));
             Assert.Equal(Nested(20), deepest.Extract(terms[Depth]).ToString());
             Assert.Equal(2 * Depth, deepest.CountRows(seen));
-
-            // So does a write at the root, and a rule run at the bottom over it.
-            graph.Root.Assume(seen.Of(-5L));
-            deepest.Run(Schedule.Repeat(1, rules));
-            Assert.True(deepest.Check(seen.Of(995L)));
-            Assert.False(scopes[99].Check(seen.Of(995L)));
 
             // Popping: each level is back to what it held, down to the root.
             for (var d = Depth; d >= 1; d--)
@@ -105,14 +99,13 @@ namespace Eggnog.Tests.Scopes
                 Assert.Empty(scopes[d - 1].Children);
                 if (d == 51)
                 {
-                    Assert.Equal(2 * 50 + 1, scopes[50].CountRows(seen));
-                    Assert.True(scopes[50].AreEqual(terms[40], terms[50]));
-                    Assert.False(scopes[50].Check(seen.Of(995L)));
+                    Assert.Equal(2 * 50, scopes[50].CountRows(seen));
+                    Assert.False(scopes[50].AreEqual(terms[40], terms[50]));
                 }
             }
 
             Assert.False(graph.Root.Check(seen.Of(1L)));
-            Assert.Equal(1, graph.Root.CountRows(seen));
+            Assert.Equal(0, graph.Root.CountRows(seen));
             Assert.Equal(0, graph.Root.CountRows(ns));
         }
 
@@ -148,6 +141,7 @@ namespace Eggnog.Tests.Scopes
             var scope = graph.Root;
             for (var d = 1; d <= Depth; d++)
             {
+                scope.Freeze();
                 scope = scope.CreateChild();
                 if (d % 10 == 0 || d > Depth - 3)
                     scope.Assume(edge.Of(d - 10L, (long)d));
@@ -171,10 +165,10 @@ namespace Eggnog.Tests.Scopes
         }
 
         /// <summary>
-        /// Every walk over the levels of a chain is a loop, so depth costs no stack: on a thread with a 256 KB stack, which
-        /// a recursion per level overflowed below 350 levels, a chain of 600 scopes is built, written at every 50th level
-        /// and at the root, run and read at the bottom, frozen from the root down to its middle and disposed from the top,
-        /// which the release of the deepest scope then carries up the whole chain.
+        /// Every walk over the levels of a chain is a loop, so depth costs no stack: on a thread with a 256 KB stack,
+        /// which a recursion per level overflowed below 350 levels, a chain of 600 scopes is built, written at the root
+        /// and at every 50th level, each level frozen before its child is created, run and read at the bottom and
+        /// disposed from the top, which the release of the deepest scope then carries up the whole chain.
         /// </summary>
         [Fact]
         public void ADeepChainNeedsNoMoreStackThanAShallowOne() => OnASmallStack(() =>
@@ -191,23 +185,21 @@ namespace Eggnog.Tests.Scopes
                 r.Then(copy.Of(x));
             });
 
+            graph.Root.Assume(fact.Of(-1L));
             var scopes = new List<Scope> { graph.Root };
             for (var d = 1; d <= Depth; d++)
             {
+                scopes[^1].Freeze();
                 scopes.Add(scopes[^1].CreateChild());
                 if (d % 50 == 0)
                     scopes[^1].Assume(fact.Of((long)d));
             }
 
             var deepest = scopes[^1];
-            graph.Root.Assume(fact.Of(-1L));
             Assert.Equal(Depth / 50 + 1, deepest.CountRows(fact));
             deepest.Run(Schedule.Saturate(rules));
             Assert.Equal(Depth / 50 + 1, deepest.CountRows(copy));
             Assert.Equal(0, scopes[^2].CountRows(copy));
-
-            for (var d = 0; d <= Depth / 2; d++)
-                scopes[d].Freeze();
 
             deepest.Assume(fact.Of(-2L));
             Assert.True(deepest.Check(fact.Of(-1L)));

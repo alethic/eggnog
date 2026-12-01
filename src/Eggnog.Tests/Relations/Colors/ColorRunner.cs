@@ -18,17 +18,16 @@ namespace Eggnog.Relations.Tests
     /// Every write is flushed as it is made (so the reference's ticks follow the engine's epochs), then the context's
     /// invariants are checked (<see cref="EGraphContext.CheckInvariants"/>), its lookup paths compared
     /// (<see cref="LookupPaths"/>), and its view compared with the oracles; so after every run and rebuild. A view
-    /// comparison also checks that no catch-up copy was re-stamped (<c>RestampedCopies == 0</c>) and, in family A, that
-    /// every id the context may use has the same canonical id on every side.
+    /// comparison also checks, in family A, that every id the context may use has the same canonical id on every side.
     /// </para>
     /// <para>
-    /// Deletes and clears are attempted wherever the program asks: where the engine's retraction rule allows them (no
-    /// live descendants, and the root or a child of a frozen parent) they apply on every side; elsewhere the engine
-    /// must refuse with <see cref="InvalidOperationException"/>, leave the context unfaulted and change nothing.
+    /// Children are created only under frozen contexts, so a context that is written has no live children and is the
+    /// root or a child of a frozen context: the engine's retraction rule allows its deletes and clears, which apply on
+    /// every side.
     /// </para>
     /// <para>
-    /// A command whose context or ids are not usable (a shrunk program dropped their creator, or the context is frozen
-    /// or disposed) is skipped.
+    /// A command whose context or ids are not usable (a shrunk program dropped their creator, the context is frozen or
+    /// disposed, or a child's parent is not frozen) is skipped.
     /// </para>
     /// </remarks>
     sealed class ColorRunner
@@ -233,7 +232,7 @@ namespace Eggnog.Relations.Tests
                     break;
                 case ColorCommandKind.Child:
                 {
-                    if (Live(x) == false)
+                    if (Live(x) == false || main.Contexts[x]!.IsFrozen == false)
                         return;
 
                     var slot = command.Result;
@@ -253,7 +252,7 @@ namespace Eggnog.Relations.Tests
                     break;
                 }
                 case ColorCommandKind.Freeze:
-                    if (Writable(x) == false || (x != 0 && main.Contexts[parents[x]]!.IsFrozen == false))
+                    if (Writable(x) == false)
                         return;
 
                     foreach (var side in Sides())
@@ -366,13 +365,11 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Deletes a row or clears a table where the engine's retraction rule allows it (no live descendants, and the
-        /// root or a child of a frozen parent), and checks the refusal elsewhere.
+        /// Deletes a row or clears a table on every side.
         /// </summary>
         void Retract(ColorCommand command)
         {
             var x = command.Context;
-            var allowed = LiveChildren(x) == 0 && (x == 0 || main.Contexts[parents[x]]!.IsFrozen);
             var table = command.Table;
             Action<EGraphContext, ColorEngineSide> perform;
             Action<ReferenceRuleContext> mirror;
@@ -395,21 +392,6 @@ namespace Eggnog.Relations.Tests
                     });
                 };
                 mirror = reference => reference.Delete(table, keys.Reference);
-            }
-
-            if (allowed == false)
-            {
-                foreach (var side in Sides())
-                {
-                    var context = side.Contexts[x]!;
-                    Assert.Throws<InvalidOperationException>(() => perform(context, side));
-                    Assert.False(context.IsFaulted);
-                    context.FlushUpdates();
-                }
-
-                Stats.Refusals++;
-                AfterWrite(x);
-                return;
             }
 
             foreach (var side in Sides())
@@ -518,8 +500,7 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Compares context <paramref name="x"/>'s view on every side, its canonical ids in family A, and checks that
-        /// no copy was re-stamped.
+        /// Compares context <paramref name="x"/>'s view on every side, and its canonical ids in family A.
         /// </summary>
         void Compare(int x)
         {
@@ -527,7 +508,6 @@ namespace Eggnog.Relations.Tests
             context.EnsureClean();
             var view = ColorViews.Engine(main.Schema, context, byNames);
             Stats.RowsCompared += view.Count;
-            Assert.Equal(0, context.Context.Tables?.Statistics.RestampedCopies ?? 0);
             if (references[x] is { } reference)
             {
                 var referenceView = reference.View();
@@ -552,15 +532,14 @@ namespace Eggnog.Relations.Tests
                 var other = unseeded.Contexts[x]!;
                 other.EnsureClean();
                 ColorViews.AssertSame(view, ColorViews.Engine(unseeded.Schema, other, byNames), $"c{x}, unseeded against seeded");
-                Assert.Equal(0, other.Context.Tables?.Statistics.RestampedCopies ?? 0);
             }
         }
 
         /// <summary>
         /// After the program: saturates each live context (a frozen one through a fresh child) and compares it with a
-        /// fresh root that replays the chain's host writes and saturates the same rules; then runs each conjunctive
-        /// query in a child of both and compares their views. Monotone family only: a fresh root is no oracle for a
-        /// program with deletes or non-monotone bodies, where facts derived in an ancestor persist.
+        /// fresh root that replays the chain's host writes and saturates the same rules; then freezes both and runs
+        /// each conjunctive query in a child of each, comparing their views. Monotone family only: a fresh root is no
+        /// oracle for a program with deletes or non-monotone bodies, where facts derived in an ancestor persist.
         /// </summary>
         void CopyAll()
         {
@@ -586,6 +565,9 @@ namespace Eggnog.Relations.Tests
                 Assert.False(copySaturated.HitLimit, $"the copy of c{x} did not saturate");
                 ColorViews.AssertSame(ColorViews.Engine(copy.Schema, copy.Root, byNames), ColorViews.Engine(main.Schema, target, byNames), $"c{x} against a fresh root replaying its chain");
 
+                // A query's answers go into a child of its own, so each query reads the saturated view alone.
+                target.Freeze();
+                copy.Root.Freeze();
                 for (var q = 0; q < queries.Length; q++)
                 {
                     using var asked = target.CreateChild();

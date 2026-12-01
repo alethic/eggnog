@@ -139,6 +139,7 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(new TableId(1), db.NextTableId);
 
             var f = store.AddTable(Function(store), name: "f");
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             Refused(() => db.AddTable(Function(store)));
             Assert.Equal(2, db.TableCount);
@@ -166,7 +167,9 @@ namespace Eggnog.Relations.Tests
         {
             var store = new Store();
             var f = store.AddTable(Function(store), name: "f");
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
+            child.Freeze();
             var grandchild = child.CreateChild();
 
             var g = store.AddTable(Function(store), name: "g");
@@ -220,8 +223,8 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Counters may be added until the first child is created; from then on every way of adding one throws, also
-        /// after every child is disposed.
+        /// Counters may be added until the first child is created, also once the root is frozen; from then on every way
+        /// of adding one throws, also after every child is disposed.
         /// </summary>
         [Fact]
         public void AddCounterThrowsOnceAChildHasBeenCreated()
@@ -229,6 +232,7 @@ namespace Eggnog.Relations.Tests
             var store = new Store();
             var extra = store.AddCounter();
             Assert.Equal(new CounterId(2), extra);
+            store.Root.Freeze();
             Assert.Equal(new CounterId(3), store.Root.Database.AddCounter());
 
             var child = store.Root.CreateChild();
@@ -246,7 +250,8 @@ namespace Eggnog.Relations.Tests
         /// The clock is checked and throws at <see cref="uint.MaxValue"/>, which is <see cref="Value.StaleRep"/>; the
         /// last epoch it hands out is one below. Every clock read of the store applies the bound:
         /// <see cref="Store.ReadClock"/>, <see cref="Context.BeginEpoch"/>, a child's creation stamp and the databases'
-        /// timestamp defaults.
+        /// timestamp defaults. The root's reads are taken at a writable root, the child's in a second store whose root
+        /// froze before its clock ran out.
         /// </summary>
         [Fact]
         public void ReadClockOverflowsAtTheStaleMarker()
@@ -256,22 +261,30 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(uint.MaxValue - 1, store.ReadClock());
             Assert.Equal(uint.MaxValue - 1, store.Root.BeginEpoch());
             Assert.Equal(uint.MaxValue - 1, store.Root.Database.CreateExecutionState().Timestamp);
-            var child = store.Root.CreateChild();
-            Assert.Equal(uint.MaxValue - 1, child.CreatedAt);
-            Assert.Equal(uint.MaxValue - 1, child.Database.CreateExecutionState().Timestamp);
 
             store.Root.EndEpoch();
             Assert.Equal(uint.MaxValue, store.Counters.Read(store.ClockCounter));
             Assert.Throws<OverflowException>(() => store.ReadClock());
             Assert.Throws<OverflowException>(() => store.Root.BeginEpoch());
-            Assert.Throws<OverflowException>(() => child.BeginEpoch());
-            Assert.Throws<OverflowException>(() => store.Root.CreateChild());
             Assert.Throws<OverflowException>(() => store.Root.Database.CreateExecutionState());
-            Assert.Throws<OverflowException>(() => child.Database.CreateExecutionState());
             Assert.Throws<OverflowException>(() => store.Root.Database.MergeAll());
 
             // An explicit timestamp is the caller's; the store's bound applies to clock reads only.
             Assert.Equal(7u, store.Root.Database.CreateExecutionState(7).Timestamp);
+
+            var frozen = new Store();
+            frozen.Counters.IncrementBy(frozen.ClockCounter, uint.MaxValue - 2L);
+            frozen.Root.Freeze();
+            var child = frozen.Root.CreateChild();
+            Assert.Equal(uint.MaxValue - 1, child.CreatedAt);
+            Assert.Equal(uint.MaxValue - 1, child.Database.CreateExecutionState().Timestamp);
+            Assert.Equal(uint.MaxValue - 1, child.BeginEpoch());
+
+            child.EndEpoch();
+            Assert.Equal(uint.MaxValue, frozen.Counters.Read(frozen.ClockCounter));
+            Assert.Throws<OverflowException>(() => child.BeginEpoch());
+            Assert.Throws<OverflowException>(() => frozen.Root.CreateChild());
+            Assert.Throws<OverflowException>(() => child.Database.CreateExecutionState());
         }
 
         /// <summary>
@@ -335,6 +348,7 @@ namespace Eggnog.Relations.Tests
         public void EveryRootTableIsKnownToTheChildren()
         {
             var store = new Store(ParallelHeuristics.Serial);
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
 
             TableId direct;
@@ -400,6 +414,7 @@ namespace Eggnog.Relations.Tests
         public void ATableAddedThroughAStoreRootsDatabaseIsKnownToTheStore()
         {
             var store = new Store(ParallelHeuristics.Serial);
+            store.Root.Freeze();
             var child = store.Root.CreateChild();
             TableId direct;
             try

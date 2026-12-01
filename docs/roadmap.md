@@ -28,6 +28,12 @@ also passes the root gate ("Benchmarks and timed gates").
 - **Unions of a failed run or command.** egglog's run whose write fails, and its command that fails before its
   rebuild, leave their unions unrebuilt, unseen until a later command rebuilds; here the run and the host fact rebuild
   them (architecture 2.12, item 7).
+- **Push and pop.** egglog's `push` saves a copy of the e-graph and its `pop` goes back to that copy, after which the
+  e-graph takes commands again; here a child of a frozen scope takes the push's commands and disposing it goes back to
+  the frozen scope, but the frozen scope takes no more writes, and what is defined while the child lives, other than its
+  local rules, stays in the graph after it is disposed, where egglog's `pop` drops what its `push` defined. A child also
+  refuses writes to a function whose merge is not a lattice ([decisions](engine/decisions.md), row 2), which egglog's
+  pushed e-graph accepts (architecture 2.12, item 8).
 - **egglog 3.0.0.** The engine follows `5e655cae` until the behaviour items of
   [`egglog-3.0.0-todo.md`](egglog-3.0.0-todo.md) are followed: join-key order, container term forms, escaped string
   literals, duplicate rule names, the thread count per graph.
@@ -37,9 +43,9 @@ Kept, not departures to remove: egglog defects the port fixes (decisions rows 6 
 [`history/egglog-engine-map.md`](history/egglog-engine-map.md)), which change match counts and plans but not results;
 relations as unit-valued functions where egglog makes them constructors over a sort of their own (architecture 2.12,
 item 4), observable only in serialization, which emulates egglog's form; the lasting departures of decisions row 9 for
-containers of classes, a container of function values counting as one of classes at the root too, a query on a frozen
-scope, the frozen root included, interning nothing, and the others there only in children; and the `BigInt` shift and
-the `BigRat` `pow` past `int.MaxValue` bits, which no .NET `BigInteger` holds.
+containers of classes, a container of function values counting as one of classes at the root too and a query on a frozen
+scope, the frozen root included, interning nothing; and the `BigInt` shift and the `BigRat` `pow` past `int.MaxValue`
+bits, which no .NET `BigInteger` holds.
 
 ## Engine work
 
@@ -130,12 +136,10 @@ of them fall on the same side of the gate; otherwise it is inconclusive, up to f
 - **Memory per structure.** Per-child bytes split by structure (layer tables, hidden sets, overlay, cursors, watermarks,
   indexes) from a `dotnet-gcdump` snapshot of 1,000 live children, whose total must agree with `--context-footprint`
   within 5%. It needs no idle machine.
-- **Library paths.** `QueryScopeBenchmarks`, `LibraryRunOverheadBenchmarks` and `BusyParentCatchUpBenchmarks` check
-  their results and wait for the campaign's times. Catch-up's share of a workload's rows is left to measure, and so is
-  its time per examined row (`BusyParentCatchUpBenchmarks`). `PredicateQueryBenchmarks` and
-  `PredicateHostQueryBenchmarks`, the latency of queries on frozen scopes over the benchmarks' copy of the predicate
-  fixture, check their results and wait for a first timing on an idle machine, the baseline later builds are compared
-  with.
+- **Library paths.** `QueryScopeBenchmarks` and `LibraryRunOverheadBenchmarks` check their results and wait for the
+  campaign's times. `PredicateQueryBenchmarks` and `PredicateHostQueryBenchmarks`, the latency of queries on frozen
+  scopes over the benchmarks' copy of the predicate fixture, check their results and wait for a first timing on an idle
+  machine, the baseline later builds are compared with.
 - **Library run overhead.** The library adds about 320 B per rule plus about 1 KB per run over the engine. A library
   `Run` must stay within 1.05x of the engine's `RunRules` at 10 rules, or its per-run bookkeeping is trimmed.
 
@@ -170,12 +174,6 @@ Each waits on its trigger.
 
 - **Proofs** as upstream egglog builds them (`EGraph::new_with_proofs` and its term encoding): when upstream egglog's
   proof API settles and ships in a release ([decisions](engine/decisions.md), row 17).
-- **Compaction above the highest live descendant cursor:** when a workload holds a child of a large writable scope, once
-  the `BasicMath` regression is understood. A held child on `math` leaves 2.41 physical rows per live row (1.25 with
-  none). Built if a held child is 10% or more slower than none and compaction brings it within 3%.
-- **The hidden-set remap:** when a workload shows tombstones below its live children's cursors. On it, the tombstones
-  below the highest live cursor and the row-buffer bytes are measured at the run's peak; the remap is built only if
-  those tombstones are at least 25% of the peak's and hold at least 100 MB of row buffers.
 - **A first id block of 4** (`IdBlockAllocator.FirstBlockSize` is 16): when the usage gauge shows ids ending a host's
   graphs before the clock, at a costly retirement rate. It extends a graph's life by about 2.1x for plain queries, and
   lands with allocation per child within +1% and time per child within 2%.
@@ -191,8 +189,8 @@ Each waits on its trigger.
   the targeted tests and the soaks.
 - **The NativeAOT smoke application:** when NativeAOT becomes a supported target whose runtime output is tested, beyond
   the compatibility the CI publish check enforces ([decisions](engine/decisions.md), row 16).
-- **The deferred benchmark classes:** `ScopeCatchUp` and `EqualStep` when a change touches those paths;
-  `TheoryDefinition` when a host's graph rebuild needs a figure.
+- **The deferred benchmark classes:** `EqualStep` when a change touches its path; `TheoryDefinition` when a host's
+  graph rebuild needs a figure.
 
 ## Closed
 
@@ -229,16 +227,10 @@ Considered and not planned. Each line says what would reopen it.
   its queries' rewrites to read. Reopen only by a decision to make reading another scope's facts a library feature.
 - Guarded terms as a feature, a term that differs by case built by the library: for a user who reasons over
   if-then-else guards in volume; the recipe with children is in [`architecture.md`](architecture.md), section 2.8.
-- Pairing a catch-up failure with the run's own in `RunRulesCore`: if an engine caller outside the library appears.
 - Lazy `IndexCatalog` objects: if never-probed catalogs exceed 5% of a child's bytes and the root gate stays within
   2%.
 - `ComputeCostsFromRootSorts` and `FunctionToDag` over a context: when a scope-level "print a table as terms" API is
   scheduled.
-- A remap of descendants' cursors: only as part of the hidden-set remap.
-- Parent-visible ids winning over smaller ids: if a parent that is not frozen makes, in volume, terms its children
-  made first.
-- Pruning child rows an ancestor made redundant: if such rows are 25% or more of a child's bytes and children live
-  long.
 - Flattening hidden sets: if a child hides more than 25% of an ancestor layer of 10,000 rows or more.
 - Deduplicating driver keys across layer pieces: if such keys are 20% or more of child frames on a workload whose
   children are not small.
