@@ -15,13 +15,13 @@ namespace Eggnog.Relations.Tests
     /// <para>
     /// Commands write and run rules in contexts up to three deep (four levels with the root) and create children of
     /// frozen contexts only: a child drawn for a context that is still writable is created right after a freeze of
-    /// that context, which, like the copy egglog's push saves, never changes again. So a context with live children is
-    /// frozen, and only leaves are written. Commands also freeze contexts (the root at a random step, in two programs
-    /// of three, unless a child froze it before), dispose leaves, and in the history family delete and clear rows,
-    /// which every writable context may do: it has no live children, and it is the root or a child of a frozen
-    /// context. A step that finds no writable context creates a child of a frozen one instead, or disposes a leaf when
-    /// no context may have another child, so every program runs its steps. Family A starts from a pool of root ids
-    /// that rule constants name; family B from the terms <c>num(0..3)</c>.
+    /// that context, which never changes again. So a context with live children is frozen, and only leaves are
+    /// written. Commands also freeze contexts (the root at a random step, in two programs of three, unless a child
+    /// froze it before), dispose leaves, and in the history family delete and clear rows, which every writable context
+    /// may do: it has no live children, and it is the root or a child of a frozen context. A step that finds no
+    /// writable context creates a child of a frozen one instead, or disposes a leaf when no context may have another
+    /// child, so every program runs its steps. Family A starts from a pool of root ids that rule constants name;
+    /// family B from the terms <c>num(0..3)</c>.
     /// </para>
     /// <para>
     /// The generator keeps a structural model (which contexts live, are frozen, how deep, which ids each may use) so

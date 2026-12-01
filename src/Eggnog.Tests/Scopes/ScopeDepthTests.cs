@@ -21,7 +21,7 @@ namespace Eggnog.Tests.Scopes
 
         /// <summary>
         /// Probe deep_push.egg, which egglog at 5e655cae runs clean: <c>(datatype N (Z) (S N))</c>,
-        /// <c>(function ns (i64) (Set N) :no-merge)</c>, <c>(relation seen (i64))</c> and the rule
+        /// <c>(sort NS (Set N))</c>, <c>(function ns (i64) NS :no-merge)</c>, <c>(relation seen (i64))</c> and the rule
         /// <c>((seen x) (&lt; x 1000)) ((seen (+ x 1000)))</c>; then 100 nested pushes, push <c>d</c> making
         /// <c>$td = (S $t(d-1))</c>, asserting <c>(seen d)</c>, setting <c>(ns d)</c> to <c>(set-of $td $t(d-10))</c> from
         /// 10 on, running once and checking <c>(seen d+1000)</c>. At the bottom <c>(union $t50 $t60)</c> makes the sets

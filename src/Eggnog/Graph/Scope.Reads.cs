@@ -22,8 +22,9 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
-        /// <exception cref="RuleEvaluationException">A primitive that a fact computes threw; the scope is not
-        /// faulted.</exception>
+        /// <exception cref="RuleEvaluationException">A primitive that a fact computes threw; the scope is not faulted.
+        /// Or the call reported a merge failure that an earlier write or run left unreported
+        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
         /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
         /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
@@ -59,7 +60,8 @@ namespace Eggnog
         /// <exception cref="ArgumentException">The term is not ground, or holds a class this scope cannot
         /// use.</exception>
         /// <exception cref="RuleEvaluationException">A primitive that the term computes threw; the scope is not
-        /// faulted.</exception>
+        /// faulted. Or the call reported a merge failure that an earlier write or run left unreported
+        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
         /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
         /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
@@ -86,7 +88,8 @@ namespace Eggnog
         /// <exception cref="ArgumentException">The term is not ground, or holds a class this scope cannot
         /// use.</exception>
         /// <exception cref="RuleEvaluationException">A primitive that the term computes threw; the scope is not
-        /// faulted.</exception>
+        /// faulted. Or the call reported a merge failure that an earlier write or run left unreported
+        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
         /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
         /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
@@ -185,7 +188,8 @@ namespace Eggnog
         /// function.</exception>
         /// <exception cref="ArgumentException">A class value is not usable in this scope.</exception>
         /// <exception cref="RuleEvaluationException">A primitive that the term computes threw; the scope is not
-        /// faulted.</exception>
+        /// faulted. Or the call reported a merge failure that an earlier write or run left unreported
+        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) and the scope,
         /// which is not frozen, has a rebuild of its own that ran out before it finished, which the read would finish
         /// first and which takes one. The scope is not faulted. A frozen scope, and one whose rebuilds finished, reads
@@ -318,7 +322,8 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
-        /// usable.</exception>
+        /// usable. Or the call reported a merge failure that an earlier write or run left unreported
+        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
         /// not faulted, but every later query throws the same way.</exception>
@@ -339,7 +344,8 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
-        /// usable.</exception>
+        /// usable. Or the call reported a merge failure that an earlier write or run left unreported
+        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
         /// not faulted, but every later query throws the same way.</exception>
@@ -364,7 +370,8 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
-        /// usable.</exception>
+        /// usable. Or the call reported a merge failure that an earlier write or run left unreported
+        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
         /// not faulted, but every later query throws the same way.</exception>

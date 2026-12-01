@@ -170,7 +170,8 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// An exception escaping a child's flush (here a merge primitive that throws while the child's staged rows
-        /// merge) faults the child, which then refuses every write; the frozen parent is untouched.
+        /// merge) faults the child, which then refuses every write, and <c>CreateChild</c> as faulted rather than as
+        /// not frozen; the frozen parent is untouched.
         /// </summary>
         [Fact]
         public void AThrowingFlushFaultsTheChild()
@@ -195,6 +196,7 @@ namespace Eggnog.Relations.Tests
             child.StageRow(f, [a, g.Int(3)]);
             Assert.Throws<InvalidOperationException>(() => child.FlushUpdates());
             Assert.True(child.IsFaulted);
+            Assert.Equal("An operation of this context failed and left it inconsistent; it can only be disposed.", Assert.Throws<InvalidOperationException>(() => child.CreateChild()).Message);
             Assert.Throws<InvalidOperationException>(() => child.StageRow(f, [a, g.Int(4)]));
             Assert.Throws<InvalidOperationException>(() => child.FlushUpdates());
 

@@ -305,6 +305,28 @@ namespace Eggnog.Tests.Scopes
         }
 
         /// <summary>
+        /// <c>CreateChild</c> from inside the writable scope's own <c>Write</c> batch is refused as writable, not as a
+        /// call made while the batch is open: the call does not enter the scope, so it never meets the batch, which
+        /// goes on, and the writes it makes before and after the call both land.
+        /// </summary>
+        [Fact]
+        public void CreateChildInsideTheScopesOwnWriteBatchIsRefusedAsWritable()
+        {
+            var t = new ScopeTheory();
+            Exception? refused = null;
+            t.Root.Write(w =>
+            {
+                w.Assume(t.Fact.Of("a"));
+                refused = Record.Exception(() => t.Root.CreateChild());
+                w.Assume(t.Fact.Of("b"));
+            });
+
+            Assert.Equal("Scope 'root' is writable; freeze it before creating a child of it.", Assert.IsType<InvalidOperationException>(refused).Message);
+            Assert.True(t.Root.Check(t.Fact.Of("a"), t.Fact.Of("b")));
+            Assert.Empty(t.Root.Children);
+        }
+
+        /// <summary>
         /// Two children of one frozen scope each have a thread domain of their own: while one thread is inside a call
         /// of one child, another thread writes, runs and reads the other, and is refused a call into the first; then
         /// the first thread runs its child too, and neither child sees the other's facts.

@@ -178,6 +178,50 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
+        /// A child's freeze compacts its own layers as the root's freeze compacts the root's tables: a child of the
+        /// frozen root replaces rows too few for the automatic compaction, its freeze removes their tombstones, and a
+        /// child of the frozen child reads the compacted rows.
+        /// </summary>
+        [Fact]
+        public void AChildsFreezeCompactsItsOwnLayer()
+        {
+            var store = new Store(ParallelHeuristics.Serial);
+            var f = store.AddTable(MaxFunction(1), name: "f");
+            var root = store.Root;
+            var ids = Enumerable.Range(0, 64).Select(_ => root.NewId()).ToArray();
+            root.Freeze();
+            var child = root.CreateChild();
+            child.Write(state =>
+            {
+                foreach (var id in ids)
+                    state.StageInsert(f, [id, 1, state.Timestamp]);
+
+                return 0;
+            });
+
+            // The replaced rows leave tombstones below the automatic threshold (more than half the layer's rows), so
+            // only the forced compaction at the child's freeze removes them.
+            child.Write(state =>
+            {
+                foreach (var id in ids.Take(30))
+                    state.StageInsert(f, [id, 2, state.Timestamp]);
+
+                return 0;
+            });
+
+            var own = child.Tables!.TryGetLayer(f)!.Own;
+            Assert.Equal(30, own.StaleCount);
+            child.Freeze();
+            Assert.Equal(0, own.StaleCount);
+            Assert.Equal(64, own.Count);
+
+            var grandchild = child.CreateChild();
+            Assert.Equal(2u, Row(grandchild, f, ids[0])![1]);
+            Assert.Equal(1u, Row(grandchild, f, ids[63])![1]);
+            LookupPaths.Check(grandchild);
+        }
+
+        /// <summary>
         /// A table added after the root and a child froze is frozen and empty at the root; the frozen child answers for
         /// it through its parent without a layer, and children of the frozen child write and read it concurrently.
         /// </summary>

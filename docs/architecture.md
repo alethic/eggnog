@@ -715,7 +715,9 @@ Extractors over a frozen scope may run concurrently, one per thread.
   applies and a child takes from its parent, as egglog's `push` clones them. A failed host write keeps what its calls
   staged before the failure (section 2.7); a flush that fails before a later call of a batch fails that call, and the
   batch goes on.
-- A failure with no egglog counterpart faults the scope: a scheduler that throws, a merge that fails in a freeze, and an
+- A failure with no egglog counterpart faults the scope: a scheduler that throws; below the root, a merge failure that
+  a write or run left pending when the epochs ran out in its rebuild, so that the call threw `OverflowException`
+  instead, once the scope's next read, write, run or freeze that brings it up to date reports the failure; and an
   exception the engine cannot undo in a child (section 3.8). `Failure` keeps the exception, and every later call except
   `Dispose` throws `InvalidOperationException` with it as the inner exception. A faulted root makes the graph unusable.
 - Refusals made before anything changes (`ArgumentException`, a write's `FactConflictException`, a definition error)
@@ -1227,7 +1229,9 @@ counts and thread counts.
   egglog's answers. A translation runs every command at one writable root and records it in a log: a `push` marks the
   log, and a `pop` replays the log up to the mark into a fresh e-graph, the copy egglog's `push` saved, so ids rewind
   and what the push defined is gone, while interned base values stay, as egglog's copies share them. The replay is
-  exact because the e-graph runs serially. There is no `.egg` reader; the translations are C#.
+  exact because the e-graph runs serially. `bdd.egg`'s push block runs instead in a child of the frozen root, as
+  egglog runs it in the e-graph its `push` copied, and its `pop` disposes the child; it is also compared with the same
+  commands run at a fresh root. There is no `.egg` reader; the translations are C#.
 - egglog's programs and probes that use `push` and `pop`, ported by hand to the library, freeze the scope a push copies
   and run the push's commands in a child of it, as egglog runs them in the e-graph its `push` copied. After the `pop`,
   checks of what the `pop` restores read the frozen scope, and a later `push` is another child of it. From the first

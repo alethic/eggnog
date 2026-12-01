@@ -189,11 +189,14 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// A child subsumes a row of its frozen root, then unions the row's output class into the other row's, so that
-        /// its rebuild rewrites the row: the rewritten row stays subsumed, as in egglog, whose rebuild writes the row
-        /// it puts in the old one's place with the old row's subsumption (<c>rebuild_row</c>,
-        /// egglog-bridge/src/rule.rs:637-653; tests/term-encoding-subsume-rebuild-bug.egg, at 5e655cae). The child's
-        /// rules do not match the row and its extraction skips it, as at a writable root that subsumes and unions
-        /// alike; the frozen root's row is neither subsumed nor rewritten.
+        /// its rebuild rewrites the row: the rewritten row stays subsumed, as in egglog, whose native rebuild writes
+        /// the row it puts in the old one's place with the old row's subsumption cell, which the union-find's
+        /// <c>Canonicalizer</c> copies with the rest of the row (egglog-bridge/src/lib.rs:626-682,
+        /// core-relations/src/table/rebuild.rs:120-269 and core-relations/src/uf/mod.rs:74-186, at 5e655cae); when that
+        /// row meets another with its key, the merged row is subsumed if either was
+        /// (egglog-bridge/src/lib.rs:1080-1086). egglog's tests/term-encoding-subsume-rebuild-bug.egg checks the same
+        /// for a row whose key a union rewrites. The child's rules do not match the row and its extraction skips it, as
+        /// at a writable root that subsumes and unions alike; the frozen root's row is neither subsumed nor rewritten.
         /// </summary>
         [Fact]
         public void AChildsSubsumptionSurvivesItsOwnUnionThatRewritesTheRow()

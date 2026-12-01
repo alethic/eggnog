@@ -36,7 +36,8 @@ namespace Eggnog
         /// a lambda's, a callback's or a merge's: as egglog's failed run, the failure stops the iteration, whose matches
         /// applied before it stopped keep what they wrote before a call of theirs failed, merged and rebuilt; the iteration
         /// counts as run, so a later run does not apply the matches of a semi-naive rule it did not reach, as egglog's; and
-        /// the scope is not faulted. Or a scheduler threw: the scope is then faulted.</exception>
+        /// the scope is not faulted. Or a scheduler threw, or the call reported a merge failure that an earlier write
+        /// or run left unreported (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>): the
         /// step that ran out changes nothing, what the run's earlier iterations wrote stays, and the scope is not
         /// faulted, but every later call that needs an id or an epoch throws the same way. A rule that makes a term

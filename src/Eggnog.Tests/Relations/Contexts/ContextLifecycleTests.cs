@@ -244,8 +244,10 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// While one thread holds a context's domain, structural calls from another thread on the context throw and
-        /// change nothing: at the writable root, adding a table and freezing; in a child of the frozen root, disposing
-        /// and freezing. Once the domain is free they succeed.
+        /// change nothing: at the writable root, adding a table and freezing; in a child of the frozen root, disposing,
+        /// freezing and creating a child, which is refused as not frozen, as it is with the domain free, rather than as
+        /// in use. Once the domain is free, adding a table, freezing and disposing succeed, and the frozen child
+        /// creates a child.
         /// </summary>
         [Fact]
         public void TwoThreadsOnOneDomainThrow()
@@ -269,9 +271,11 @@ namespace Eggnog.Relations.Tests
             {
                 Assert.Throws<InvalidOperationException>(() => child.Dispose());
                 Assert.Throws<InvalidOperationException>(() => child.Freeze());
+                Assert.Equal("The context is not frozen; freeze it before creating a child of it.", Assert.Throws<InvalidOperationException>(() => child.CreateChild()).Message);
                 Assert.False(child.IsDisposed);
                 Assert.False(child.IsFrozen);
                 Assert.Equal(1, root.ChildCount);
+                Assert.Equal(0, child.ChildCount);
             });
 
             child.Freeze();
@@ -413,6 +417,29 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(1u, LayeredTestUtil.Row(child, f, ids[0])![1]);
             Assert.Equal(2u, LayeredTestUtil.Row(child, f, child.Find(ids[2]))![1]);
             child.Dispose();
+        }
+
+        /// <summary>
+        /// A faulted child of the frozen root, which is not frozen either, refuses <c>CreateChild</c> as faulted: the
+        /// faulted check comes before the refusal of a context that is not frozen. No child is added or counted, and
+        /// the faulted child can still be disposed.
+        /// </summary>
+        [Fact]
+        public void AFaultedWritableContextRefusesCreateChildAsFaulted()
+        {
+            var store = new Store(ParallelHeuristics.Serial);
+            store.Root.Freeze();
+            var faulted = store.Root.CreateChild();
+            Assert.Throws<InvalidOperationException>(() => faulted.Write<int>(_ => throw new InvalidOperationException("inside")));
+            Assert.True(faulted.IsFaulted);
+            Assert.False(faulted.IsFrozen);
+
+            var refused = Assert.Throws<InvalidOperationException>(() => faulted.CreateChild());
+            Assert.Equal("An operation of this context failed and left it inconsistent; it can only be disposed.", refused.Message);
+            Assert.Equal(0, faulted.ChildCount);
+            Assert.False(faulted.Gate.HasLiveDescendants);
+            faulted.Dispose();
+            Assert.True(faulted.IsDisposed);
         }
 
         /// <summary>

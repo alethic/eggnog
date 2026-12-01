@@ -156,7 +156,8 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread; or the call
         /// comes from a run observer ("Not allowed inside a run observer"), from inside another call of its thread
         /// domain (a query callback, a write), or from a primitive, lattice, filter or cost function.</exception>
-        /// <exception cref="RuleEvaluationException">A merge the freeze ran failed; the scope is then
+        /// <exception cref="RuleEvaluationException">Below the root, a merge failure that an earlier write or run left
+        /// pending when the graph's epochs ran out in its rebuild (<see cref="IsFaulted"/>); the scope is then
         /// faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) while the freeze
         /// brought the scope up to date: the scope is neither frozen nor faulted.</exception>

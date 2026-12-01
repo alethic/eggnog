@@ -14,7 +14,8 @@ namespace Eggnog.Tests.Differential
     /// contexts and checked against the program's literal encoding at one root (<see cref="LiteralOracle"/>). At every
     /// check each scope's view and every query's answer must equal the oracle's facts for its context constant, except
     /// in a scope frozen as it is (<see cref="ScopedCommandKind.FreezeAsIs"/>), whose rules may not have matched its
-    /// newest rows; its descendants, which saturate over those rows, are compared. 300 seeds by default;
+    /// newest rows; its descendants, which saturate over those rows, are compared. With 300 seeds or more, some scope
+    /// frozen as it is must differ from the oracle at a check, as only an unsaturated one can. 300 seeds by default;
     /// <c>EGGNOG_SEEDS</c> raises it. A failing program prints itself.
     /// </summary>
     public sealed class ScopeDifferentialTests
@@ -27,17 +28,23 @@ namespace Eggnog.Tests.Differential
 
         /// <summary>
         /// Every seed's program agrees with its literal encoding at every check. At most three failing programs are
-        /// reported.
+        /// reported. With the default number of seeds or more, some scope frozen as it is differs from the encoding at
+        /// a check, which shows that the driver freezes such a scope without saturating it.
         /// </summary>
         [Fact]
         public void ScopesAgreeWithTheLiteralEncoding()
         {
             var failures = new List<string>();
+            var unsaturated = 0;
             for (var seed = 0; seed < Seeds() && failures.Count < 3; seed++)
-                if (Run(seed) is { } failure)
+                if (Run(seed, ref unsaturated) is { } failure)
                     failures.Add(failure);
 
             Assert.True(failures.Count == 0, string.Join("\n\n", failures));
+
+            // Fewer seeds than the default may hold no scope frozen as it is that differs.
+            if (Seeds() >= DefaultSeeds)
+                Assert.True(unsaturated > 0, "no scope frozen as it is differs from the literal encoding");
         }
 
         /// <summary>
@@ -60,9 +67,10 @@ namespace Eggnog.Tests.Differential
         }
 
         /// <summary>
-        /// Runs one seed; returns a description of the first disagreement, or <c>null</c>.
+        /// Runs one seed; returns a description of the first disagreement, or <c>null</c>, and counts in
+        /// <paramref name="unsaturated"/> the views of scopes frozen as they are that differ from the encoding.
         /// </summary>
-        static string? Run(int seed)
+        static string? Run(int seed, ref int unsaturated)
         {
             var program = ScopedProgram.Generate(seed, false);
             var scoped = new ScopedDriver(program, inheritWatermarks: true);
@@ -91,9 +99,14 @@ namespace Eggnog.Tests.Differential
 
                 foreach (var (scope, rendering) in expected)
                 {
-                    // The oracle's fixpoint is not the view of a scope frozen as it is.
+                    // The oracle's fixpoint is not the view of a scope frozen as it is: count the views that differ.
                     if (asIs.Contains(scope))
+                    {
+                        if (string.Equals(actual[scope], rendering, StringComparison.Ordinal) == false)
+                            unsaturated++;
+
                         continue;
+                    }
 
                     if (string.Equals(actual[scope], rendering, StringComparison.Ordinal) == false)
                     {
