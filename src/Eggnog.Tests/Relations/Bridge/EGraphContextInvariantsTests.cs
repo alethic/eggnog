@@ -119,27 +119,38 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The storage parts are reported too: the bridge composes the storage checker (here its descendant-gate item).
+        /// The storage parts are reported too: the bridge composes the storage checker (here its frozen-prefix item).
         /// </summary>
         [Fact]
         public void StorageViolationsAreReported()
         {
             var g = new ContextGraph();
+            var a = g.Root.FreshId();
+            var b = g.Root.FreshId();
             g.Root.Freeze();
             using var child = g.Root.CreateChild();
-            g.Root.Context.Gate.Enter();
+            child.StageUnion(a, b);
+            child.Freeze();
+            child.CheckInvariants();
+
+            // The child's union moves an id, so its freeze builds a flattened map; without it, the find its children
+            // get disagrees with the context's chain.
+            var field = typeof(Context).GetField("flattened", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var flattened = field.GetValue(child.Context);
+            Assert.NotNull(flattened);
+            field.SetValue(child.Context, null);
             try
             {
-                var error = Assert.Throws<ContextInvariantException>(() => g.Root.CheckInvariants());
-                Assert.NotEmpty(error.Violations);
+                var error = Assert.Throws<ContextInvariantException>(() => child.CheckInvariants());
+                Assert.Contains(error.Violations, v => v.StartsWith("frozen prefix:"));
                 Assert.Equal(0, error.Violations.Count(v => v.StartsWith("C")));
             }
             finally
             {
-                g.Root.Context.Gate.Exit();
+                field.SetValue(child.Context, flattened);
             }
 
-            g.Root.CheckInvariants();
+            child.CheckInvariants();
         }
 
         /// <summary>

@@ -9,9 +9,9 @@ namespace Eggnog
     /// or a primitive's (<see cref="EnginePrimitiveTables"/>): egglog's <c>WriteState</c> and <c>ReadState</c> over the
     /// call's <c>ExecutionState</c>, so that writes are staged with the iteration's other writes. Values are of their
     /// columns' types, a class a sort value usable in the scope the call runs in. A write is checked as a head's is, when
-    /// it is made: a function whose merge is not a lattice is written only at the root, a deletion only where the scope may
-    /// delete, and a subsumption only of a subsumable table. The first refusal is recorded, so that it fails the call's
-    /// rule even when the host code caught it. Valid only during the call.
+    /// it is made: a function whose merge is not a lattice is written only at the root, and a subsumption only of a
+    /// subsumable table. The first refusal is recorded, so that it fails the call's rule even when the host code caught
+    /// it. Valid only during the call.
     /// </summary>
     internal sealed class EngineTables
     {
@@ -141,13 +141,10 @@ namespace Eggnog
         /// <param name="b">The other's.</param>
         public void UnionCells(uint a, uint b) => new Relations.UnionAction(Scope.Graph.Engine).Union(State, a, b);
 
-        /// <inheritdoc cref="ITableWriter.Remove"/>
+        /// <inheritdoc cref="RuleCallbackContext.Remove"/>
         public void Remove(TableHandle table, ReadOnlySpan<object> keys)
         {
             var key = Row(table, keys, 0, writes: true);
-            if (Scope.Engine.RetractionRefusal is { } why)
-                throw Refuse(new InvalidOperationException($"'{table.Name}' cannot lose a row in '{Scope.Path}': {why}."));
-
             Action(table).Remove(State, key);
         }
 

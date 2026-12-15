@@ -55,12 +55,12 @@ namespace Eggnog.Tests.Scopes
         }
 
         /// <summary>
-        /// A release holds its domain's release lock. A scope disposed while another thread holds its domain for a
+        /// A release holds the scope guard's release lock. A scope disposed while another thread holds its domain for a
         /// release does not wait for that release: its own release is deferred, and the other release runs it as it
         /// leaves the domain, though no call enters the scope meanwhile.
         /// </summary>
         [Fact]
-        public async Task AScopeDisposedDuringAnotherReleaseOfItsDomainIsReleasedWhenThatReleaseEnds()
+        public async Task AScopeDisposedDuringAnotherReleaseOfItIsReleasedWhenThatReleaseEnds()
         {
             var t = new ScopeTheory();
             t.Root.Freeze();

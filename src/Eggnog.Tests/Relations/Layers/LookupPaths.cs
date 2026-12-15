@@ -33,13 +33,7 @@ namespace Eggnog.Relations.Tests
         /// </summary>
         /// <param name="context">The root, or a child of a frozen context.</param>
         /// <returns>The visible rows, by table, by key.</returns>
-        public static Dictionary<TableId, Dictionary<string, uint[]>> CheckLayers(Context context)
-        {
-            if (context.Tables is { } tables)
-                Assert.False(tables.NeedsCatchUp, "the comparison needs a context caught up with its ancestors");
-
-            return Run(context, null, false);
-        }
+        public static Dictionary<TableId, Dictionary<string, uint[]>> CheckLayers(Context context) => Run(context, null, false);
 
         /// <summary>
         /// Checks every table of <paramref name="context"/>.

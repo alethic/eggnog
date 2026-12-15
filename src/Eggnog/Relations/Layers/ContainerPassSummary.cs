@@ -12,12 +12,9 @@ namespace Eggnog.Relations
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The dirty ids come in two kinds. Inherited ones are the ancestors' (their container logs' Dirty streams), which
-    /// the ancestors closed over their own views and re-stamped their own rows for: the context re-stamps only its own
-    /// rows naming them. Found ones are the context's own: the containers its pass rebuilt in place, and every
-    /// container of its view that holds a dirty id, transitively; the context re-stamps its own rows and the visible
-    /// ancestor rows naming them (<see cref="Restamp"/>, the non-local ones), and logs them for its descendants
-    /// (<see cref="Found"/>).
+    /// The dirty ids are the ones the pass found: the containers it rebuilt in place, and every container of the
+    /// context's view that holds a dirty id, transitively. The context re-stamps its own rows and the visible ancestor
+    /// rows naming them (<see cref="Restamp"/>, the non-local ones).
     /// </para>
     /// <para>
     /// Owned and reused by one context's layers (<see cref="ContainerPassScratch"/>), except <see cref="Empty"/>; valid
@@ -35,7 +32,6 @@ namespace Eggnog.Relations
         internal static ContainerPassSummary Empty { get; } = new();
 
         readonly OrderedValueSet dirty = new();
-        readonly List<uint> found = new();
         readonly List<uint> restamp = new();
         bool changed;
 
@@ -46,24 +42,13 @@ namespace Eggnog.Relations
         public bool Changed => changed;
 
         /// <summary>
-        /// Gets the number of dirty ids, inherited and found.
-        /// </summary>
-        public int DirtyCount => dirty.Count;
-
-        /// <summary>
-        /// Gets every dirty id, inherited and found, in the order noted: the ids whose rows in the context's own layers
-        /// are re-stamped.
+        /// Gets every dirty id the pass found, in the order noted: the ids whose rows in the context's own layers are
+        /// re-stamped.
         /// </summary>
         public ReadOnlySpan<uint> Dirty => dirty.AsSpan();
 
         /// <summary>
-        /// Gets the dirty ids the pass found itself, in the order noted: what the context's container log's Dirty
-        /// stream gains for its descendants.
-        /// </summary>
-        public ReadOnlySpan<uint> Found => CollectionsMarshal.AsSpan(found);
-
-        /// <summary>
-        /// Gets the found dirty ids that are not local to the context: the ids whose visible ancestor rows the context
+        /// Gets the dirty ids that are not local to the context: the ids whose visible ancestor rows the context
         /// re-stamps by hiding and copying them (<see cref="ContextTables.RebuildPass"/>).
         /// </summary>
         public ReadOnlySpan<uint> Restamp => CollectionsMarshal.AsSpan(restamp);
@@ -74,7 +59,6 @@ namespace Eggnog.Relations
         internal void Clear()
         {
             dirty.Clear();
-            found.Clear();
             restamp.Clear();
             changed = false;
         }
@@ -83,12 +67,6 @@ namespace Eggnog.Relations
         /// Records that the pass claimed an id or changed a container entry.
         /// </summary>
         internal void NoteChange() => changed = true;
-
-        /// <summary>
-        /// Records an inherited dirty id.
-        /// </summary>
-        /// <param name="id">The id.</param>
-        internal void NoteInherited(uint id) => dirty.Add(id);
 
         /// <summary>
         /// Records a dirty id the pass found.
@@ -101,7 +79,6 @@ namespace Eggnog.Relations
             if (dirty.Add(id) == false)
                 return false;
 
-            found.Add(id);
             if (local == false)
                 restamp.Add(id);
 

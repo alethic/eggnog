@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -31,10 +30,9 @@ namespace Eggnog.Relations
     /// </para>
     /// <para>
     /// Locks. A frozen level's layers are read without locks: nothing writes them after the volatile write of its
-    /// frozen flag. A writable level's are read under their shard locks: the reader's own, written by its rule tasks,
-    /// and a writable ancestor's, idle while a descendant runs but read from a callback of its own run too; those locks
-    /// are uncontended, since one thread domain holds every writable level. Level 0 is always read under its locks: the
-    /// root's environments take containers of values from any context and thread
+    /// frozen flag. A writable level's are read under their shard locks, since its rule tasks write them; the only
+    /// writable level a reader sees is its own, as every ancestor of a context is frozen. Level 0 is always read under
+    /// its locks: the root's environments take containers of values from any context and thread
     /// (<see cref="ContainerEnv{TContainer}.GetOrInsertShared"/>), and a shard resize writes its arrays one after the
     /// other.
     /// </para>
@@ -45,41 +43,21 @@ namespace Eggnog.Relations
     /// (<see cref="Freeze"/>).
     /// </para>
     /// <para>
-    /// Log. The context's container log (<see cref="Log"/>) records, while the context has live descendants, every
-    /// container of classes that appears in one of its layers' own environments, which those descendants read through
-    /// their cursors into it, as they read the root's from the store's (<see cref="Store.ContainerLog"/>), and the ids
-    /// of the containers its passes rebuilt in place.
-    /// </para>
-    /// <para>
     /// Interning. A writable context interns a container of classes its view does not hold in its own layer of the
     /// type, under an id minted from its id blocks (<see cref="GetOrInsert{TContainer}"/>), as egglog interns in the
     /// copy its push makes: rule actions, external functions and the library's encodes reach it. The ancestors never
     /// see such a container, and a frozen context interns none. The context's id blocks are reserved on the shared
     /// counter after it was created, so the local id is larger than every id that existed then, and a container that
-    /// existed before the context wins any later merge with it, as in egglog's push; a container a writable ancestor
-    /// makes after one of the context's blocks was reserved may have the larger id. Under a writable ancestor that
-    /// later gains an equal content, the smaller id wins (<see cref="SettleCollision{TContainer}"/>).
+    /// existed before the context wins any later merge with it, as in egglog's push. Its ancestors are frozen, so none
+    /// makes a container of classes after the context exists.
     /// </para>
     /// <para>
-    /// Rebuild. The context's container pass (<see cref="RebuildPass"/>), one per pass of its rebuild, or, in a first
-    /// pass whose catch-up copied ancestor rows, as many as it takes for one to change nothing, claims the ancestor
-    /// containers that hold the context's own new losers, copying them into its layers under their ids, which it then
-    /// shadows (<see cref="Claim{TContainer}"/>), and rebuilds what its layers hold, what it interned and what
+    /// Rebuild. The context's container pass (<see cref="RebuildPass"/>), one per pass of its rebuild, claims the
+    /// ancestor containers that hold the context's own new losers, copying them into its layers under their ids, which
+    /// it then shadows (<see cref="Claim{TContainer}"/>), and rebuilds what its layers hold, what it interned and what
     /// it claimed, against its union-find, merging contents that become equal anywhere in its view, as egglog rebuilds
     /// the containers of the copy its push makes. Every id its layers hold is local to it, interned there, or an
     /// ancestor's, claimed.
-    /// </para>
-    /// <para>
-    /// Catch-up. A writable ancestor may gain containers of classes after the context exists. Before the rebuild's
-    /// loop the context reads them from the ancestors' container logs and keeps those that concern it
-    /// (<see cref="ScanAdds"/>); its first pass then claims those it sees under an id or with an element not canonical
-    /// in it, merges at once those whose content its layers hold under another id, claimed or interned, and adopts
-    /// content an ancestor put on an id it shadows (<see cref="CatchUp"/>). Containers whose rebuild does not depend
-    /// on the order of their unions it then holds as a fresh root replaying the same commands in the same order would,
-    /// up to the ids of what it interned. A map whose keys collapse follows the history of the level that holds it,
-    /// the context's for a copy it claimed and the ancestor's otherwise, so it may depart from the replay: such a map
-    /// may end elsewhere, the context imports the merges of container ids the ancestor's history makes, and an id may
-    /// hold two contents where the replay holds one (decisions row 9).
     /// </para>
     /// </remarks>
     internal sealed partial class ContainerLayers
@@ -95,13 +73,6 @@ namespace Eggnog.Relations
         /// Domain thread only.
         /// </summary>
         int containerMark;
-
-        /// <summary>
-        /// The Added entries of the unsettled ancestors' container logs, with each one's ancestor depth, that the
-        /// pre-loop scan kept for the rebuild's catch-up (<see cref="ScanAdds"/>, <see cref="CatchUp"/>), sorted;
-        /// <c>null</c> when none is kept. Domain thread only.
-        /// </summary>
-        List<(int Depth, ContainerLogEntry Entry)>? pending;
 
         /// <summary>
         /// The layers by container type id; an index past the end, or a <c>null</c> slot, means no layer. Never written
@@ -131,7 +102,6 @@ namespace Eggnog.Relations
             this.parent = parent;
             this.idBlocks = idBlocks;
             this.parallelism = parallelism;
-            Log = new ContainerLog { Clock = owner.Store.ChangeClock };
         }
 
         /// <summary>
@@ -154,24 +124,6 @@ namespace Eggnog.Relations
             get => containerMark;
             internal set => containerMark = value;
         }
-
-        /// <summary>
-        /// Gets whether the pre-loop scan kept Added entries of the ancestors' container logs that the rebuild's
-        /// catch-up has not handled yet (<see cref="ScanAdds"/>): the context is not clean meanwhile. Domain thread
-        /// only.
-        /// </summary>
-        public bool HasPending => pending is { Count: > 0 };
-
-        /// <summary>
-        /// Gets the number of Added entries the pre-loop scan kept for the catch-up. A test hook. Domain thread only.
-        /// </summary>
-        internal int PendingCount => pending?.Count ?? 0;
-
-        /// <summary>
-        /// Gets the context's container log: every own environment of its layers records into it, while it is active,
-        /// each container of classes that appears there (<see cref="ContainerLog"/>).
-        /// </summary>
-        public ContainerLog Log { get; }
 
         /// <summary>
         /// Gets whether the context is frozen, and its layers read without locks. One volatile read.
@@ -242,10 +194,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets the context's layer of the type <paramref name="root"/> holds, creating it, with an empty own
-        /// environment that records into the context's container log (<see cref="Log"/>), on first use. Thread-safe:
-        /// rule tasks of the context may race here and get one layer, the one whose copy of the slots was published
-        /// first. The slots are published without a lock; creating a layer takes the log's lock once, to attach the new
-        /// environment, and a task whose copy lost the race takes it once more, to detach its own.
+        /// environment, on first use. Thread-safe: rule tasks of the context may race here and get one layer, the one
+        /// whose copy of the slots was published first. The slots are published without a lock.
         /// </summary>
         /// <typeparam name="TContainer">The container type.</typeparam>
         /// <param name="root">The root's environment of the type.</param>
@@ -261,26 +211,13 @@ namespace Eggnog.Relations
             {
                 var current = Volatile.Read(ref slots);
                 if (index < current.Length && current[index] is { } existing)
-                {
-                    // A layer that lost the race was never published: nothing recorded into its environment.
-                    if (layer is not null)
-                        Log.Detach(layer.OwnBase);
-
                     return Unsafe.As<ContainerLayer<TContainer>>(existing);
-                }
 
                 // The context freezes on its domain thread while none of its rule tasks runs.
                 if (frozen)
                     throw new InvalidOperationException("A frozen context's container layers never change.");
 
-                // The own environment gets the log before the layer is published, so every task that finds the layer
-                // records into it.
-                if (layer is null)
-                {
-                    layer = new ContainerLayer<TContainer>(root, parallelism);
-                    Log.Attach(layer.OwnBase);
-                }
-
+                layer ??= new ContainerLayer<TContainer>(root, parallelism);
                 var grown = new ContainerLayerBase?[Math.Max(current.Length, index + 1)];
                 Array.Copy(current, grown, current.Length);
                 grown[index] = layer;

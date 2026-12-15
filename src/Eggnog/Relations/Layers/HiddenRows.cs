@@ -7,7 +7,7 @@ namespace Eggnog.Relations
     /// <summary>
     /// The rows of one ancestor layer that a view does not see: at most two sealed <see cref="HiddenSet"/>s,
     /// <see cref="Frozen"/> (every frozen level's hides folded into one set, precomputed when the deepest of them
-    /// froze) and <see cref="Live"/> (the hides of the levels that are not frozen: one set, or their union). A view's
+    /// froze) and <see cref="Live"/> (the hides of the view's own context while it is writable). A view's
     /// own layer, and every layer of the root, hide nothing: <see cref="None"/>.
     /// </summary>
     /// <remarks>
@@ -21,7 +21,7 @@ namespace Eggnog.Relations
         /// Initializes the hidden rows of a layer.
         /// </summary>
         /// <param name="frozen">The frozen levels' hides, sealed, or <c>null</c>.</param>
-        /// <param name="live">The other levels' hides, sealed, or <c>null</c>.</param>
+        /// <param name="live">The writable context's own hides, sealed, or <c>null</c>.</param>
         public HiddenRows(HiddenSet? frozen, HiddenSet? live)
         {
             Debug.Assert(frozen is null || frozen.IsSealed, "a view was built over a hidden set that is not sealed");
@@ -41,7 +41,7 @@ namespace Eggnog.Relations
         public HiddenSet? Frozen { get; }
 
         /// <summary>
-        /// Gets the hides of the levels that are not frozen, or <c>null</c>.
+        /// Gets the hides of the view's own context while it is writable, or <c>null</c>.
         /// </summary>
         public HiddenSet? Live { get; }
 

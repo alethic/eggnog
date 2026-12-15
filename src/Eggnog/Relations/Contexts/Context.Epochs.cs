@@ -73,9 +73,9 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Gets the floor below which an ancestor's newly caught-up row would escape this context's semi-naive
-        /// evaluation: <c>max(CreatedAt, the largest epoch passed to NoteRuleRun)</c>. Every watermark the context can
-        /// use is at most this.
+        /// Gets the floor below which none of the context's new rows may be stamped, which the rule watermarks rely on:
+        /// <c>max(CreatedAt, the largest epoch passed to NoteRuleRun)</c>. Every watermark the context can use is at
+        /// most this.
         /// </summary>
         internal uint SemiNaiveFloor => semiNaiveFloor;
 

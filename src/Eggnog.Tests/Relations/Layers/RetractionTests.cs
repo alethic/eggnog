@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 
 using Xunit;
@@ -10,66 +9,18 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// Tests for <see cref="RetractionGuard"/> and its enforcement points. Only a frozen context has children, so a
-    /// context that can be written has no live descendants and a child's parent is frozen: the root and a child retract
-    /// rows of shared and context-private tables alike. A subsumption is a value change, not a retraction, and is not
-    /// checked (<see cref="ChildSubsumeAndDeleteTests"/>). Every cell of the guard's table a writable context reaches,
-    /// the guard execution states carry, a child's guard consulted at each enforcement point, and a child's deletes and
-    /// clears.
+    /// context that can be written has no child and a child's parent is frozen: the root and a child retract rows of
+    /// shared and context-private tables alike, and the guard, a child's alone, records a child's retractions and
+    /// refuses none on its descendants' account. A subsumption is a value change, not a retraction, and is not recorded
+    /// (<see cref="ChildSubsumeAndDeleteTests"/>). The guard execution states carry, a child's guard recording at each
+    /// enforcement point, and a child's deletes and clears.
     /// </summary>
     public class RetractionTests
     {
 
         /// <summary>
-        /// Whether a check passes.
-        /// </summary>
-        static bool Allowed(Action check)
-        {
-            try
-            {
-                check();
-                return true;
-            }
-            catch (InvalidOperationException)
-            {
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// Asserts the two checks of <paramref name="guard"/> for a shared and a private table.
-        /// </summary>
-        static void AssertCell(RetractionGuard guard, TableId shared, TableId @private, bool remove, bool clear)
-        {
-            Assert.Equal(remove, Allowed(() => guard.CheckRemove(shared)));
-            Assert.Equal(clear, Allowed(() => guard.CheckClear(shared)));
-            guard.CheckRemove(@private);
-            guard.CheckClear(@private);
-        }
-
-        [Fact]
-        public void EveryCellOfTheTableHolds()
-        {
-            var store = new Store(ParallelHeuristics.Serial);
-            var f = store.AddTable(MaxFunction(1), name: "f");
-            var p = store.AddTable(MaxFunction(1), name: "p", contextPrivate: true);
-            var root = store.Root;
-            var rootGuard = store.Schema.RootGuard;
-            Assert.Same(rootGuard, root.Database.RetractionGuard);
-
-            // Root, no live descendants: everything.
-            AssertCell(rootGuard, f, p, true, true);
-
-            // Child, no live descendants, parent frozen: everything.
-            root.Freeze();
-            var child = root.CreateChild();
-            var guard = child.Tables!.Guard;
-            Assert.Same(guard, child.Database.RetractionGuard);
-            AssertCell(guard, f, p, true, true);
-        }
-
-        /// <summary>
-        /// A bare database's states carry no guard; a store's always carry their database's, which decides when a
-        /// removal is staged. The root guard returns after one gate read while the root has no live descendants.
+        /// A state always carries its database's guard, which records a removal when it is staged: a bare database and
+        /// the root have none, a child has its own, and a state's clone carries the same guard.
         /// </summary>
         [Fact]
         public void AStoreStateAlwaysCarriesItsDatabasesGuard()
@@ -78,26 +29,28 @@ namespace Eggnog.Relations.Tests
             var f = store.AddTable(MaxFunction(1), name: "f");
             var root = store.Root;
             Assert.Null(new Database().CreateExecutionState().Guard);
-            Assert.Same(store.Schema.RootGuard, root.Database.GuardForNewState());
+            Assert.Null(root.Database.RetractionGuard);
 
-            // Without a descendant the root's guard allows everything.
+            // The root's states carry no guard, and stage a removal with nothing to record.
             var early = root.Database.CreateExecutionState();
-            Assert.Same(store.Schema.RootGuard, early.Guard);
+            Assert.Null(early.Guard);
             early.StageRemove(f, [1u]);
 
-            // The root's states and their clones carry the root's guard, a child's states the child's.
+            // A child's states carry the child's guard, and their clones the same; the root's still carry none.
             root.Freeze();
             var child = root.CreateChild();
-            var state = root.Database.CreateExecutionState();
-            Assert.Same(store.Schema.RootGuard, state.Guard);
-            Assert.Same(state.Guard, state.Clone().Guard);
-            Assert.Same(child.Tables!.Guard, child.Database.CreateExecutionState().Guard);
+            var guard = child.Tables!.Guard;
+            Assert.Same(guard, child.Database.RetractionGuard);
+            var state = child.Database.CreateExecutionState();
+            Assert.Same(guard, state.Guard);
+            Assert.Same(guard, state.Clone().Guard);
+            Assert.Null(root.Database.CreateExecutionState().Guard);
         }
 
         /// <summary>
-        /// Under a frozen parent a child deletes and clears, and each of its enforcement points consults its guard: a
-        /// removal staged through an execution state, a rule's remove, a buffer of <see cref="Database.NewBuffer"/>
-        /// and its fresh handle, and a clear.
+        /// Under a frozen parent a child deletes and clears, and each of its enforcement points records the retraction
+        /// through its guard: a removal staged through an execution state, a rule's remove, a buffer of
+        /// <see cref="Database.NewBuffer"/> and its fresh handle, and a clear.
         /// </summary>
         [Fact]
         public void EveryEnforcementPointConsultsTheGuard()
@@ -122,8 +75,8 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(1u, Row(root, f, a)![1]);
 
             // Each enforcement point of a sibling stages into a shared table of its own. The guard records each
-            // retraction it allows on the table's layer (HasRetractions), and nothing else records one before a merge
-            // applies a removal: read with nothing flushed or merged, the record shows that the guard was consulted.
+            // retraction on the table's layer (HasRetractions), and nothing else records one before a merge applies a
+            // removal: read with nothing flushed or merged, the record shows that the guard was consulted.
             var staging = root.CreateChild();
             var state = staging.Database.CreateExecutionState();
             state.StageRemove(points[0], [a]);

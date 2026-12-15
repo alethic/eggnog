@@ -164,7 +164,6 @@ namespace Eggnog.Relations.Tests
 
             var table = store.Schema[f]!.Root;
             Assert.Equal(30, table.StaleCount);
-            Assert.Same(root.Gate, table.CompactionGate);
             root.Freeze();
             Assert.Equal(0, table.StaleCount);
             Assert.Equal(64, table.Count);

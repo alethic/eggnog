@@ -70,8 +70,8 @@ namespace Eggnog.Relations.Tests
             });
 
             Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures.Take(3)));
-            Assert.Equal(0, middle.Gate.LiveDescendants);
-            Assert.Equal(1, root.Gate.LiveDescendants);
+            Assert.Equal(0, middle.ChildCount);
+            Assert.Equal(1, root.ChildCount);
         }
 
         /// <summary>

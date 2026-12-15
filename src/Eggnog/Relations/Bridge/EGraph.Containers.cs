@@ -27,11 +27,11 @@ namespace Eggnog.Relations
         /// </summary>
         /// <remarks>
         /// <paramref name="holdsIds"/> says whether the containers hold e-class ids. A child context interns such
-        /// eq-sort containers in its own container layers, under ids local to it, and rebuilds there those it interned,
-        /// those its own displacements reach, and those its writable ancestors gain later that concern it
-        /// (<see cref="ContainerLayers"/>). Containers over base values register with <c>holdsIds: false</c> and are
-        /// interned in the root's environment from every context. Registration is thread-safe, so children of a frozen
-        /// root may register from their own thread domains (<see cref="EGraphContext.GetContainerValue{TContainer}"/>).
+        /// eq-sort containers in its own container layers, under ids local to it, and rebuilds there those it interned
+        /// and those its own displacements reach (<see cref="ContainerLayers"/>). Containers over base values register
+        /// with <c>holdsIds: false</c> and are interned in the root's environment from every context. Registration is
+        /// thread-safe, so children of a frozen root may register from their own thread domains
+        /// (<see cref="EGraphContext.GetContainerValue{TContainer}"/>).
         /// </remarks>
         /// <typeparam name="TContainer">The container type.</typeparam>
         /// <param name="holdsIds">Whether the containers hold e-class ids.</param>

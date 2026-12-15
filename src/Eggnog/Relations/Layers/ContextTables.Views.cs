@@ -30,7 +30,7 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets a counter that moves whenever cached views are dropped because their structure changed: by the merge
-        /// epilogue, a rebuild that caught up with an ancestor, a clear and a freeze. Layer creation never moves it.
+        /// epilogue, a clear and a freeze. Layer creation never moves it.
         /// </summary>
         public long ViewGeneration => Interlocked.Read(ref viewGeneration);
 
@@ -43,10 +43,10 @@ namespace Eggnog.Relations
         /// <remarks>
         /// <para>
         /// An ancestor layer's hidden rows are split as in <see cref="HiddenRows"/>: the hides of the frozen levels are
-        /// the single set the deepest frozen ancestor folded at its freeze; the hides of the levels that are not frozen
-        /// are one set, or their union (<see cref="LayerStatistics.FilterMerges"/>). A frozen context's views fold
-        /// everything into the frozen part. A frozen context never caches beyond its arrays: for a table added after
-        /// its freeze it returns its parent's view.
+        /// the single set the deepest frozen ancestor folded at its freeze; a writable context's own hides are its
+        /// layer's set. A frozen context's views fold everything into the frozen part, its parent's fold and its own
+        /// hides unioned where both hide something (<see cref="LayerStatistics.FilterMerges"/>). A frozen context never
+        /// caches beyond its arrays: for a table added after its freeze it returns its parent's view.
         /// </para>
         /// <para>
         /// Requires every hidden set of the chain to be sealed, as it is outside a merge. Cost of a build: O(depth)
@@ -90,10 +90,9 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Drops cached views: with <paramref name="all"/>, every one (a rebuild that caught up with an ancestor, a
-        /// clear, a freeze); otherwise those of the tables whose structure changed since the last invalidation (the
-        /// merge epilogue). Moves <see cref="ViewGeneration"/> when anything changed. Domain thread, outside a search.
-        /// Nothing once frozen.
+        /// Drops cached views: with <paramref name="all"/>, every one (a clear, a freeze); otherwise those of the
+        /// tables whose structure changed since the last invalidation (the merge epilogue). Moves
+        /// <see cref="ViewGeneration"/> when anything changed. Domain thread, outside a search. Nothing once frozen.
         /// </summary>
         /// <param name="all">Whether to drop every view.</param>
         internal void InvalidateViews(bool all)
@@ -237,16 +236,13 @@ namespace Eggnog.Relations
             var layers = new LayerView?[depth + 1];
             layers[depth] = new LayerView(depth, own.Info, HiddenRows.None, frozen);
             var floor = ClearedFloor(table);
-            var frozenTop = frozen ? depth : DeepestFrozenAncestor();
 
-            // The levels that are not frozen and hide something of the table, in order: the only ones the loop below
-            // asks for hides, so a chain whose levels mostly hide nothing builds in O(depth), not O(depth²).
-            List<TableLayer>? hiders = null;
-            for (var level = Math.Max(floor, frozenTop) + 1; level <= depth; level++)
-                if (LayerAt(level, table) is { HasHidden: true } layer)
-                    (hiders ??= new List<TableLayer>()).Add(layer);
+            // Every ancestor is frozen: a frozen context folds its own hides into its views at its freeze, and a
+            // writable one reads the fold its parent made over the layers below and its own hides beside it.
+            var frozenTop = frozen ? depth : depth - 1;
 
-            List<HiddenSet>? live = null;
+            // The own layer's hides while the context is writable; a frozen context folded them at its freeze.
+            var ownHides = frozen == false && own.HasHidden ? own : null;
             for (var j = floor; j < depth; j++)
             {
                 if (AncestorInfo(j, table) is not { } info)
@@ -257,24 +253,7 @@ namespace Eggnog.Relations
                 if (frozenTop > j)
                     frozenPart = frozenTop == depth ? FoldAtFreeze(table, j, own, rowCount) : FrozenFold(frozenTop, table, j);
 
-                // The levels that are not frozen, above the layer: one set is used as it is, more are unioned.
-                (live ??= new List<HiddenSet>()).Clear();
-                if (hiders is not null)
-                    foreach (var hider in hiders)
-                        if (hider.Depth > Math.Max(j, frozenTop) && hider.HiddenOver(j) is { Count: > 0 } set)
-                            live.Add(set);
-
-                HiddenSet? livePart = null;
-                if (live.Count == 1)
-                {
-                    livePart = live[0];
-                }
-                else if (live.Count > 1)
-                {
-                    livePart = HiddenSet.Union(live.ToArray(), rowCount);
-                    statistics.FilterMerges++;
-                }
-
+                var livePart = ownHides?.HiddenOver(j) is { Count: > 0 } set ? set : null;
                 layers[j] = new LayerView(j, info, new HiddenRows(frozenPart, livePart), j == 0 ? schema.Store.Root.IsFrozen : chain[j].IsFrozen);
             }
 
@@ -325,19 +304,6 @@ namespace Eggnog.Relations
 
             statistics.FilterMerges++;
             return HiddenSet.Union([parentFold, ownSet], rowCount);
-        }
-
-        /// <summary>
-        /// Gets the depth of the deepest frozen ancestor (frozen contexts form a prefix of every chain), or −1 when the
-        /// root is not frozen. O(depth).
-        /// </summary>
-        int DeepestFrozenAncestor()
-        {
-            var top = -1;
-            for (var level = 0; level < depth && chain[level].IsFrozen; level++)
-                top = level;
-
-            return top;
         }
 
     }

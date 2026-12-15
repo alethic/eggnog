@@ -8,8 +8,8 @@ namespace Eggnog.Relations
     {
 
         /// <summary>
-        /// Makes the context read-only and shareable across threads. Its parent must be frozen already. A second call
-        /// does nothing.
+        /// Makes the context read-only and shareable across threads. Its parent is frozen already, since only a frozen
+        /// context has children. A second call does nothing.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -30,8 +30,8 @@ namespace Eggnog.Relations
         /// <param name="planRules">The rules to plan and warm, or <c>null</c> for every live rule.</param>
         /// <exception cref="ArgumentException">A rule in <paramref name="planRules"/> is not registered.</exception>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The parent is not frozen; the context is faulted; the call comes
-        /// from inside another operation of the same thread domain; or the domain is held by another thread.</exception>
+        /// <exception cref="InvalidOperationException">The context is faulted; the call comes from inside another
+        /// operation of the same thread domain; or the domain is held by another thread.</exception>
         /// <exception cref="PanicException">A failure was recorded (before the call, or by the flush or the
         /// rebuild).</exception>
         public void Freeze(IReadOnlyCollection<EGraphRuleId>? planRules = null)
@@ -42,8 +42,6 @@ namespace Eggnog.Relations
             context.ThrowIfDisposed();
             context.ThrowIfFaulted();
             ThrowIfReentrant(nameof(Freeze));
-            if (parent is { IsFrozen: false })
-                throw new InvalidOperationException("A context can be frozen only once its parent is.");
 
             // Resolve the rules before anything changes.
             var infos = new List<RuleInfo>();

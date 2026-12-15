@@ -70,11 +70,6 @@ namespace Eggnog.Relations
         volatile bool hasEqContainers;
 
         /// <summary>
-        /// The container log (<see cref="Log"/>), given to every environment that holds e-class ids.
-        /// </summary>
-        readonly ContainerLog log = new();
-
-        /// <summary>
         /// Initializes an instance with no container types. egglog's <c>ContainerValues::new</c>.
         /// </summary>
         /// <param name="parallelism">When rebuilds go parallel; <see cref="ParallelHeuristics.Default"/> if
@@ -101,14 +96,7 @@ namespace Eggnog.Relations
                 var sourceEnvs = source.envs;
                 envs = new DenseIdMap<ContainerTypeId, ContainerEnvBase>(sourceEnvs.IdCount);
                 foreach (var (id, env) in sourceEnvs)
-                {
-                    // The copy records into the copy's own log, inactive: no context reads it.
-                    var copy = env.Clone();
-                    if (copy.HoldsIds)
-                        log.Attach(copy);
-
-                    envs.Insert(id, copy);
-                }
+                    envs.Insert(id, env.Clone());
 
                 bySlot = source.bySlot;
                 hasEqContainers = source.hasEqContainers;
@@ -127,21 +115,9 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets whether any registered container type holds e-class ids: the quick test of a child's container pass
-        /// (<see cref="ContainerLayers.RebuildPass"/>) and its catch-up with its ancestors' containers
-        /// (<see cref="ContainerLayers.ScanAdds"/>, <see cref="ContainerLayers.CatchUp"/>), which run only when it
-        /// holds. One volatile read.
+        /// (<see cref="ContainerLayers.RebuildPass"/>), which runs only when it holds. One volatile read.
         /// </summary>
         public bool HasEqContainers => hasEqContainers;
-
-        /// <summary>
-        /// Gets the container log of these environments: every environment that holds e-class ids records into it each
-        /// container of classes that appears in it (a new intern, a content a container rebuild produced, a rename)
-        /// while the log is active, and the container rebuild appends the ids it changed in place
-        /// (<see cref="Database.RebuildPass"/>). A store's root's is the store's (<see cref="Store.ContainerLog"/>),
-        /// active while the root has live descendants, which read it to learn of new containers of classes
-        /// (<see cref="ContainerLayers.ScanAdds"/>); anywhere else it is never activated.
-        /// </summary>
-        public ContainerLog Log => log;
 
         /// <summary>
         /// Registers the container type <typeparamref name="TContainer"/>, whose fresh ids come from
@@ -176,7 +152,7 @@ namespace Eggnog.Relations
                     var registered = current[existing];
                     if (holdsIds && registered.HoldsIds == false)
                     {
-                        registered.MarkHoldsIds(log);
+                        registered.MarkHoldsIds();
                         hasEqContainers = true;
                     }
 
@@ -186,10 +162,7 @@ namespace Eggnog.Relations
                 var id = current.NextId;
                 var env = new ContainerEnv<TContainer>(id, merge, idCounter, parallelism, holdsIds);
                 if (holdsIds)
-                {
-                    log.Attach(env);
                     hasEqContainers = true;
-                }
 
                 var grownEnvs = current.Clone();
                 grownEnvs.Insert(id, env);

@@ -303,10 +303,9 @@ namespace Eggnog.Relations
         /// <see cref="MutationBuffer.Flush"/> the buffer (what dropping it does in egglog) before that merge.
         /// </summary>
         /// <remarks>
-        /// In a <see cref="Store"/> the buffer carries the database's retraction guard: a removal staged through it is
-        /// refused, when it is staged, wherever a removal through an execution state would be (a context with live
-        /// descendants, or a child under a writable parent, deleting a shared table's row). A bare database's buffers
-        /// carry none.
+        /// In a child context the buffer carries the database's retraction guard: a removal staged through it is
+        /// recorded, when it is staged, as a removal through an execution state is. The root's and a bare database's
+        /// buffers carry none.
         /// </remarks>
         /// <param name="table">The table id.</param>
         /// <returns>The buffer.</returns>
@@ -322,7 +321,7 @@ namespace Eggnog.Relations
             // notification that the next merge could not resolve. The table is resolved as staging resolves it: in a
             // child, the catalog's resolver supplies the context's layer.
             var buffer = catalog.GetForStaging(table).NewBuffer();
-            if (GuardForNewState() is { } guard)
+            if (RetractionGuard is { } guard)
                 buffer.AttachRetractionGuard(guard, table);
 
             catalog.Notifications.Notify(table);
@@ -456,16 +455,13 @@ namespace Eggnog.Relations
         /// access.
         /// </summary>
         /// <remarks>
-        /// In a <see cref="Store"/> the clear goes through the context's retraction guard: a shared table cannot be
-        /// cleared while the context has live descendants, which read its rows; the union-find is never
-        /// context-private, so it cannot be cleared then either (each child's catch-up cursor indexes the root's
-        /// displaced ids). A child's database routes the clear to its context (<see cref="Context.ClearTable"/>), which
-        /// clears the child's layer and hides every ancestor layer; there the guard also refuses a shared table while
-        /// the child's parent is not frozen.
+        /// A child's database routes the clear to its context (<see cref="Context.ClearTable"/>), which clears the
+        /// child's layer and hides every ancestor layer. A root that has children is frozen, so no table they read,
+        /// the union-find included, is cleared under them.
         /// </remarks>
         /// <param name="table">The table id.</param>
-        /// <exception cref="InvalidOperationException">The database is frozen, or the retraction guard refuses the
-        /// clear.</exception>
+        /// <exception cref="InvalidOperationException">The database is frozen; or, in a child context, the clear is
+        /// refused (<see cref="Context.ClearTable"/>).</exception>
         public void ClearTable(TableId table)
         {
             if (IsChild)
@@ -475,7 +471,6 @@ namespace Eggnog.Relations
             }
 
             ThrowIfFrozen();
-            RetractionGuard?.CheckClear(table);
             var info = GetTableInfo(table);
             var previous = info.Table.Count;
             info.Table.Clear();
@@ -494,34 +489,16 @@ namespace Eggnog.Relations
         /// <param name="timestamp">The timestamp the state carries; <c>null</c> for the store clock's current value, or
         /// 0 without a store.</param>
         /// <returns>The state.</returns>
-        public ExecutionState CreateExecutionState(uint? timestamp = null)
-        {
-            NoteRawWrites();
-            return new(view, ResolveTimestamp(timestamp));
-        }
+        public ExecutionState CreateExecutionState(uint? timestamp = null) => new(view, ResolveTimestamp(timestamp));
 
         /// <summary>
         /// Creates an execution state stamped with <paramref name="timestamp"/>, for the engine's own writes outside rules
-        /// (host writes, catch-up copies, interning), which stamp every row with the state's timestamp. Unlike
-        /// <see cref="CreateExecutionState"/>, it does not mark the store as written raw (DEBUG,
-        /// <c>Store.HasRawWrites</c>).
+        /// (host writes, a child's copies of ancestor rows, interning), which stamp every row with the state's
+        /// timestamp.
         /// </summary>
         /// <param name="timestamp">The timestamp the state carries.</param>
         /// <returns>The state.</returns>
         internal ExecutionState CreateEngineState(uint timestamp) => new(view, timestamp);
-
-        /// <summary>
-        /// DEBUG only: notes in the store that rows were written through the raw execution-state API
-        /// (<c>Store.HasRawWrites</c>). Nothing in a release build or without a store.
-        /// </summary>
-        [Conditional("DEBUG")]
-        void NoteRawWrites()
-        {
-#if DEBUG
-            if (owner is { } context)
-                context.Store.HasRawWrites = true;
-#endif
-        }
 
         /// <summary>
         /// Runs <paramref name="action"/> with a fresh execution state over the database, then flushes the state.
@@ -537,7 +514,6 @@ namespace Eggnog.Relations
         {
             ArgumentNullException.ThrowIfNull(action);
 
-            NoteRawWrites();
             var state = new ExecutionState(view, ResolveTimestamp(timestamp));
             var result = action(state);
             state.Flush();
@@ -560,15 +536,15 @@ namespace Eggnog.Relations
         /// </summary>
         /// <remarks>
         /// egglog's push/pop clone stays a root operation: a child's database shares the root's counters and reads its
-        /// parent's rows, and a root with live descendants has rows those descendants read, so neither can be copied on
-        /// its own. The copy belongs to no context.
+        /// parent's rows, and a root with live children has rows those children read, so neither can be copied on its
+        /// own. The copy belongs to no context.
         /// </remarks>
         /// <returns>The copy.</returns>
         /// <exception cref="InvalidOperationException">This is a child context's database, or a root whose context has
-        /// live descendants.</exception>
+        /// live children.</exception>
         public Database Clone()
         {
-            if (owner is { } context && (context.IsRoot == false || context.Gate.HasLiveDescendants))
+            if (owner is { } context && (context.IsRoot == false || context.ChildCount > 0))
                 throw new InvalidOperationException("Only a root database without live child contexts can be cloned.");
 
             return new(this);

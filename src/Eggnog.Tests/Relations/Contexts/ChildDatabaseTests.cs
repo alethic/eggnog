@@ -126,7 +126,6 @@ namespace Eggnog.Relations.Tests
             Assert.Same(layer.Info, db.GetTableInfo(f));
             Assert.Same(layer, layer.Own.Layer);
             Assert.Equal(1, layer.Own.Parallelism.ShardData.Count);
-            Assert.Same(child.Gate, layer.Own.CompactionGate);
             Assert.Equal(1, child.Tables.Statistics.LayersCreated);
             state.Flush();
             Assert.True(db.MergeAll(1));

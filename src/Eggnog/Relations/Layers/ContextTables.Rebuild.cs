@@ -11,8 +11,8 @@ namespace Eggnog.Relations
     {
 
         /// <summary>
-        /// The ancestor rows copied by the current catch-up or hide-and-copy step, with the layer each lies in and why
-        /// it is hidden: hidden by <see cref="ApplyHides"/> once every copy is staged. Domain thread only; reused.
+        /// The ancestor rows copied by the current hide-and-copy step, with the layer each lies in and why it is
+        /// hidden: hidden by <see cref="ApplyHides"/> once every copy is staged. Domain thread only; reused.
         /// </summary>
         List<(TableId Table, int Layer, int Row, HideReason Reason)>? hides;
 
@@ -36,12 +36,12 @@ namespace Eggnog.Relations
         /// rows that name one of its own new losers, rewrites the context's own rows that name an id displaced since the
         /// last pass, and merges; then re-stamps the rows that name a container the container step changed in place, the
         /// ancestors' by hiding and copying them, and merges again. Each pass of a rebuild runs it after the container
-        /// step, and the first pass after the catch-up as well (<see cref="Context.Rebuild"/>).
+        /// step (<see cref="Context.Rebuild"/>).
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The delta is the journal's rows since the context's journal mark, which the pass consumes: the imports and
-        /// re-key losers of the catch-up and the context's own losers.
+        /// The delta is the journal's rows since the context's journal mark, which the pass consumes: the context's own
+        /// losers.
         /// </para>
         /// <para>
         /// Rewrite: egglog's incremental rebuild of every adopted own layer with rebuild columns against the context's
@@ -57,13 +57,12 @@ namespace Eggnog.Relations
         /// sees, the rows its rebuild index lists under an own loser
         /// (<see cref="SortedWritesTable.SharedRebuildIndex"/>, <see cref="LayerStatistics.AncestorRowsExamined"/>),
         /// live and hidden at no level between, are copied canonically and hidden (<see cref="HideReason.Mentions"/>).
-        /// Imports need no such step: the ancestor rows naming them are already invisible at the parent. Never a scan:
-        /// O(depth × own losers) probes plus their uses.
+        /// Never a scan: O(depth × own losers) probes plus their uses.
         /// </para>
         /// <para>
-        /// Merge: <see cref="Database.MergeAll"/>, which merges the catch-up's copies, the hide-and-copy step's copies
-        /// and the rewrites in stratum order, folds rows that came to share a key through their merge functions
-        /// (congruence, which may stage unions for the next pass), and seals the hides in its epilogue.
+        /// Merge: <see cref="Database.MergeAll"/>, which merges the hide-and-copy step's copies and the rewrites in
+        /// stratum order, folds rows that came to share a key through their merge functions (congruence, which may
+        /// stage unions for the next pass), and seals the hides in its epilogue.
         /// </para>
         /// <para>
         /// Order: of two rows that come to share a key, the merge folds the one staged later into the one staged first,
@@ -111,7 +110,7 @@ namespace Eggnog.Relations
             var ids = journal.Ids;
             var local = owner.IdBlocks!;
             for (var i = from; i < end; i++)
-                if (owner.IsOwnDisplacement(ids[i]) && local.Contains(ids[i]) == false)
+                if (local.Contains(ids[i]) == false)
                     ownLosers.Add(ids[i]);
 
             // Hide and copy the ancestor rows that name an own loser, before the own rows are rewritten, as egglog's
@@ -203,7 +202,7 @@ namespace Eggnog.Relations
                             }
                         }
 
-                        StageCopy(ref state, s, layer, j, r, reason, true, epoch);
+                        StageCopy(ref state, s, layer, j, r, reason, epoch);
                     }
 
                     gather.Release();
@@ -220,9 +219,9 @@ namespace Eggnog.Relations
         /// <summary>
         /// Stages a copy of row <paramref name="row"/> of the ancestor layer at depth <paramref name="layerDepth"/>
         /// into the context, through <paramref name="state"/> (created on first use at <paramref name="epoch"/>), and
-        /// records the row for hiding: the copy's id cells are rewritten to their canonical ids in the context when
-        /// <paramref name="canonicalize"/> is set, and its timestamp is the epoch. The merge prepares it again
-        /// (canonical id cells, the merge's epoch), which changes nothing.
+        /// records the row for hiding: the copy's id cells are rewritten to their canonical ids in the context, and its
+        /// timestamp is the epoch. The merge prepares it again (canonical id cells, the merge's epoch), which changes
+        /// nothing.
         /// </summary>
         /// <param name="state">The pass's state; created here on first use.</param>
         /// <param name="s">The table's schema.</param>
@@ -230,9 +229,8 @@ namespace Eggnog.Relations
         /// <param name="layerDepth">The ancestor layer's depth.</param>
         /// <param name="row">The row id in that layer.</param>
         /// <param name="reason">Why the row is copied and hidden.</param>
-        /// <param name="canonicalize">Whether to canonicalize the copy's id cells.</param>
         /// <param name="epoch">The pass's epoch.</param>
-        void StageCopy(ref ExecutionState? state, LayeredTableSchema s, SortedWritesTable layer, int layerDepth, int row, HideReason reason, bool canonicalize, uint epoch)
+        void StageCopy(ref ExecutionState? state, LayeredTableSchema s, SortedWritesTable layer, int layerDepth, int row, HideReason reason, uint epoch)
         {
             state ??= owner.Database.CreateEngineState(epoch);
             var arity = s.Arity;
@@ -241,12 +239,9 @@ namespace Eggnog.Relations
                 copyScratch = copy = new uint[Math.Max(arity, 8)];
 
             Array.Copy(layer.Rows.Data, row * arity, copy, 0, arity);
-            if (canonicalize)
-            {
-                var find = owner.UnionFind;
-                foreach (var column in s.RebuildColumns)
-                    copy[column.Rep] = find.Find(copy[column.Rep]);
-            }
+            var find = owner.UnionFind;
+            foreach (var column in s.RebuildColumns)
+                copy[column.Rep] = find.Find(copy[column.Rep]);
 
             if (s.SortColumn >= 0)
                 copy[s.SortColumn] = epoch;
@@ -270,8 +265,8 @@ namespace Eggnog.Relations
 
             foreach (var (table, layer, row, reason) in pending)
             {
-                // Each row is staged at most once per pass (a gather is deduplicated, catch-up reads each row once, and
-                // the hide-and-copy step skips rows the catch-up hid), so the row cannot be hidden here already.
+                // Each row is staged at most once per step (a gather is deduplicated, and a step skips the rows hidden
+                // before it), so the row cannot be hidden here already.
                 var added = GetOrCreateLayer(table).Hide(layer, row, reason);
                 Debug.Assert(added, "an ancestor row was copied twice in one pass");
             }
@@ -288,20 +283,6 @@ namespace Eggnog.Relations
             var pending = hides ??= new List<(TableId, int, int, HideReason)>();
             pending.Clear();
             return pending;
-        }
-
-        /// <summary>
-        /// Brings the rebuild index of every own layer of a shared table with rebuild columns up to date: the indexes a
-        /// child's hide-and-copy step probes (<see cref="SortedWritesTable.SharedRebuildIndex"/>). Called when a child is
-        /// created from the context while it is not frozen (<see cref="Context.CreateChild"/>), so the child never builds
-        /// a whole index on its own path. O(own layers) plus the rows appended since each index's last refresh. Domain
-        /// thread only.
-        /// </summary>
-        internal void RefreshOwnRebuildIndexes()
-        {
-            foreach (var layer in Volatile.Read(ref slots))
-                if (layer is { IsAdopted: true, Schema.IsContextPrivate: false } && layer.Schema.RebuildColumns.Length > 0)
-                    layer.Own.SharedRebuildIndex();
         }
 
         /// <summary>

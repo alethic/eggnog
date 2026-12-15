@@ -44,7 +44,7 @@ namespace Eggnog.Relations.Tests
             // A clean root rebuilds nothing and leaves the clock alone, so its timestamps stay egglog's.
             Assert.False(root.Rebuild());
             Assert.Equal(clock + 1, store.ReadClock());
-            Assert.Equal(new UnionFindStatistics(1, 0, 0), root.UnionFindStatistics);
+            Assert.Equal(new UnionFindStatistics(1), root.UnionFindStatistics);
             Assert.False(root.IsOwnDisplacement(b));
         }
 
@@ -88,7 +88,6 @@ namespace Eggnog.Relations.Tests
             var child = root.CreateChild();
             Assert.IsType<OverlayDisplacedTable>(child.UnionFindTable);
             Assert.True(child.IsClean);
-            Assert.True(child.IsUnionFindCurrent);
 
             // ids[1] is ids[0] in the parent: the child merges ids[0]'s class with ids[3]; ids[3] loses.
             Assert.True(child.Union(ids[3], ids[1]));
@@ -102,7 +101,7 @@ namespace Eggnog.Relations.Tests
             // The parent is unchanged.
             Assert.Equal(ids[3], root.Find(ids[3]));
             Assert.Equal(1, root.DisplacedCount);
-            Assert.Equal(new UnionFindStatistics(1, 0, 0), child.UnionFindStatistics);
+            Assert.Equal(new UnionFindStatistics(1), child.UnionFindStatistics);
             child.CheckInvariants();
         }
 

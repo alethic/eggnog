@@ -44,21 +44,16 @@ namespace Eggnog
         public abstract bool IsFaulted { get; }
 
         /// <summary>
-        /// Catches up with non-frozen ancestors and rebuilds when needed; a no-op when the scope is current or frozen.
+        /// Flushes the scope's staged host writes and rebuilds when needed; a no-op when the scope is current or
+        /// frozen.
         /// </summary>
         public abstract void EnsureClean();
 
         /// <summary>
-        /// <see cref="EnsureClean"/> for a scope whose writable ancestors were just brought up to date, root first, in
-        /// its thread domain: they are not brought up to date again.
-        /// </summary>
-        public abstract void EnsureCleanBelowCurrentAncestors();
-
-        /// <summary>
         /// Takes a failure a merge recorded on the context outside an engine call that reports it: the rebuild of
         /// <see cref="EnsureClean"/>, which records a lattice merge that throws and does not throw itself.
-        /// Called only for a scope that is not the root, right after its catch-up. Cost: one volatile read when nothing is
-        /// recorded; one interlocked exchange when something is.
+        /// Called only for a scope that is not the root, right after it is brought up to date. Cost: one volatile read
+        /// when nothing is recorded; one interlocked exchange when something is.
         /// </summary>
         /// <param name="message">The engine's failure message, when the result is <c>true</c>.</param>
         /// <returns>Whether a failure was recorded.</returns>
@@ -130,20 +125,9 @@ namespace Eggnog
         /// </summary>
         /// <param name="function">The table's engine function.</param>
         /// <param name="key">The key.</param>
-        /// <exception cref="InvalidOperationException">The scope may not delete (<see cref="RetractionRefusal"/>).
-        /// </exception>
+        /// <exception cref="InvalidOperationException">Below the root, the table is a function whose merge is not a
+        /// lattice merge, which only the root may write.</exception>
         public abstract void StageRemove(Relations.FunctionId function, ReadOnlySpan<uint> key);
-
-        /// <summary>
-        /// Gets why the scope may not delete rows, as the engine's retraction guard decides: it has live descendants, or
-        /// its parent is writable; <c>null</c> when it may.
-        /// </summary>
-        public abstract string? RetractionRefusal { get; }
-
-        /// <summary>
-        /// Gets whether the scope may delete rows (<see cref="RetractionRefusal"/> is <c>null</c>), without allocating.
-        /// </summary>
-        public abstract bool CanDelete { get; }
 
         /// <summary>
         /// Stages a union of a host batch.
@@ -273,7 +257,6 @@ namespace Eggnog
         /// <param name="options">The child's options.</param>
         /// <returns>The child's engine side.</returns>
         /// <exception cref="InvalidOperationException">The context is faulted or not frozen.</exception>
-        /// <exception cref="Relations.PanicException">A failure was recorded on this context.</exception>
         public abstract ContextEngineScope CreateChild(Relations.ContextOptions options);
 
         /// <summary>
@@ -285,8 +268,8 @@ namespace Eggnog
         public abstract void Freeze(IReadOnlyCollection<Relations.EGraphRuleId> planRules);
 
         /// <summary>
-        /// Disposes the context: it must have no live children and no call in progress in its thread domain on
-        /// another thread. A second call does nothing.
+        /// Disposes the context: it must have no live children and no call of it in progress, on this thread or
+        /// another. A second call does nothing.
         /// </summary>
         public abstract void Dispose();
 

@@ -268,10 +268,8 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// A type registered over base values comes to hold ids (<see cref="ContainerEnvBase.MarkHoldsIds"/>) on one
-        /// thread while a new type registers on another, and a third thread watches the first type's environment: it
-        /// never sees the environment hold ids without the container log it records into. Afterwards both types are
-        /// registered, the first holds ids, and, with the log active, a new container of classes in either environment
-        /// that holds ids is recorded in the one log, once.
+        /// thread while a new type registers on another, and a third thread reads the new type meanwhile. Afterwards
+        /// both types are registered, and the first holds ids.
         /// </summary>
         [Fact]
         public void ATypeComingToHoldIdsRacesANewType()
@@ -312,14 +310,10 @@ namespace Eggnog.Relations.Tests
 
                         break;
                     default:
-                        var env = values.GetEnvironment(first[trial]);
                         int left;
                         do
                         {
                             left = Volatile.Read(ref pending[trial]);
-                            if (env.HoldsIds && ReferenceEquals(env.Log, values.Log) == false)
-                                failures.Enqueue($"trial {trial}: the environment holds ids before it has the container log");
-
                             if (Read<sbyte>(values, dbs[trial].Counters, 7) is { } wrong)
                                 failures.Enqueue($"trial {trial}: {wrong}");
                         }
@@ -342,22 +336,6 @@ namespace Eggnog.Relations.Tests
                 Assert.True(env.HoldsIds);
                 var other = values.GetEnvironment(added[trial]);
                 Assert.Equal(newHoldsIds, other.HoldsIds);
-
-                var log = values.Log;
-                log.Activate();
-                ((ContainerEnv<TaggedContainer<byte>>)env).GetOrInsertAtRoot(new TaggedContainer<byte>(1, holdsIds: true), dbs[trial].Counters);
-                log.Drain();
-                Assert.Equal(1, log.AddedCount);
-                if (newHoldsIds)
-                {
-                    ((ContainerEnv<TaggedContainer<sbyte>>)other).GetOrInsertAtRoot(new TaggedContainer<sbyte>(1, holdsIds: true), dbs[trial].Counters);
-                    log.Drain();
-                    Assert.Equal(2, log.AddedCount);
-                }
-
-                Assert.Same(newHoldsIds ? log : null, other.Log);
-                log.Clear();
-
                 values.CheckInvariants();
             }
         }

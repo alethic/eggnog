@@ -8,9 +8,9 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// Tests for the lifecycle of contexts: creation, disposal rules, descendant gates, chains of any depth, the
-    /// refusal of a second thread and of re-entrant structural calls, that only a frozen context has children, and the
-    /// domains of children under frozen parents.
+    /// Tests for the lifecycle of contexts: creation, disposal rules, child counts, chains of any depth, the refusal of
+    /// a second thread and of re-entrant structural calls, that only a frozen context has children, and the domains of
+    /// children under frozen parents.
     /// </summary>
     public class ContextLifecycleTests
     {
@@ -174,47 +174,45 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Each context's gate counts its live descendants as they are created and disposed, and a database can be
-        /// cloned at a root and not in a child.
+        /// Each context counts its live children as they are created and disposed, and a database can be cloned only at
+        /// a root with no live child: not in a child, and not at a root while a child of it is live.
         /// </summary>
         [Fact]
-        public void GatesCountLiveDescendantsAndGuardClone()
+        public void ChildCountsFollowCreationAndDisposalAndOnlyARootClones()
         {
             var store = new Store();
             var root = store.Root;
-            Assert.False(root.Gate.HasLiveDescendants);
+            Assert.Equal(0, root.ChildCount);
             root.Freeze();
             var a = root.CreateChild();
             a.Freeze();
             var b = a.CreateChild();
             var c = root.CreateChild();
 
-            Assert.Equal(3, root.Gate.LiveDescendants);
-            Assert.Equal(1, a.Gate.LiveDescendants);
-            Assert.Equal(0, b.Gate.LiveDescendants);
-            Assert.True(root.Gate.HasLiveDescendants);
-            Assert.False(c.Gate.HasLiveDescendants);
+            Assert.Equal(2, root.ChildCount);
+            Assert.Equal(1, a.ChildCount);
+            Assert.Equal(0, b.ChildCount);
+            Assert.Equal(0, c.ChildCount);
 
-            // A child cannot be cloned.
-            Assert.Throws<InvalidOperationException>(() => b.Database.Clone());
+            // A child cannot be cloned, nor a root with a live child.
+            const string Refusal = "Only a root database without live child contexts can be cloned.";
+            Assert.Equal(Refusal, Assert.Throws<InvalidOperationException>(() => b.Database.Clone()).Message);
+            Assert.Equal(Refusal, Assert.Throws<InvalidOperationException>(() => root.Database.Clone()).Message);
 
             b.Dispose();
-            Assert.Equal(2, root.Gate.LiveDescendants);
-            Assert.Equal(0, a.Gate.LiveDescendants);
+            Assert.Equal(0, a.ChildCount);
             a.Dispose();
             c.Dispose();
-            Assert.Equal(0, root.Gate.LiveDescendants);
-            Assert.False(root.Gate.HasLiveDescendants);
+            Assert.Equal(0, root.ChildCount);
 
             var clone = root.Database.Clone();
             Assert.Null(clone.Owner);
             Assert.Equal(store.ClockCounter.Rep, clone.ClockCounterRep);
-            Assert.Throws<InvalidOperationException>(() => new DescendantGate().Exit());
         }
 
         /// <summary>
-        /// A chain has no depth limit, as egglog's stack of pushes has none: 200 levels below the root, each counted
-        /// by every ancestor's gate, and disposed from the bottom up.
+        /// A chain has no depth limit, as egglog's stack of pushes has none: 200 levels below the root, each the parent
+        /// of the next, and disposed from the bottom up.
         /// </summary>
         [Fact]
         public void AChainHasNoDepthLimit()
@@ -229,14 +227,15 @@ namespace Eggnog.Relations.Tests
             }
 
             Assert.Equal(Depth, chain[^1].Depth);
-            Assert.Equal(Depth, store.Root.Gate.LiveDescendants);
-            Assert.Equal(Depth - 100, chain[100].Gate.LiveDescendants);
+            for (var i = 0; i < Depth; i++)
+                Assert.Equal(1, chain[i].ChildCount);
+
             Assert.Equal(0, chain[^1].ChildCount);
 
             for (var i = chain.Count - 1; i > 0; i--)
             {
                 chain[i].Dispose();
-                Assert.Equal(i - 1, store.Root.Gate.LiveDescendants);
+                Assert.Equal(0, chain[i - 1].ChildCount);
             }
 
             Assert.Equal(0, store.Root.ChildCount);
@@ -369,7 +368,7 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// Only a frozen context has children: a writable root and a writable child of a frozen root each refuse
         /// <c>CreateChild</c> before they are entered, rebuilt or settled, their pending union still pending, their
-        /// change stamps, the root's and the store's clock unmoved, and no descendant counted. Each stays usable, for a
+        /// change stamps, the root's and the store's clock unmoved, and no child counted. Each stays usable, for a
         /// rebuild and a write, and once frozen creates a child with a domain of its own.
         /// </summary>
         [Theory]
@@ -395,7 +394,6 @@ namespace Eggnog.Relations.Tests
             var refused = Assert.Throws<InvalidOperationException>(() => context.CreateChild());
             Assert.Equal("The context is not frozen; freeze it before creating a child of it.", refused.Message);
             Assert.Equal(0, context.ChildCount);
-            Assert.False(context.Gate.HasLiveDescendants);
             Assert.False(context.IsClean);
             Assert.Equal(version, context.Version);
             Assert.Equal(rootVersion, root.Version);
@@ -437,7 +435,6 @@ namespace Eggnog.Relations.Tests
             var refused = Assert.Throws<InvalidOperationException>(() => faulted.CreateChild());
             Assert.Equal("An operation of this context failed and left it inconsistent; it can only be disposed.", refused.Message);
             Assert.Equal(0, faulted.ChildCount);
-            Assert.False(faulted.Gate.HasLiveDescendants);
             faulted.Dispose();
             Assert.True(faulted.IsDisposed);
         }

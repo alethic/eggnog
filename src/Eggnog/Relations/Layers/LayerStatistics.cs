@@ -29,7 +29,8 @@ namespace Eggnog.Relations
         public long LookupProbes;
 
         /// <summary>
-        /// The hidden-set unions built for views, when two or more levels that are not frozen hide rows of one layer.
+        /// The hidden-set unions built for views, when a freezing context's own hides and its parent's fold both hide
+        /// rows of one layer.
         /// </summary>
         public long FilterMerges;
 
@@ -39,38 +40,17 @@ namespace Eggnog.Relations
         public long RowsCanonicalized;
 
         /// <summary>
-        /// The ancestor rows a row catch-up looked at: every row an unsettled ancestor appended since the context last
-        /// caught up, live or not. Zero under frozen ancestors once the context has read them.
-        /// </summary>
-        public long CatchUpRowsExamined;
-
-        /// <summary>
         /// The distinct ancestor rows the hide-and-copy step of a rebuild pass found through the ancestors' rebuild
         /// indexes under the context's new own losers: the uses of those losers, live or not; never a scan.
         /// </summary>
         public long AncestorRowsExamined;
 
         /// <summary>
-        /// The ancestor rows the context copied into its own layers and hid: by catch-up, for each of its branches, and
-        /// by the hide-and-copy step of a rebuild pass. The copy volume of hiding by losers only: a union copies every
-        /// visible ancestor row that names its loser.
+        /// The ancestor rows the context copied into its own layers and hid, by the hide-and-copy steps of its rebuild
+        /// passes. The copy volume of hiding by losers only: a union copies every visible ancestor row that names its
+        /// loser.
         /// </summary>
         public long RowsCopied;
-
-        /// <summary>
-        /// The ancestor rows a catch-up copied only to re-stamp them, because their timestamp lies below the context's
-        /// semi-naive floor, a safeguard of the rule watermarks. Zero whenever writers stamp with their state's
-        /// timestamp, which tests assert.
-        /// </summary>
-        public long RestampedCopies;
-
-        /// <summary>
-        /// The ancestor cursors the context's catch-up tests read (<see cref="ContextTables.NeedsCatchUp"/>,
-        /// <see cref="ContextTables.HasNewAddedEntries"/>): one per unsettled ancestor a test visited because the store's
-        /// change clock moved since the context's last test that found nothing. Zero for the tests of a chain that
-        /// nothing changed since, which therefore cost O(1) per level.
-        /// </summary>
-        public long AncestorCursorReads;
 
     }
 

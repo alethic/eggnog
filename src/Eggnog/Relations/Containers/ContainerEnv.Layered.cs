@@ -96,8 +96,8 @@ namespace Eggnog.Relations
         /// Inserts <paramref name="container"/>, whose content hash is <paramref name="hash"/>, under
         /// <paramref name="id"/> when the environment holds no equal container, merging nothing: the insert of a test
         /// hook that places a container in a child's layer (<see cref="ContainerLayers.Place{TContainer}"/>), where a
-        /// rebuild's insert merges (<see cref="InsertOwned(in TContainer, ulong, uint, ExecutionState)"/>). A container
-        /// of classes is recorded in the container log while it is active, as every insert is. Thread-safe.
+        /// rebuild's insert merges (<see cref="InsertOwned(in TContainer, ulong, uint, ExecutionState)"/>).
+        /// Thread-safe.
         /// </summary>
         /// <param name="container">The container; it must not change afterwards.</param>
         /// <param name="hash">Its content hash.</param>
@@ -119,8 +119,6 @@ namespace Eggnog.Relations
                 var entry = new ContainerEntry<TContainer>(container, hash, id);
                 AddById(entry);
                 shard.InsertInSlot(hash, ~slot, entry);
-                if (HoldsIds && container.HoldsIds)
-                    LogAdded(index, id, hash);
             }
 
             Index(container, id);
@@ -133,9 +131,8 @@ namespace Eggnog.Relations
         /// an id minted from <paramref name="ids"/>, the context's id blocks, when it is new here: what a writable child
         /// does with a container of classes its view does not hold (<see cref="ContainerLayers.GetOrInsert{TContainer}"/>),
         /// as egglog's <c>get_or_insert</c> (core-relations/src/containers/mod.rs:366-409) interns in the copy its push
-        /// makes. Under the content's hash-cons shard lock it probes again, mints, inserts and records the entry in the
-        /// container log while the log is active, so the context's rule tasks that race to intern one content get one
-        /// id, and only the winner mints. Thread-safe.
+        /// makes. Under the content's hash-cons shard lock it probes again, mints and inserts, so the context's rule
+        /// tasks that race to intern one content get one id, and only the winner mints. Thread-safe.
         /// </summary>
         /// <remarks>
         /// The id is local to the context (<see cref="IdBlockAllocator.Contains"/>), so the layer owns it by the
@@ -165,8 +162,6 @@ namespace Eggnog.Relations
                 var entry = new ContainerEntry<TContainer>(container, hash, id);
                 AddById(entry);
                 shard.InsertInSlot(hash, ~slot, entry);
-                if (HoldsIds && container.HoldsIds)
-                    LogAdded(index, id, hash);
             }
 
             Index(container, id);
@@ -206,47 +201,6 @@ namespace Eggnog.Relations
         /// <inheritdoc />
         internal override void RebuildLayer(ContainerLayers layers, ReadOnlySpan<uint> delta, ReadOnlySpan<uint> ownLosers, ContainerRebuildSummary summary) =>
             layers.RebuildType(this, delta, ownLosers, summary);
-
-        /// <inheritdoc />
-        internal override ContainerCatchUpClass ClassifyAdded(ContainerLayers layers, int depth, ContainerLogEntry entry, Rebuilder rebuilder) =>
-            layers.ClassifyAdded(this, depth, entry, rebuilder);
-
-        /// <inheritdoc />
-        internal override void SettleCollision(ContainerLayers layers, int depth, ContainerLogEntry entry, ExecutionState state) =>
-            layers.SettleCollision(this, depth, entry, state);
-
-        /// <summary>
-        /// Takes the entry of <paramref name="container"/>, whose content hash is <paramref name="hash"/>, out of the
-        /// hash-cons, the reverse map and the element index, merging nothing and recording nothing: what a child's
-        /// catch-up does to its layer's own entry of a content an ancestor gained under a smaller id, which the child
-        /// then sees there (<see cref="ContainerLayers.SettleCollision{TContainer}"/>). Thread-safe.
-        /// </summary>
-        /// <param name="container">The container.</param>
-        /// <param name="hash">Its content hash.</param>
-        /// <param name="id">The id it was stored under, or zero.</param>
-        /// <returns><c>false</c> if the environment holds no equal container.</returns>
-        internal bool RemoveContent(in TContainer container, ulong hash, out uint id)
-        {
-            Debug.Assert(hash == container.ComputeHash(), "the content hash is stale");
-
-            var shard = toId[shardData.ShardOf(hash)];
-            lock (shard)
-            {
-                var match = new ContainerContentMatch<TContainer>(container, hash);
-                if (shard.Remove(hash, ref match, out var gone) == false)
-                {
-                    id = 0;
-                    return false;
-                }
-
-                id = gone.Id;
-                var removed = RemoveById(gone.Container, gone.Hash, id);
-                Debug.Assert(removed, "a hash-cons entry has no reverse-map entry");
-            }
-
-            Unindex(container, id);
-            return true;
-        }
 
         /// <summary>
         /// Gets the objects the environment takes its shard locks on for lookups, the hash-cons shards and then the

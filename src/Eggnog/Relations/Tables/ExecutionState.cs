@@ -121,13 +121,14 @@ namespace Eggnog.Relations
         /// <c>stage_remove</c>.
         /// </summary>
         /// <remarks>
-        /// In a store the removal first passes the state's retraction guard (<see cref="RetractionGuard"/>), which
-        /// refuses the retractions the context may not make, decided when the removal is staged: at a store's root
-        /// without live descendants, one volatile read of the root's gate; in a bare database, one null test.
+        /// In a child context the removal first passes the state's retraction guard (<see cref="RetractionGuard"/>),
+        /// which records it when it is staged; at a root and in a bare database, one null test.
         /// </remarks>
         /// <param name="table">The table.</param>
         /// <param name="key">The key; copied.</param>
-        /// <exception cref="InvalidOperationException">The retraction guard refuses the removal.</exception>
+        /// <exception cref="InvalidOperationException">In a child context, the retraction guard cannot record the
+        /// removal (<see cref="RetractionGuard.CheckRemove"/>): the table's merge is not a lattice merge, which only
+        /// the root may write, or the context is disposed or faulted.</exception>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void StageRemove(TableId table, ReadOnlySpan<uint> key)
         {

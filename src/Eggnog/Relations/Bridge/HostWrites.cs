@@ -6,14 +6,13 @@ namespace Eggnog.Relations
     /// <summary>
     /// The writes a host staged in one <see cref="EGraphContext"/> and has not flushed yet: logical function rows (keys
     /// and output, without the timestamp and subsumption cells) and union pairs, kept on the bridge side until
-    /// <see cref="EGraphContext.FlushUpdates"/> replays them into a state stamped with the flush's epoch, after the
-    /// context caught up with its parent.
+    /// <see cref="EGraphContext.FlushUpdates"/> replays them into a state stamped with the flush's epoch.
     /// </summary>
     /// <remarks>
     /// <para>
     /// Why bridge-side: a buffer from <c>Database.NewBuffer</c> notifies its table when it is created, so a merge
-    /// between the staging and the flush would consume the notification; and a row stamped at staging could carry an
-    /// epoch below a later catch-up. Replaying at the flush stamps every row with the flush's epoch by construction.
+    /// between the staging and the flush would consume the notification. Replaying at the flush stamps every row with
+    /// the flush's epoch by construction.
     /// </para>
     /// <para>
     /// Each row remembers whether its id cells are canonicalized at the replay in the running context: rows staged

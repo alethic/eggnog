@@ -57,12 +57,6 @@ namespace Eggnog.Relations
         volatile bool frozen;
 
         /// <summary>
-        /// The number of tables whose compaction <see cref="Freeze"/> skipped because live descendants held their row
-        /// ids. Written by <see cref="Freeze"/> before <see cref="frozen"/>.
-        /// </summary>
-        int compactionsBlockedAtFreeze;
-
-        /// <summary>
         /// What rule building, planning and the executor read: a child's, attached with its layers; a root's or bare
         /// database's, made on first use of <see cref="View"/>.
         /// </summary>
@@ -87,8 +81,7 @@ namespace Eggnog.Relations
         /// <param name="owner">The child context.</param>
         /// <param name="unionFind">The child's union-find table.</param>
         /// <param name="ids">The child's id blocks.</param>
-        /// <param name="parallelism">The child's parallelism: the child's option, or by default serial under a frozen
-        /// parent and the parent's heuristics otherwise.</param>
+        /// <param name="parallelism">The child's parallelism: the child's option, or serial by default.</param>
         internal Database(Database root, Context owner, Table unionFind, IdBlockAllocator ids, ParallelHeuristics parallelism)
         {
             ArgumentNullException.ThrowIfNull(root);
@@ -140,14 +133,6 @@ namespace Eggnog.Relations
         internal int ClockCounterRep => clockRep;
 
         /// <summary>
-        /// Gets the number of tables that kept their tombstones when the database froze, because live descendants held
-        /// cursors or hidden sets over their row ids and compaction would have renumbered the rows
-        /// (<see cref="SortedWritesTable.ForceRehash"/>). A frozen table never changes again, so those tombstones stay
-        /// for the database's life. 0 before the freeze and when nothing was blocked.
-        /// </summary>
-        internal int CompactionsBlockedAtFreeze => Volatile.Read(ref compactionsBlockedAtFreeze);
-
-        /// <summary>
         /// Gets the change stamp: moved by merges that add or remove rows, by clears that empty a table and by hides;
         /// no-ops and redundant unions leave it alone. <see cref="Context.Version"/> reads it.
         /// </summary>
@@ -159,10 +144,9 @@ namespace Eggnog.Relations
         internal ContextTables? Layers => layers;
 
         /// <summary>
-        /// Gets or sets the guard this database's retractions go through: the root's
-        /// <see cref="LayeredSchema.RootGuard"/>, a child's <see cref="ContextTables.Guard"/>; <c>null</c> in a bare
-        /// database. <see cref="ClearTable"/> consults it; execution states and the buffers of <see cref="NewBuffer"/>
-        /// take <see cref="GuardForNewState"/>.
+        /// Gets or sets the guard that records this database's retractions: a child's
+        /// <see cref="ContextTables.Guard"/>; <c>null</c> at the root and in a bare database. Execution states and the
+        /// buffers of <see cref="NewBuffer"/> take it when they are created.
         /// </summary>
         internal RetractionGuard? RetractionGuard { get; set; }
 
@@ -171,22 +155,6 @@ namespace Eggnog.Relations
         /// rebuilds, clears, rule runs and new buffers throw.
         /// </summary>
         public bool IsFrozen => frozen;
-
-        /// <summary>
-        /// Gets the guard an execution state or a buffer of <see cref="NewBuffer"/> created now keeps: none in a bare
-        /// database (one null test per staged removal there), otherwise <see cref="RetractionGuard"/>, which decides
-        /// when a removal is staged.
-        /// </summary>
-        /// <remarks>
-        /// A store's root hands out its guard even while it has no live descendants. The state of a write batch or a
-        /// rule run cannot outlive a child's creation (structural calls are refused re-entrantly), but a state from
-        /// <see cref="CreateExecutionState"/> or a buffer from <see cref="NewBuffer"/> may outlive a
-        /// <see cref="Context.CreateChild"/>, and without the guard would then delete rows the new child reads. The
-        /// guard's checks start with one volatile read of the root's gate and return at once while the root has no live
-        /// descendants (<see cref="RetractionGuard.CheckRemove"/>).
-        /// </remarks>
-        /// <returns>The guard, or <c>null</c>.</returns>
-        internal RetractionGuard? GuardForNewState() => owner is null ? null : RetractionGuard;
 
         /// <summary>
         /// Gets the view rules are built, planned and run through: a child's reads its layers; a root's or bare
@@ -370,16 +338,9 @@ namespace Eggnog.Relations
         uint CurrentClock() => clockRep < 0 ? 0u : Store.CheckEpoch(counters.Read(new CounterId(clockRep)));
 
         /// <summary>
-        /// Moves the change stamp, and then the store's change clock when the database's context has live descendants,
-        /// whose catch-up tests read the stamp (<see cref="ChangeClock"/>). Thread-safe: the tables of one stratum may
-        /// merge in parallel.
+        /// Moves the change stamp. Thread-safe: the tables of one stratum may merge in parallel.
         /// </summary>
-        void BumpChangeStamp()
-        {
-            Interlocked.Increment(ref changeStamp);
-            if (owner is { } context && (context.IsRoot ? context.Store.ContainerLog : context.ContainerLayers?.Log) is { Active: true })
-                context.Store.ChangeClock.Advance();
-        }
+        void BumpChangeStamp() => Interlocked.Increment(ref changeStamp);
 
         /// <summary>
         /// Gets the entry of <paramref name="table"/> that the single-table query members read

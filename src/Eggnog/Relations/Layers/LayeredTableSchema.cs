@@ -60,8 +60,8 @@ namespace Eggnog.Relations
         public TableInfo RootInfo { get; }
 
         /// <summary>
-        /// Gets whether the table is context-private: not layered, never read by descendants, exempt from the
-        /// retraction and compaction gates.
+        /// Gets whether the table is context-private: not layered, never read by descendants, and not recorded by the
+        /// retraction guard (<see cref="RetractionGuard"/>).
         /// </summary>
         public bool IsContextPrivate { get; }
 

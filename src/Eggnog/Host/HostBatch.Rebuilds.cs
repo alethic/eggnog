@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 namespace Eggnog
@@ -283,8 +282,6 @@ namespace Eggnog
         /// starts planning afresh against the rebuilt scope, with a new origin; the classes the flushed part made are the
         /// scope's. A rejected batch writes nothing more, and forgets its plan instead.
         /// </summary>
-        /// <exception cref="InvalidOperationException">A scope under this one has a <see cref="Scope.Write"/> batch open,
-        /// whose plan the flush would change, as a write here would.</exception>
         void Rebuild()
         {
             // A rejected batch writes nothing more, so it forgets its plan instead.
@@ -293,9 +290,6 @@ namespace Eggnog
                 ClearPlan();
                 return;
             }
-
-            if (scope.HasBatchBelow)
-                throw BatchBelow();
 
             // A flush whose merge or rebuild fails, as egglog's command whose merge panics, wrote what it staged, and the
             // batch goes on afresh, as egglog's later commands do. One that fails otherwise (the ids or the epochs ran
@@ -318,12 +312,6 @@ namespace Eggnog
 
             ClearPlan();
         }
-
-        /// <summary>
-        /// Gets the refusal of a flush while a scope under this one has a <see cref="Scope.Write"/> batch open.
-        /// </summary>
-        InvalidOperationException BatchBelow() =>
-            new($"Scope '{scope.Path}' cannot be written or run while a scope under it has a Write batch open; write it before or after the batch.");
 
         /// <summary>
         /// Forgets what the batch planned, once a flush wrote it or failed, and starts planning afresh with a new origin.

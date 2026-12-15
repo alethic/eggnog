@@ -87,10 +87,10 @@ namespace Eggnog.Relations
         public long ViewGeneration { get; }
 
         /// <summary>
-        /// Gets the view's <see cref="ContextView.Stamp"/> when the first header was evaluated: a child's run checks it has
-        /// not moved, since header subsets name rows, which a merge of the context or an ancestor can move (a compaction),
-        /// remove or add to without changing any view's structure. 0 at a root, which keeps egglog's rule: build a
-        /// rule set right before running it.
+        /// Gets the view's <see cref="ContextView.Stamp"/> when the first header was evaluated: a child's run checks it
+        /// has not moved, since header subsets name rows, which a merge of the context can move (a compaction), remove
+        /// or add to without changing any view's structure. 0 at a root, which keeps egglog's rule: build a rule set
+        /// right before running it.
         /// </summary>
         public long ViewStamp { get; }
 

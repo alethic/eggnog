@@ -16,9 +16,8 @@ namespace Eggnog.Relations
     /// </para>
     /// <para>
     /// <see cref="HintColumn"/> is column 0 of the child's union-find table, its displaced journal: the ids that stopped
-    /// being canonical in the child since a layer's last rebuild are exactly the journal's rows appended since (its own
-    /// losers, the canonicals re-keying lost, and the imports of parent displacements), which gives a layer egglog's
-    /// incremental rebuild.
+    /// being canonical in the child since a layer's last rebuild are exactly the journal's rows appended since, the
+    /// losers of its own unions, which gives a layer egglog's incremental rebuild.
     /// </para>
     /// </remarks>
     internal sealed class OverlayCanonicalizer : Rebuilder

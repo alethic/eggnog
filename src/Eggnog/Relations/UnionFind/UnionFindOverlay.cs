@@ -15,20 +15,21 @@ namespace Eggnog.Relations
     /// A class table. Each slot holds one class: its canonical id (the minimum member), its member list in insertion
     /// order, and its member count (0 marks a free slot). <c>classOf</c> maps every member to its slot. Ids in no class
     /// are their own class in this level, so <see cref="Map"/> is the identity for them. Invariants: the classes
-    /// partition <c>classOf</c>'s keys; every class has at least two members; <c>canonical = min(members)</c>; and,
-    /// once the owning context has caught up with its parent, every member is canonical in the parent. Each helper
-    /// keeps them: a class left with one member dissolves, and a class that loses its canonical recomputes the minimum.
+    /// partition <c>classOf</c>'s keys; every class has at least two members; <c>canonical = min(members)</c>; and
+    /// every member is canonical in the parent, whose canonical ids never change, since the owning context's parent is
+    /// frozen. <see cref="Union"/> keeps them: a class starts with two members and only grows, by a member or by a
+    /// whole class, keeping its minimum.
     /// </para>
     /// <para>
     /// Why a class table: <see cref="Map"/> is one hash probe and one load and never writes, so the context's own rule
-    /// tasks may read it while nothing merges; and re-keying after a parent change (<see cref="Rekey"/>) needs the
-    /// member lists anyway, as do the flattening of a frozen chain and the invariant checker. Union merges the smaller
-    /// class into the larger, relinking the smaller's members, so a sequence of unions costs O(n log n) in total.
+    /// tasks may read it while nothing merges; and the flattening of a frozen chain and the invariant checker read the
+    /// member lists. Union merges the smaller class into the larger, relinking the smaller's members, so a sequence of
+    /// unions costs O(n log n) in total.
     /// </para>
     /// <para>
     /// Threading: <see cref="Map"/>, <see cref="TryGetClass"/> and the accessors are safe from many threads while no
-    /// thread calls <see cref="Union"/> or <see cref="Rekey"/>, which need exclusive access (the owning context's merge
-    /// and catch-up). Once <see cref="Freeze"/>d it never changes. Nothing is allocated before the first union.
+    /// thread calls <see cref="Union"/>, which needs exclusive access (the owning context's merge). Once
+    /// <see cref="Freeze"/>d it never changes. Nothing is allocated before the first union.
     /// </para>
     /// </remarks>
     internal sealed class UnionFindOverlay
@@ -60,7 +61,7 @@ namespace Eggnog.Relations
         int[] counts = Array.Empty<int>();
 
         /// <summary>
-        /// The slots freed by dissolving or merged-away classes, reused before new slots.
+        /// The slots freed by merged-away classes, reused before new slots.
         /// </summary>
         int[] freeSlots = Array.Empty<int>();
 
@@ -210,72 +211,8 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Re-keys the overlay, as the owning context catches up with its parent, after the parent displaced
-        /// <paramref name="displaced"/> into <paramref name="parentCanonical"/>: the displaced id's class merges with
-        /// the parent canonical's, and the displaced member is replaced by the parent canonical. Reports the ids that
-        /// were canonical in the owning context before and are not after, which the caller journals.
-        /// </summary>
-        /// <remarks>
-        /// <para>
-        /// When the displaced id is in no class it was canonical here and is no longer (its parent class now holds a
-        /// smaller id): it is the one id reported, an import, which the caller skips if it journaled it already.
-        /// Otherwise the class's old canonical and the parent canonical's old canonical are each reported when they
-        /// differ from the merged class's canonical. At most two ids are reported.
-        /// </para>
-        /// <para>
-        /// Within a batch of parent displacements the caller passes each id's final parent canonical, so the overlay is
-        /// keyed by parent canonicals again once the batch is done. O(1) expected plus the classes' sizes.
-        /// </para>
-        /// </remarks>
-        /// <param name="displaced">The id the parent displaced; canonical in the parent before.</param>
-        /// <param name="parentCanonical">Its canonical id in the parent now, which is smaller.</param>
-        /// <param name="lost">Receives the ids that stopped being canonical; at least two cells.</param>
-        /// <returns>The number of ids written to <paramref name="lost"/>: 0, 1 or 2.</returns>
-        /// <exception cref="ArgumentException"><paramref name="lost"/> has fewer than two cells.</exception>
-        /// <exception cref="InvalidOperationException">The overlay is frozen.</exception>
-        public int Rekey(uint displaced, uint parentCanonical, Span<uint> lost)
-        {
-            ThrowIfFrozen();
-            if (lost.Length < 2)
-                throw new ArgumentException("Re-keying can report two ids; the span needs room for them.", nameof(lost));
-
-            var kd = SlotOf(displaced);
-            if (kd < 0)
-            {
-                lost[0] = displaced;
-                return 1;
-            }
-
-            var kp = SlotOf(parentCanonical);
-            var cdOld = canonicals[kd];
-            var cpOld = kp >= 0 ? canonicals[kp] : parentCanonical;
-            if (kd == kp)
-            {
-                RemoveMember(kd, displaced, out _, out _);
-                return 0;
-            }
-
-            RemoveMember(kd, displaced, out var dissolved, out var remaining);
-            int k;
-            if (dissolved)
-                k = kp >= 0 ? AddMember(kp, remaining) : NewClass(parentCanonical, remaining);
-            else
-                k = kp >= 0 ? MergeClasses(kd, kp) : AddMember(kd, parentCanonical);
-
-            var cNew = canonicals[k];
-            var n = 0;
-            if (cdOld != cNew)
-                lost[n++] = cdOld;
-
-            if (cpOld != cNew && cpOld != cdOld)
-                lost[n++] = cpOld;
-
-            return n;
-        }
-
-        /// <summary>
-        /// Freezes the overlay: <see cref="Union"/> and <see cref="Rekey"/> throw from now on, so frozen contexts and
-        /// their concurrent children read it without synchronization.
+        /// Freezes the overlay: <see cref="Union"/> throws from now on, so frozen contexts and their concurrent
+        /// children read it without synchronization.
         /// </summary>
         public void Freeze() => frozen = true;
 
@@ -312,8 +249,7 @@ namespace Eggnog.Relations
         /// <summary>
         /// Creates the class <c>{a, b}</c>. O(1) amortized.
         /// </summary>
-        /// <returns>Its slot.</returns>
-        int NewClass(uint a, uint b)
+        void NewClass(uint a, uint b)
         {
             Debug.Assert(a != b && SlotOf(a) < 0 && SlotOf(b) < 0);
             var slot = AllocateSlot();
@@ -325,14 +261,12 @@ namespace Eggnog.Relations
             InsertKey(a, slot);
             InsertKey(b, slot);
             classCount++;
-            return slot;
         }
 
         /// <summary>
         /// Appends <paramref name="x"/> to the class in <paramref name="slot"/>. O(1) amortized.
         /// </summary>
-        /// <returns>The slot.</returns>
-        int AddMember(int slot, uint x)
+        void AddMember(int slot, uint x)
         {
             Debug.Assert(counts[slot] >= 2 && SlotOf(x) < 0);
             var count = counts[slot];
@@ -342,15 +276,12 @@ namespace Eggnog.Relations
             InsertKey(x, slot);
             if (x < canonicals[slot])
                 canonicals[slot] = x;
-
-            return slot;
         }
 
         /// <summary>
         /// Merges the smaller of two classes into the larger, relinking the smaller's members. O(smaller class).
         /// </summary>
-        /// <returns>The surviving slot.</returns>
-        int MergeClasses(int s, int t)
+        void MergeClasses(int s, int t)
         {
             Debug.Assert(s != t && counts[s] >= 2 && counts[t] >= 2);
             var big = s;
@@ -378,47 +309,6 @@ namespace Eggnog.Relations
                 canonicals[big] = canonicals[small];
 
             FreeSlot(small);
-            return big;
-        }
-
-        /// <summary>
-        /// Removes <paramref name="x"/> from the class in <paramref name="slot"/>, keeping the order of the others. A
-        /// class left with one member dissolves (its slot is freed and the last member leaves the map); a class that
-        /// loses its canonical recomputes its minimum. O(class size).
-        /// </summary>
-        /// <param name="slot">The class's slot.</param>
-        /// <param name="x">A member.</param>
-        /// <param name="dissolved">Whether the class dissolved.</param>
-        /// <param name="remaining">When it dissolved, its last member; otherwise 0.</param>
-        void RemoveMember(int slot, uint x, out bool dissolved, out uint remaining)
-        {
-            var list = members[slot]!;
-            var count = counts[slot];
-            var index = Array.IndexOf(list, x, 0, count);
-            Debug.Assert(index >= 0, "the id is not a member of the class");
-            Array.Copy(list, index + 1, list, index, count - index - 1);
-            count--;
-            counts[slot] = count;
-            RemoveKey(x);
-            if (count == 1)
-            {
-                remaining = list[0];
-                RemoveKey(remaining);
-                FreeSlot(slot);
-                dissolved = true;
-                return;
-            }
-
-            dissolved = false;
-            remaining = 0;
-            if (canonicals[slot] == x)
-            {
-                var min = list[0];
-                for (var i = 1; i < count; i++)
-                    min = Math.Min(min, list[i]);
-
-                canonicals[slot] = min;
-            }
         }
 
         /// <summary>
@@ -441,7 +331,7 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Frees a slot whose class dissolved or merged away; its member array is kept for reuse.
+        /// Frees a slot whose class merged away; its member array is kept for reuse.
         /// </summary>
         void FreeSlot(int slot)
         {
@@ -476,16 +366,6 @@ namespace Eggnog.Relations
         {
             var table = classOf ??= new RawHashTable<IdEntry>();
             table.InsertUnique(FxHasher.Hash(id), new IdEntry(id, (uint)slot), default(IdEntryHasher));
-        }
-
-        /// <summary>
-        /// Removes a member from the map.
-        /// </summary>
-        void RemoveKey(uint id)
-        {
-            var match = new IdEntryMatch(id);
-            var removed = classOf!.Remove(FxHasher.Hash(id), ref match, out _);
-            Debug.Assert(removed, "a member is missing from the class map");
         }
 
         void CheckSlot(int slot)

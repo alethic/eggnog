@@ -10,7 +10,7 @@ namespace Eggnog.Relations
     /// <summary>
     /// A child context's layering engine: its lazily created <see cref="TableLayer"/>s, the layer lock and the
     /// deferred-adoption list, the cached <see cref="TableView"/>s and their dirty flags, the hidden sets awaiting a
-    /// seal, its cursors into its ancestors, its <see cref="RetractionGuard"/> and its <see cref="LayerStatistics"/>.
+    /// seal, its <see cref="RetractionGuard"/> and its <see cref="LayerStatistics"/>.
     /// Reachable as <see cref="Context.Tables"/> and <see cref="Database.Layers"/>; the root has none.
     /// </summary>
     /// <remarks>
@@ -29,10 +29,10 @@ namespace Eggnog.Relations
     /// parent.
     /// </para>
     /// <para>
-    /// Rebuild. <see cref="CatchUpRows"/> absorbs what the context's unsettled ancestors appended since its cursors,
-    /// and <see cref="RebuildPass"/> rewrites the context's own rows over the ids displaced since its last pass, hides
-    /// and copies the ancestor rows naming its own losers, and merges; both copy through <see cref="StageCopy"/> and
-    /// hide only once the copies are staged. <see cref="CheckInvariants"/> is the tables part of the context's checker.
+    /// Rebuild. <see cref="RebuildPass"/> rewrites the context's own rows over the ids displaced since its last pass,
+    /// hides and copies the ancestor rows naming its own losers, and merges; it copies through <see cref="StageCopy"/>
+    /// and hides only once the copies are staged. <see cref="CheckInvariants"/> is the tables part of the context's
+    /// checker.
     /// </para>
     /// </remarks>
     internal sealed partial class ContextTables : ILayerViewSource
@@ -72,8 +72,7 @@ namespace Eggnog.Relations
         volatile bool inSearch;
 
         /// <summary>
-        /// Initializes the layering of <paramref name="owner"/>, a child context, with no layer, and its cursors at the
-        /// current state of each ancestor that is not a leading frozen one.
+        /// Initializes the layering of <paramref name="owner"/>, a child context, with no layer.
         /// </summary>
         /// <param name="schema">The store's schema.</param>
         /// <param name="owner">The child context; its ancestors and database are set.</param>
@@ -93,9 +92,6 @@ namespace Eggnog.Relations
             slots = new TableLayer?[count];
             views = new TableView?[count];
             dirty = new bool[count];
-            cursors = new AncestorCursor?[depth];
-            creationRows = new TableVersion[]?[depth];
-            InitializeCursors();
         }
 
         /// <summary>

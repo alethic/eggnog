@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -18,7 +17,7 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets the context's find: the root's union-find, or the parent's find followed by the child's overlay. Never
-        /// writes; exact whenever the context is current with its parent (<see cref="IsUnionFindCurrent"/>).
+        /// writes; exact, since a child's parent is frozen.
         /// </summary>
         public LayeredUnionFind UnionFind => finder;
 
@@ -31,25 +30,20 @@ namespace Eggnog.Relations
         /// <summary>
         /// Gets the number of ids that are not canonical in the context's view: the root's displaced count, or, in a
         /// child, the ids displaced in its parent's view when it was created plus its journal, which holds exactly the
-        /// others Exact when the context is current with its parent (<see cref="IsUnionFindCurrent"/>). O(1).
+        /// others; exact, since the parent is frozen. O(1).
         /// </summary>
         internal long DisplacedInViewCount => displacedInParentView + DisplacedCount;
 
         /// <summary>
         /// Gets the ids displaced in the context's union-find table, in row order: the root's union children, or a
-        /// child's journal. What a child of this context catches up with. Valid until the next union.
+        /// child's journal. Valid until the next union.
         /// </summary>
         public ReadOnlySpan<uint> DisplacedIds => journal is { } j ? j.Ids : store.RootUnionFind.UnionFind.Children;
 
         /// <summary>
-        /// Gets whether a child has re-keyed its union-find over every displacement its parent has made: its cursor
-        /// into the parent's displaced ids is at their end. Always true at the root.
-        /// </summary>
-        public bool IsUnionFindCurrent => parent is null || unionFindCursor == parent.DisplacedCount;
-
-        /// <summary>
         /// Gets the find this context gives the children it creates: its own chain until it freezes, then the chain
-        /// flattened into one map above the root's find. Children created before a freeze keep the explicit chain.
+        /// flattened into one map above the root's find. Only a frozen context has children, so the children of a child
+        /// all get the flattened chain.
         /// </summary>
         internal LayeredUnionFind FinderForChildren => Volatile.Read(ref finderForChildren);
 
@@ -64,12 +58,12 @@ namespace Eggnog.Relations
         internal DisplacedJournal? Journal => journal;
 
         /// <summary>
-        /// Gets the counts of what the context's union-find did. At the root,
-        /// <see cref="UnionFindStatistics.OwnUnions"/> is its displaced count and the rest are zero.
+        /// Gets what the context's union-find did. At the root, <see cref="UnionFindStatistics.OwnUnions"/> is its
+        /// displaced count.
         /// </summary>
         public UnionFindStatistics UnionFindStatistics => overlayTable is { } table
-            ? new UnionFindStatistics(table.OwnUnions, Interlocked.Read(ref importedDisplacements), Interlocked.Read(ref rekeyedMembers))
-            : new UnionFindStatistics(store.RootUnionFind.UnionFind.Count, 0, 0);
+            ? new UnionFindStatistics(table.OwnUnions)
+            : new UnionFindStatistics(store.RootUnionFind.UnionFind.Count);
 
         /// <summary>
         /// Gets the canonical id of <paramref name="id"/> in this context: the minimum of its class.
@@ -94,7 +88,6 @@ namespace Eggnog.Relations
 
             using var scope = Domain.Enter();
             ThrowIfNotReadable();
-            Debug.Assert(IsUnionFindCurrent);
             return finder.Find(id);
         }
 
@@ -159,7 +152,7 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Merges the classes of <paramref name="a"/> and <paramref name="b"/> in this context and its descendants: one
+        /// Merges the classes of <paramref name="a"/> and <paramref name="b"/> in this context: one
         /// <see cref="Write{TResult}"/> that stages <c>[a, b, epoch]</c> into the union-find table. Rows that mention
         /// the loser are brought up to date by the next <see cref="Rebuild"/>, which the context needs before it is
         /// read again.
@@ -189,22 +182,14 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets whether <paramref name="id"/>, a displaced id of this child, was displaced by the child itself rather
-        /// than inherited from its parent: it is canonical in the parent. Computed at use time, which is always
-        /// correct: if the parent later displaces an own loser, that loser's ancestor rows are invisible at the parent
-        /// level, so treating it as inherited is right.
+        /// than inherited from its parent: it is canonical in the parent. The parent is frozen, so the answer never
+        /// changes, and it holds for every id of a well-formed journal, the losers of the child's own unions. The
+        /// invariant checker asks it of the journal's local ids (<see cref="CheckInvariants"/>), where an ancestor's
+        /// corrupted find could make it false.
         /// </summary>
         /// <param name="id">The id.</param>
         /// <returns><c>true</c> at a child when the id is canonical in the parent; <c>false</c> at the root.</returns>
         internal bool IsOwnDisplacement(uint id) => parentFinder is { } p && p.Find(id) == id;
-
-        /// <summary>
-        /// Gets the canonical id of <paramref name="id"/> in the parent: what a child's catch-up asks of the
-        /// displacements it imported, to tell content an ancestor renamed onto an id from a content it rebuilt in place
-        /// there (<see cref="ContainerLayers.CatchUp"/>). A child only; O(depth) probes.
-        /// </summary>
-        /// <param name="id">The id.</param>
-        /// <returns>Its canonical id in the parent.</returns>
-        internal uint FindInParent(uint id) => parentFinder!.Find(id);
 
         /// <summary>
         /// Throws <see cref="InvalidOperationException"/> when the calling thread runs a caller's code as a callback of

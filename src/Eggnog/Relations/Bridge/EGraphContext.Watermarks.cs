@@ -21,7 +21,7 @@ namespace Eggnog.Relations
         /// A map rather than an array indexed by rule id, so a context pays for the rules it ran, not for every rule
         /// the e-graph defines (the rule layer defines one rule per query, and a child that ran a high-index rule would
         /// otherwise allocate a slot per lower index). Written on the domain thread only, both arrays replaced together
-        /// when they grow; read by descendants, which share the domain or read it frozen (immutable since the freeze).
+        /// when they grow; read by descendants, which read it frozen (immutable since the freeze).
         /// </remarks>
         int[] progressKeys = Array.Empty<int>();
 
@@ -52,7 +52,7 @@ namespace Eggnog.Relations
         /// was seen, unchanged, by the ancestor's run.
         /// </para>
         /// <para>
-        /// O(depth). Reading an ancestor's progress is safe: the ancestor is frozen (immutable) or shares this domain.
+        /// O(depth). Reading an ancestor's progress is safe: the ancestor is frozen (immutable).
         /// </para>
         /// </remarks>
         /// <param name="rule">The rule's id.</param>

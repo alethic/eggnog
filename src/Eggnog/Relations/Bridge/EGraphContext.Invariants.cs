@@ -40,7 +40,7 @@ namespace Eggnog.Relations
 
             // A frozen context cannot stage host writes (it is not writable), so host writes there are corrupt state that
             // the frozen-state check reports rather than a precondition the caller missed.
-            if (IsClean == false && (context.IsFrozen == false || CleanApartFromOwnHostWrites() == false))
+            if (IsClean == false && context.IsFrozen == false)
                 throw new InvalidOperationException("Invariants are checked on a clean context; call EnsureClean() first.");
 
             var violations = new List<string>();
@@ -131,22 +131,6 @@ namespace Eggnog.Relations
                 if (table.RebuildIndex is not { } index || index.NeedsRefresh(table))
                     Context.Report(violations, $"frozen state: the rebuild index of table {id} is not current in a frozen context");
             }
-        }
-
-        /// <summary>
-        /// Gets whether the context would be clean (<see cref="IsClean"/>) without its own host writes: its storage context
-        /// is clean, and so is every ancestor up to the first frozen one.
-        /// </summary>
-        bool CleanApartFromOwnHostWrites()
-        {
-            if (context.IsClean == false)
-                return false;
-
-            for (var up = parent; up is not null && up.IsFrozen == false; up = up.parent)
-                if (up.hostWrites.IsEmpty == false)
-                    return false;
-
-            return true;
         }
 
         /// <summary>

@@ -19,10 +19,9 @@ namespace Eggnog.Relations
     /// <para>
     /// Per watched level it records each table's <see cref="ExtractionTableMark"/> (the root's table at depth 0, the
     /// level's own layer in a child) and the union-find table's <see cref="TableVersion"/>: the root's
-    /// <see cref="DisplacedTable"/>, whose row count grows with every union, or a child's journal, which grows with every
-    /// own union and every parent displacement it imports. Every change a level can make to what the extractor reads moves
-    /// one of them: rows merged in, rewritten or deleted; hides and clears; compaction; unions. Changes to other tables do
-    /// not.
+    /// <see cref="DisplacedTable"/>, whose row count grows with every union, or a child's journal, which grows with
+    /// every own union. Every change a level can make to what the extractor reads moves one of them: rows merged in,
+    /// rewritten or deleted; hides and clears; compaction; unions. Changes to other tables do not.
     /// </para>
     /// <para>
     /// Cost: creating it reads O(levels × tables) versions; <see cref="FindChange"/> reads them again, O(levels × tables),

@@ -73,17 +73,13 @@ namespace Eggnog
 
                 // One pass over the reachable rules, listed once: a query runs here too, so these checks stay cheap per
                 // rule. Only the root writes a function whose merge is not a lattice, so no rule that writes one runs in
-                // this scope when it is a child. And egglog's delete: the engine's retraction guard lets a scope delete
-                // only with no live descendant and no writable parent.
+                // this scope when it is a child.
                 var reachable = ScheduleExecutor.RulesFor(new List<Ruleset>(rulesets), this);
                 for (var r = 0; r < reachable.Count; r++)
                 {
                     var rule = reachable[r];
                     if (IsRoot == false && rule.Program.RootOnlyWrite is { } function)
                         throw RootOnly(rule, function, $"'{Path}' is not the root");
-
-                    if (rule.Program.Deletes is [var deleted, ..] && Engine.RetractionRefusal is { } why)
-                        throw new InvalidOperationException($"Rule '{rule.Rule.Name}' deletes rows of '{deleted.Name}', and '{Path}' may not delete: {why}.");
                 }
 
                 var steps = new List<RunWithSchedule>();

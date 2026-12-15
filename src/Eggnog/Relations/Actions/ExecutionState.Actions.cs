@@ -351,9 +351,8 @@ namespace Eggnog.Relations
         {
             Debug.Assert(mask.IsEmpty == false, "the interpreter stops before an instruction with no live lane");
 
-            // A rule's delete is a retraction, so it passes the state's retraction guard, once per batch: the guard
-            // refuses removals from a shared table while the context has live descendants, or in a child whose parent
-            // is not frozen.
+            // A rule's delete is a retraction, so it passes the state's retraction guard, once per batch: in a child,
+            // the guard records the retraction of a shared table.
             if (remove)
                 guard?.CheckRemove(table);
 

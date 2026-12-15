@@ -182,8 +182,7 @@ namespace Eggnog.Relations
         /// <returns>The container's id.</returns>
         /// <exception cref="InvalidOperationException">The state belongs to no database, or the counter ran out of
         /// ids; or the environment and the container hold e-class ids, the container is new in the state's view and the
-        /// state's context is frozen: a frozen context is read-only, and its container log, from which its descendants
-        /// learn of new containers, never grows (<see cref="ContainerLog"/>).</exception>
+        /// state's context is frozen: a frozen context is read-only.</exception>
         public uint GetOrInsert(in TContainer container, ExecutionState state)
         {
             ArgumentNullException.ThrowIfNull(state);
@@ -224,8 +223,7 @@ namespace Eggnog.Relations
         /// <see cref="Counter"/> in <paramref name="counters"/> if it is new, as <see cref="GetOrInsert"/> does from an
         /// execution state of a writable root: the library interns its containers of classes so, from a host write or
         /// a rule at the root, and the caller makes sure the root is writable, never frozen, as the frozen refusal of
-        /// <see cref="GetOrInsert"/> would. A new eq-sort container is recorded in the environment's container log
-        /// while the log is active, as there. Thread-safe.
+        /// <see cref="GetOrInsert"/> would. Thread-safe.
         /// </summary>
         /// <param name="container">The container; it must not change afterwards.</param>
         /// <param name="counters">The store's counters, the one every execution state of the store mints from.</param>
@@ -254,8 +252,7 @@ namespace Eggnog.Relations
                 if (slot >= 0)
                     return shard.EntryAt(slot).Id;
 
-                // A new eq-sort container may name an id some descendant displaced; the descendants read it from the
-                // level's container log. A frozen database interns none: its log never grows, so they could not be told.
+                // A frozen database interns no container of classes: a frozen context is read-only.
                 var classes = HoldsIds && container.HoldsIds;
                 if (classes && state?.View?.Owner is { IsFrozen: true })
                     ThrowInternedInFrozen();
@@ -264,8 +261,6 @@ namespace Eggnog.Relations
                 var entry = new ContainerEntry<TContainer>(container, hash, id);
                 AddById(entry);
                 shard.InsertInSlot(hash, ~slot, entry);
-                if (classes)
-                    LogAdded(index, id, hash);
             }
 
             Index(container, id);
@@ -372,10 +367,6 @@ namespace Eggnog.Relations
                 var fresh = new ContainerEntry<TContainer>(container, hash, value);
                 AddById(fresh);
                 shard.InsertInSlot(hash, ~slot, fresh);
-
-                // A rebuilt content may name an id some descendant displaced: it reads the entry from the log.
-                if (HoldsIds && container.HoldsIds)
-                    LogAdded(index, value, hash);
             }
 
             Index(container, value);
@@ -401,14 +392,13 @@ namespace Eggnog.Relations
         /// The refusal of <see cref="GetOrInsert"/> for a new container of classes from a state of a frozen context, at
         /// the root under the hash-cons shard's lock and in a child before its layers are touched
         /// (<see cref="ContainerLayers.GetOrInsert{TContainer}"/>), before anything is inserted: a frozen context is
-        /// read-only, and its container log never grows, so a descendant that displaced one of the container's elements
-        /// would never learn of it.
+        /// read-only.
         /// </summary>
         [DoesNotReturn]
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void ThrowInternedInFrozen()
         {
-            throw new InvalidOperationException($"A container of {typeof(TContainer).Name}, which holds e-class ids, cannot be interned in a frozen context: a frozen context is read-only, and its descendants, which learn of new containers from its container log, would never learn of this one. Look it up with TryGetId.");
+            throw new InvalidOperationException($"A container of {typeof(TContainer).Name}, which holds e-class ids, cannot be interned in a frozen context: a frozen context is read-only. Look it up with TryGetId.");
         }
 
         /// <summary>
@@ -419,8 +409,7 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Renames a hash-cons entry to <paramref name="newId"/>: moves its reverse-map entry and its occurrences in the
-        /// element index, then updates the entry in place, and records it under the new id in the container log while
-        /// the log is active, for a container of classes. The caller holds the entry's hash-cons shard's lock (a
+        /// element index, then updates the entry in place. The caller holds the entry's hash-cons shard's lock (a
         /// parallel rebuild's task holds the lock of the shard it owns).
         /// </summary>
         /// <param name="entry">The entry, in its hash-cons shard.</param>
@@ -436,8 +425,6 @@ namespace Eggnog.Relations
             var renamer = new ValueIndexRenamer(valIndex, oldId, newId);
             entry.Container.ForEachValue(ref renamer);
             entry.Id = newId;
-            if (HoldsIds && entry.Container.HoldsIds)
-                LogAdded(shardData.ShardOf(entry.Hash), newId, entry.Hash);
         }
 
         /// <summary>

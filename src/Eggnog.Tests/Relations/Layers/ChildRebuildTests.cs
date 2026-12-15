@@ -159,7 +159,6 @@ namespace Eggnog.Relations.Tests
             var statistics = child.Tables!.Statistics;
             Assert.Equal(7, statistics.AncestorRowsExamined);
             Assert.Equal(7, statistics.RowsCopied);
-            Assert.Equal(0, statistics.CatchUpRowsExamined);
             Assert.Equal(36, child.GetView(g).VisibleCount);
             Assert.Equal(1u, Row(child, h, ids[38])![1]);
             LookupPaths.Check(child);

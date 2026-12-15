@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -19,8 +19,7 @@ namespace Eggnog.Relations
         /// A context that is not frozen has no children: it is refused before it is entered, rebuilt or settled, and
         /// stays as it was. A frozen context is not entered, and the child gets a domain of its own, so children of a
         /// frozen context may run on different threads. The child is added to this context's children under their
-        /// lock, and the gate of every ancestor, this one included, counts it until it is disposed. The first child
-        /// seals the store's counters.
+        /// lock, and stays there until it is disposed. The first child seals the store's counters.
         /// </para>
         /// </remarks>
         /// <param name="options">The child's options; <see cref="ContextOptions.Default"/> if <c>null</c>.</param>
@@ -42,11 +41,9 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Disposes the child: it leaves its parent's children, every ancestor's gate stops counting it, and its
-        /// structures are released. A second call does nothing; every later call to another member throws
-        /// <see cref="ObjectDisposedException"/>. The ids it minted leak, which is harmless; its journal needs no
-        /// reader tracking. The container log of every ancestor whose gate reaches zero is cleared and deactivated
-        /// (<see cref="Relations.ContainerLog.Clear"/>): no cursor into it is left.
+        /// Disposes the child: it leaves its parent's children, and its structures are released. A second call does
+        /// nothing; every later call to another member throws <see cref="ObjectDisposedException"/>. The ids it minted
+        /// leak, which is harmless; its journal needs no reader tracking.
         /// </summary>
         /// <remarks>
         /// A faulted context may be disposed.
@@ -67,41 +64,19 @@ namespace Eggnog.Relations
 
             using (current.Enter())
             {
-                // The tree and the gates change together, between BeginChange and EndChange, so the checker can tell a
-                // consistent reading from one taken half-way.
-                for (var i = 0; i < Depth; i++)
-                    ancestors[i].gate.BeginChange();
-
-                try
+                lock (children)
                 {
-                    lock (children)
-                    {
-                        if (disposed)
-                            return;
+                    if (disposed)
+                        return;
 
-                        if (children.Count > 0)
-                            throw new InvalidOperationException($"The context has {children.Count} live children; dispose them first.");
+                    if (children.Count > 0)
+                        throw new InvalidOperationException($"The context has {children.Count} live children; dispose them first.");
 
-                        disposed = true;
-                    }
-
-                    lock (parent!.children)
-                        parent.children.Remove(this);
-
-                    for (var i = 0; i < Depth; i++)
-                        ancestors[i].gate.Exit();
-                }
-                finally
-                {
-                    for (var i = 0; i < Depth; i++)
-                        ancestors[i].gate.EndChange();
+                    disposed = true;
                 }
 
-                // An ancestor whose gate reached zero has no descendant left to read its container log. Under a frozen
-                // ancestor another thread may create a child meanwhile; it takes no cursor into a frozen level.
-                for (var i = 0; i < Depth; i++)
-                    if (ancestors[i].gate.HasLiveDescendants == false)
-                        ancestors[i].ContainerLog.Clear();
+                lock (parent!.children)
+                    parent.children.Remove(this);
 
                 tables!.Release();
                 containerLayers!.Release();
@@ -112,8 +87,8 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Brings the context up to date: the one rebuild loop of every level. Rebuilds a parent that is not frozen
-        /// first; then, while a pass changes something, runs passes, each in an epoch of its own.
+        /// Brings the context up to date: the one rebuild loop of every level. While a pass changes something, it runs
+        /// passes, each in an epoch of its own.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -123,94 +98,33 @@ namespace Eggnog.Relations
         /// clock, run the pass, advance the clock, until a pass changes nothing.
         /// </para>
         /// <para>
-        /// In a child the first pass catches up: it re-keys the union-find over the parent's new displacements
-        /// (<see cref="CatchUpUnionFind"/>), absorbs the rows the unsettled ancestors appended since its cursors
-        /// (<see cref="ContextTables.CatchUpRows"/>), reads the ids of the containers they rebuilt in place from the
-        /// Dirty streams of their container logs (<see cref="ContextTables.ReadDirty"/>), and catches up with the
-        /// containers of classes they gained (<see cref="ContainerLayers.CatchUp"/>): it settles each that equals one
-        /// the child holds under another id, merging the unions that stages into the union-find at once, and queues
-        /// for the pass the ids to claim and the contents to adopt. Every pass then runs the container step
-        /// (<see cref="RebuildContainerLayers"/>): the container pass claims and rebuilds, in the child's container
-        /// layers, the containers of classes its displacements since the last pass concern, and what the catch-up
-        /// queued; the unions their merges staged are merged into the union-find, and nothing else is merged before
-        /// the tables' pass; and the own rows naming a dirty container are re-stamped. In the first pass, when the
-        /// catch-up staged copies of ancestor rows, the step repeats until a container pass changes nothing, so that
-        /// nested containers the ancestors made are merged with the child's equal ones before the copies merge. Then
-        /// it rewrites the own rows that name an id displaced since the last pass, hides and copies the ancestor rows
-        /// that name the child's own new losers or a container its pass changed in place, and merges
+        /// In a child every pass runs the container step (<see cref="RebuildContainerLayers"/>): the container pass
+        /// claims and rebuilds, in the child's container layers, the containers of classes its displacements since the
+        /// last pass concern; the unions their merges staged are merged into the union-find, and nothing else is merged
+        /// before the tables' pass; and the own rows naming a dirty container are re-stamped. Then it rewrites the own
+        /// rows that name an id displaced since the last pass, hides and copies the ancestor rows that name the child's
+        /// own new losers or a container its pass changed in place, and merges
         /// (<see cref="ContextTables.RebuildPass"/>): containers first, as egglog's rebuild loop runs them
         /// (egglog-bridge/src/lib.rs:666-681).
         /// </para>
         /// <para>
-        /// The loop ends by committing the child's cursors, sealing its hidden sets and, when it caught up with an
-        /// ancestor, dropping its cached views (<see cref="EndPasses"/>). An exception escaping a child's pass faults
-        /// it; a clock that has run out, which a pass finds before its work (<see cref="BeginEpoch"/>), does not. When
-        /// the clock runs out before a later pass, the loop's end runs first, so what the passes before it did is
-        /// committed, sealed and visible, and the next rebuild that has an epoch goes on from there: the context is
-        /// clean if those passes left nothing to do, and otherwise stays unclean. DEBUG builds check the context's
-        /// invariants at the end, and after a clock that ran out if the context is clean (<see cref="CheckInvariants"/>).
-        /// </para>
-        /// <para>
-        /// Before any pass, when the container log of an unsettled ancestor gained an eq-sort container since the child
-        /// last read it, the pre-loop scan runs, even when nothing else is to be done: it consumes the containers that do
-        /// not concern the child and keeps the others for the first pass's catch-up
-        /// (<see cref="ContainerLayers.ScanAdds"/>), so a child that no new container concerns stays clean and takes no
-        /// epoch.
+        /// The loop ends by sealing the child's hidden sets and dropping the cached views its passes made stale
+        /// (<see cref="EndPasses"/>). An exception escaping a child's pass faults it; a clock that has run out, which a
+        /// pass finds before its work (<see cref="BeginEpoch"/>), does not. When the clock runs out before a later
+        /// pass, the loop's end runs first, so what the passes before it did is sealed and visible, and the next
+        /// rebuild that has an epoch goes on from there: the context is clean if those passes left nothing to do, and
+        /// otherwise stays unclean. DEBUG builds check the context's invariants at the end, and after a clock that ran
+        /// out if the context is clean (<see cref="CheckInvariants"/>).
         /// </para>
         /// </remarks>
         /// <returns>Whether any pass changed anything; <c>false</c> for a frozen or clean context.</returns>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
         /// <exception cref="InvalidOperationException">The context is faulted; its domain is held by another thread; or
-        /// it (or a parent that is not frozen) has work to do and the call comes from inside a write batch's action or a
-        /// visitor of the same domain, where a rebuild with nothing to do is allowed.</exception>
+        /// it has work to do and the call comes from inside a write batch's action or a visitor of the same domain,
+        /// where a rebuild with nothing to do is allowed.</exception>
         /// <exception cref="OverflowException">The store's clock has run out (<see cref="Store.ReadClock"/>); the
         /// context is not faulted.</exception>
-        public bool Rebuild() => RebuildCore(ancestorsCurrent: false);
-
-        /// <summary>
-        /// <see cref="Rebuild()"/> for a context whose writable ancestors below the root were just brought up to date,
-        /// root first, in its thread domain, with nothing changed since: it does not rebuild them again, which would
-        /// find each clean, and so costs one level, not one per ancestor, in a walk down a chain that rebuilds each
-        /// level in turn. A parent that is the root is still rebuilt, as its clean test is O(1) and its staged
-        /// notifications are merged only by a rebuild.
-        /// </summary>
-        /// <returns>Whether any pass changed anything.</returns>
-        /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
-        /// <exception cref="InvalidOperationException">As for <see cref="Rebuild()"/>.</exception>
-        /// <exception cref="OverflowException">The store's clock has run out; the context is not faulted.</exception>
-        public bool RebuildBelowCurrentAncestors() => RebuildCore(ancestorsCurrent: true);
-
-        /// <summary>
-        /// Brings the context up to date, rebuilding its writable ancestors first, root first, unless
-        /// <paramref name="ancestorsCurrent"/> says they were just brought up to date and the parent is not the root.
-        /// </summary>
-        bool RebuildCore(bool ancestorsCurrent)
-        {
-            if (frozen)
-                return false;
-
-            ThrowIfDisposed();
-            using var scope = Domain.Enter();
-            if (parent is { IsFrozen: false } p && (ancestorsCurrent == false || p.parent is null))
-            {
-                // A loop, not a recursion through the parent's rebuild, so a chain of any depth needs no more stack than
-                // one level: the writable ancestors are the deepest ones, below the last frozen one or from the root.
-                var top = Depth - 1;
-                while (top > 0 && ancestors[top - 1].frozen == false)
-                    top--;
-
-                for (var a = top; a < Depth; a++)
-                    ancestors[a].RebuildLevel();
-            }
-
-            return RebuildLevel();
-        }
-
-        /// <summary>
-        /// Rebuilds this level alone, its writable parent being up to date: the body of <see cref="Rebuild()"/> once the
-        /// walk has rebuilt every writable ancestor.
-        /// </summary>
-        bool RebuildLevel()
+        public bool Rebuild()
         {
             if (frozen)
                 return false;
@@ -220,29 +134,14 @@ namespace Eggnog.Relations
             using var scope = current.Enter();
             ThrowIfFaulted();
             lastRebuildPasses = 0;
-            foundClean = false;
-
-            // The parent's rebuild ends at its clean test when it is clean, and nothing below changes the parent, so
-            // the clean test here need not test the parent's chain again: a chain's rebuild tests each level once.
-            var parentClean = parent is { IsFrozen: false } p && p.foundClean;
-
-            // An unsettled ancestor's container log gained an eq-sort container since the child last read it; the scan
-            // changes nothing a reader sees, so it runs even inside a callback, before the clean test it is part of.
-            if (parent is not null && tables!.HasNewAddedEntries)
-                containerLayers!.ScanAdds();
-
-            if (parent is null ? journalMark == DisplacedCount && database.Catalog.Notifications.IsEmpty : IsCleanBelow(parentClean))
-            {
-                foundClean = true;
+            if (parent is null ? journalMark == DisplacedCount && database.Catalog.Notifications.IsEmpty : IsClean)
                 return false;
-            }
 
             // A pass inside a running batch or visitor would run an epoch inside its epoch or change what it reads.
             ThrowIfInCallback(current, nameof(Rebuild));
 
             var first = true;
             var changed = false;
-            var caughtUp = false;
             while (true)
             {
                 // Each pass reads the clock before its work and outside the fault: a clock that has run out throws
@@ -256,7 +155,7 @@ namespace Eggnog.Relations
                 }
                 catch (OverflowException) when (first == false)
                 {
-                    EndPasses(caughtUp);
+                    EndPasses();
 #if DEBUG
                     if (IsClean)
                         CheckInvariants();
@@ -268,33 +167,13 @@ namespace Eggnog.Relations
                 try
                 {
                     pass = false;
-                    uint[]? inherited = null;
-                    if (first && parent is not null)
-                    {
-                        var importFrom = unionFindCursor;
-                        pass |= CatchUpUnionFind(epoch) != journal!.Count;
-                        caughtUp |= tables!.CatchUpRows(epoch);
-                        pass |= caughtUp;
-                        inherited = tables.ReadDirty();
-
-                        // The containers of classes the ancestors gained: collisions settle now, and their unions merge
-                        // before the container pass, which claims and adopts what the catch-up queued. Only the
-                        // union-find merges here (see RebuildContainerLayers).
-                        if (containerLayers!.CatchUp(epoch, parent.DisplacedIds.Slice(importFrom, unionFindCursor - importFrom)))
-                        {
-                            database.MergeTable(store.UnionFindTable, epoch);
-                            pass = true;
-                        }
-                    }
-
                     if (parent is null)
                     {
                         pass |= database.RebuildPass(store.UnionFindTable, store.Schema.FunctionTables, epoch);
                     }
                     else
                     {
-                        // A first pass whose catch-up staged row copies settles its containers before they merge.
-                        var restamp = RebuildContainerLayers(epoch, inherited, first && caughtUp, ref pass, out var dirty);
+                        var restamp = RebuildContainerLayers(epoch, ref pass, out var dirty);
                         pass |= tables!.RebuildPass(epoch, restamp, dirty);
                     }
                 }
@@ -316,7 +195,7 @@ namespace Eggnog.Relations
             }
 
             journalMark = DisplacedCount;
-            EndPasses(caughtUp);
+            EndPasses();
 
 #if DEBUG
             CheckInvariants();
@@ -325,19 +204,59 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Ends the passes of a <see cref="Rebuild"/> in a child: commits its cursors to what the first pass's catch-up
-        /// read, seals the hidden sets the passes grew, and drops its cached views, every one when it caught up with an
-        /// ancestor or a cursor moved, else the ones the passes made stale. Nothing at the root. Domain thread only.
+        /// Ends the passes of a <see cref="Rebuild"/> in a child: seals the hidden sets the passes grew and drops the
+        /// cached views the passes made stale. Nothing at the root. Domain thread only.
         /// </summary>
-        /// <param name="caughtUp">Whether the first pass copied and hid ancestor rows.</param>
-        void EndPasses(bool caughtUp)
+        void EndPasses()
         {
             if (tables is not { } t)
                 return;
 
-            caughtUp |= t.CommitCursors();
             t.SealHidden();
-            t.InvalidateViews(caughtUp);
+            t.InvalidateViews(false);
+        }
+
+        /// <summary>
+        /// The container step of each pass of a child's rebuild, before its tables' pass: the container pass over its
+        /// container layers (<see cref="ContainerLayers.RebuildPass"/>), then, when the pass changed something, the
+        /// merge of the unions it staged into the union-find, so that the tables' pass that follows rewrites the rows
+        /// naming the containers merged away, as egglog's rebuild loop merges the container rebuild's unions before the
+        /// tables rebuild (egglog-bridge/src/lib.rs:666-668). The rows that name a dirty container are re-stamped after
+        /// the tables' pass has merged, as egglog's <c>refresh_rows_for_values</c> runs after its tables rebuild
+        /// (egglog-bridge/src/lib.rs:669-677): the dirty ids are returned for it
+        /// (<see cref="ContextTables.RebuildPass"/>).
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The dirty ids are the containers the pass rebuilt in place, closed over the child's view. Rows of an
+        /// ancestor that name one are re-stamped by the tables' pass, which hides and copies them
+        /// (<see cref="HideReason.Refreshed"/>). Cost: the container pass's; nothing more when no container concerns
+        /// the pass.
+        /// </para>
+        /// <para>
+        /// Only the union-find merges here (<see cref="Relations.Database.MergeTable"/>), as at the root, where nothing
+        /// else is pending when the containers rebuild.
+        /// </para>
+        /// </remarks>
+        /// <param name="epoch">The pass's epoch.</param>
+        /// <param name="pass">Set when the step changed something.</param>
+        /// <param name="dirty">Set to the dirty ids the container pass found, whose own rows the tables' pass
+        /// re-stamps; valid until the next container pass.</param>
+        /// <returns>The non-local dirty ids the container pass found, whose ancestor rows the tables' pass re-stamps;
+        /// valid until the next container pass.</returns>
+        ReadOnlySpan<uint> RebuildContainerLayers(uint epoch, ref bool pass, out ReadOnlySpan<uint> dirty)
+        {
+            var summary = containerLayers!.RebuildPass(epoch);
+            if (summary.Changed)
+            {
+                database.MergeTable(store.UnionFindTable, epoch);
+                pass = true;
+            }
+
+            // Both spans are the summary's storage, valid until the next container pass: the tables' pass reads them
+            // first.
+            dirty = summary.Dirty;
+            return summary.Restamp;
         }
 
         /// <summary>
@@ -348,23 +267,21 @@ namespace Eggnog.Relations
         internal int LastRebuildPasses => lastRebuildPasses;
 
         /// <summary>
-        /// Makes the context read-only and shareable across threads. Its parent must be frozen already.
+        /// Makes the context read-only and shareable across threads. Its parent is frozen already, since only a frozen
+        /// context has children.
         /// </summary>
         /// <remarks>
         /// <para>
         /// Rebuilds the context (the root also settles, <see cref="Settle"/>), then freezes its database
         /// (<see cref="Relations.Database.Freeze"/>): every table freezes (the root's union-find compresses every path,
-        /// a child's overlay stops changing, each sorted-writes table compacts where its gate allows and builds its
-        /// rebuild index), the indexes of <paramref name="warmup"/> are built, the index catalogs refresh serially from
-        /// now on, and staging into any table throws. Then it builds every view: a child folds every hidden set into
-        /// its views' frozen parts (<see cref="ContextTables.Freeze"/>) and freezes its container layers
+        /// a child's overlay stops changing, each sorted-writes table compacts and builds its rebuild index), the
+        /// indexes of <paramref name="warmup"/> are built, the index catalogs refresh serially from now on, and staging
+        /// into any table throws. Then it builds every view: a child folds every hidden set into its views' frozen
+        /// parts (<see cref="ContextTables.Freeze"/>) and freezes its container layers
         /// (<see cref="ContainerLayers.Freeze"/>), read without locks from then on, and the root freezes its root views
-        /// (<see cref="LayeredSchema.FreezeRoot"/>); either drains its container log, which never grows again
-        /// (<see cref="Relations.ContainerLog.Freeze"/>). It flattens a child's chain of union-find levels into one map
-        /// for the children created from now on; gives each live child subtree a thread domain of its own, so children
-        /// of a frozen context may run concurrently; and publishes the frozen flag last, which orders every structure a
-        /// child reads before the child's own reads. A second call does nothing. Freezing a context with live children
-        /// is allowed: they catch up once, and get their own domains.
+        /// (<see cref="LayeredSchema.FreezeRoot"/>). It flattens a child's chain of union-find levels into one map for
+        /// the children created from now on, and publishes the frozen flag last, which orders every structure a child
+        /// reads before the child's own reads. A second call does nothing.
         /// </para>
         /// <para>
         /// An exception escaping a child's rebuild or freeze proper faults it, except a clock that has run out before a
@@ -375,10 +292,10 @@ namespace Eggnog.Relations
         /// </remarks>
         /// <param name="warmup">The cached indexes to build before the context is shared, or <c>null</c>.</param>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The parent is not frozen; the context is faulted; a failure was
-        /// recorded and not taken, before the call or by its rebuild or settle; writes are staged in it and were never
-        /// notified for merging; the call comes from inside another operation of the same thread domain; or the domain
-        /// is held by another thread.</exception>
+        /// <exception cref="InvalidOperationException">The context is faulted; a failure was recorded and not taken,
+        /// before the call or by its rebuild or settle; writes are staged in it and were never notified for merging;
+        /// the call comes from inside another operation of the same thread domain; or the domain is held by another
+        /// thread.</exception>
         /// <exception cref="OverflowException">The store's clock has run out; the context is not faulted.</exception>
         public void Freeze(FreezeWarmup? warmup = null)
         {
@@ -397,8 +314,7 @@ namespace Eggnog.Relations
 
                 ThrowIfDisposed();
                 ThrowIfFaulted();
-                if (parent is { IsFrozen: false })
-                    throw new InvalidOperationException("A context can be frozen only once its parent is.");
+                Debug.Assert(parent is null || parent.IsFrozen, "a child of a context that is not frozen exists");
 
                 // A failure a write or a merge reported and nobody took would be shared with every descendant, which
                 // could never take it.
@@ -431,7 +347,6 @@ namespace Eggnog.Relations
                     else
                     {
                         store.Schema.FreezeRoot();
-                        store.ContainerLog.Freeze();
                     }
                 }
                 catch when (IsRoot == false)
@@ -439,12 +354,6 @@ namespace Eggnog.Relations
                     Fault();
                     throw;
                 }
-
-                // Each live child subtree gets a domain of its own; this runs on the domain's thread outside any other
-                // operation, so no descendant is in use.
-                lock (children)
-                    foreach (var child in children)
-                        child.AssignDomain(new ThreadAffinityGuard());
 
                 frozen = true;
             }
@@ -504,60 +413,8 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Brings the rebuild indexes of this context and of its ancestors that are not frozen up to date before a
-        /// child is created from it: the child's hide-and-copy of the ancestor rows that name its losers probes them,
-        /// and would otherwise build an ancestor's whole index on its own path, O(ancestor rows), the first time. Frozen
-        /// ancestors built theirs at their freeze. Afterwards a child refreshes an ancestor's index only from the rows
-        /// the ancestor appended since, which its catch-up reads anyway.
-        /// </summary>
-        /// <remarks>
-        /// Cost, as child-creation work of the parent: O(tables of each context that is not frozen) plus, per shared table
-        /// with rebuild columns, the rows appended since its index's last refresh (all of its rows the first time, or after
-        /// a compaction between child lifetimes).
-        /// </remarks>
-        void RefreshRebuildIndexesForChildren()
-        {
-            for (var level = Depth; level >= 0 && ancestors[level].frozen == false; level--)
-            {
-                var context = ancestors[level];
-                if (context.tables is { } t)
-                {
-                    t.RefreshOwnRebuildIndexes();
-                    continue;
-                }
-
-                foreach (var id in store.Schema.FunctionTables)
-                    if (store.Schema[id] is { IsContextPrivate: false } s && s.RebuildColumns.Length > 0)
-                        s.Root.SharedRebuildIndex();
-            }
-        }
-
-        /// <summary>
-        /// Gives this context and every descendant created under it <paramref name="guard"/> as their thread domain:
-        /// called when this context's parent freezes. Descendants are not frozen (their ancestor was not), so they all
-        /// shared this context's previous domain. A walk with a work list, not a recursion, so a subtree of any depth
-        /// needs no more stack than one level.
-        /// </summary>
-        /// <param name="guard">The new domain.</param>
-        void AssignDomain(ThreadAffinityGuard guard)
-        {
-            var work = new Stack<Context>();
-            work.Push(this);
-            while (work.TryPop(out var context))
-            {
-                Volatile.Write(ref context.domain, guard);
-                lock (context.children)
-                    foreach (var child in context.children)
-                        work.Push(child);
-            }
-        }
-
-        /// <summary>
-        /// Creates the child and links it in: under the child list's lock (which a concurrent dispose of this context
-        /// also takes), after activating the container log of every ancestor that is not frozen, so the child's cursors
-        /// start at their end, then the ancestors' gates. The whole change is bracketed by the gates' change marks, so
-        /// the invariant checker can tell a consistent reading of the tree and the gates from one taken half-way. A
-        /// child whose construction throws leaves no log active that no gate counts a descendant for.
+        /// Creates the child and links it in, under the child list's lock, which a concurrent dispose of this context
+        /// also takes.
         /// </summary>
         Context AddChild(ContextOptions options)
         {
@@ -566,47 +423,12 @@ namespace Eggnog.Relations
                 lock (store.DefinitionLock)
                     store.NoteChildCreated();
 
-            for (var i = 0; i <= Depth; i++)
-                ancestors[i].gate.BeginChange();
-
-            try
+            lock (children)
             {
-                Context child;
-                lock (children)
-                {
-                    ThrowIfDisposed();
-
-                    // Ancestors that are not frozen share this context's domain, which the caller holds, so no
-                    // descendant of theirs is created or disposed meanwhile.
-                    for (var i = 0; i <= Depth; i++)
-                        if (ancestors[i].frozen == false)
-                            ancestors[i].ContainerLog.Activate();
-
-                    try
-                    {
-                        child = new Context(this, options);
-                    }
-                    catch
-                    {
-                        for (var i = 0; i <= Depth; i++)
-                            if (ancestors[i].frozen == false && ancestors[i].gate.HasLiveDescendants == false)
-                                ancestors[i].ContainerLog.Clear();
-
-                        throw;
-                    }
-
-                    children.Add(child);
-                }
-
-                for (var i = 0; i <= Depth; i++)
-                    ancestors[i].gate.Enter();
-
+                ThrowIfDisposed();
+                var child = new Context(this, options);
+                children.Add(child);
                 return child;
-            }
-            finally
-            {
-                for (var i = 0; i <= Depth; i++)
-                    ancestors[i].gate.EndChange();
             }
         }
 

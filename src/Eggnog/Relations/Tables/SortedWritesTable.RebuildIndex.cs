@@ -31,8 +31,7 @@ namespace Eggnog.Relations
         /// <returns>The index.</returns>
         /// <remarks>
         /// Requires rebuild columns (an index needs a key column). Exclusive: the table's owner calls it while it
-        /// rebuilds or freezes, and a child context calls it on an ancestor that is idle in the child's thread domain
-        /// (<see cref="SharedRebuildIndex"/>).
+        /// rebuilds or freezes; descendants read the index the freeze left (<see cref="SharedRebuildIndex"/>).
         /// </remarks>
         internal Index<ColumnIndex> RefreshRebuildIndex()
         {
@@ -43,10 +42,9 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets the rebuild index as descendants read it: <c>null</c> for a table without rebuild columns (no id can be
-        /// mentioned, and an index needs a key column); for a frozen table, the index its freeze built, which is
-        /// current and shared lock-free by any number of concurrent descendants; otherwise the index refreshed now
-        /// (<see cref="RefreshRebuildIndex"/>), which a child context does only for an ancestor that is not frozen and
-        /// so shares its thread domain and is idle.
+        /// mentioned, and an index needs a key column); otherwise the index the table's freeze built, which is current
+        /// and shared lock-free by any number of concurrent descendants. Read only from a frozen table that holds rows:
+        /// every ancestor of a context is frozen, and its callers skip an empty table, which names no id.
         /// </summary>
         /// <returns>The index, or <c>null</c>.</returns>
         internal Index<ColumnIndex>? SharedRebuildIndex()
@@ -54,13 +52,9 @@ namespace Eggnog.Relations
             if (toRebuild.Length == 0)
                 return null;
 
-            if (isShared)
-            {
-                Debug.Assert(rebuildIndex is not null && rebuildIndex.NeedsRefresh(this) == false, "a frozen table's rebuild index is current");
-                return rebuildIndex;
-            }
-
-            return RefreshRebuildIndex();
+            Debug.Assert(isShared && rebuildIndex is not null && rebuildIndex.NeedsRefresh(this) == false,
+                "an ancestor's rebuild index is read only from a frozen, non-empty table");
+            return rebuildIndex;
         }
 
         /// <summary>

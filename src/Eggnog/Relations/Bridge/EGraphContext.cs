@@ -29,7 +29,7 @@ namespace Eggnog.Relations
     /// never merged cannot be repaired), after which only <see cref="Dispose"/> is allowed; refusals made before
     /// anything changes do not fault. A failure a panic or merge function recorded is not an exception: the operation
     /// that observes it takes it and throws <see cref="PanicException"/> (<see cref="RunRules"/>,
-    /// <see cref="FlushUpdates"/>, <see cref="CreateChild"/>, <see cref="Freeze"/>).
+    /// <see cref="FlushUpdates"/>, <see cref="Freeze"/>).
     /// </para>
     /// <para>
     /// Threading: a context that is not frozen is one thread domain; every operation enters it, so a second thread
@@ -95,9 +95,9 @@ namespace Eggnog.Relations
         /// <summary>
         /// Gets when the context's own operations (rule sets, rebuilds, merges, index builds) go parallel, and on how
         /// many threads: the root's are the e-graph's; a child's are <see cref="ContextOptions.Parallelism"/> when
-        /// given, otherwise <see cref="ParallelHeuristics.Serial"/> for a child of a frozen context (siblings may run
-        /// concurrently, one host thread each) and its parent's for a child of a context that is not frozen (the two
-        /// never run concurrently). A child's merges are serial whatever its heuristics. Fixed at creation.
+        /// given, otherwise <see cref="ParallelHeuristics.Serial"/> (the children of a frozen context may run
+        /// concurrently, one host thread each). A child's merges are serial whatever its heuristics. Fixed at
+        /// creation.
         /// </summary>
         public ParallelHeuristics Parallelism => context.Database.Parallelism;
 
@@ -118,12 +118,6 @@ namespace Eggnog.Relations
         public bool IsFrozen => context.IsFrozen;
 
         /// <summary>
-        /// Gets the number of the context's tables that <see cref="Freeze"/> left uncompacted because live descendants
-        /// held their row ids (<see cref="Context.CompactionsBlockedAtFreeze"/>).
-        /// </summary>
-        public int CompactionsBlockedAtFreeze => context.CompactionsBlockedAtFreeze;
-
-        /// <summary>
         /// Gets whether the context is disposed.
         /// </summary>
         public bool IsDisposed => context.IsDisposed;
@@ -141,23 +135,10 @@ namespace Eggnog.Relations
         public long OwnRowCount => context.Database.TotalSizeEstimate;
 
         /// <summary>
-        /// Gets whether the context may be read: its storage context is clean, it has no host writes staged, and the
-        /// same holds for every ancestor up to the first frozen one. O(ancestors that are not frozen).
+        /// Gets whether the context may be read: its storage context is clean (<see cref="Context.IsClean"/>) and it
+        /// has no host writes staged. A child's parent is frozen, so only this level is tested.
         /// </summary>
-        public bool IsClean
-        {
-            get
-            {
-                if (context.IsClean == false || hostWrites.IsEmpty == false)
-                    return false;
-
-                for (var up = parent; up is not null && up.IsFrozen == false; up = up.parent)
-                    if (up.hostWrites.IsEmpty == false)
-                        return false;
-
-                return true;
-            }
-        }
+        public bool IsClean => context.IsClean && hostWrites.IsEmpty;
 
         /// <summary>
         /// Creates a child of this frozen context: a context that starts as a copy of this one, with a thread domain of
@@ -169,35 +150,23 @@ namespace Eggnog.Relations
         /// flushed, rebuilt or created (<see cref="Relations.Context.CreateChild"/>), and this context stays as it was,
         /// usable.
         /// </para>
-        /// <para>
-        /// A failure pending on this context is taken right after the child is created: the new child is disposed and
-        /// <see cref="PanicException"/> is thrown, as a run that observed the failure would throw it. This context
-        /// stays usable.
-        /// </para>
         /// </remarks>
         /// <param name="options">The child's options; <see cref="ContextOptions.Default"/> if <c>null</c>.</param>
         /// <returns>The child.</returns>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
         /// <exception cref="InvalidOperationException">The context is faulted or not frozen; or the call comes from
         /// inside another operation of the same thread domain.</exception>
-        /// <exception cref="PanicException">A failure was recorded on this context and not taken.</exception>
         public EGraphContext CreateChild(ContextOptions? options = null)
         {
             context.ThrowIfDisposed();
             context.ThrowIfFaulted();
             var child = context.CreateChild(options);
-            if (TakeFailure(out var message))
-            {
-                child.Dispose();
-                throw new PanicException(message);
-            }
-
             return new EGraphContext(owner, this, child);
         }
 
         /// <summary>
-        /// Disposes the child: it leaves its parent, every ancestor stops counting it, and its rows, staged host
-        /// writes, progress and locals are released. A second call does nothing.
+        /// Disposes the child: it leaves its parent, and its rows, staged host writes, progress and locals are
+        /// released. A second call does nothing.
         /// </summary>
         /// <exception cref="InvalidOperationException">The context is the root; it has live children; the call comes from
         /// inside another operation of the same thread domain; or the domain is held by another thread.</exception>
@@ -279,7 +248,7 @@ namespace Eggnog.Relations
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void ThrowNotClean()
         {
-            throw new InvalidOperationException("The context has host writes staged, or pending changes, or an ancestor has changed since it was brought up to date; call EnsureClean() first.");
+            throw new InvalidOperationException("The context has host writes staged, or pending changes; call EnsureClean() first.");
         }
 
     }

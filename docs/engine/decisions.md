@@ -42,7 +42,7 @@ corrections). They bind colored contexts.
 
 | Requirement | Why |
 |---|---|
-| A debug invariant checker for contexts, run in tests after every rebuild: overlay keys canonical in the parent; a child's equalities include its parent's; every hidden row has a reason; child-local ids never appear in an ancestor; cursors valid. | Modelled on Easter Egg's invariants and checks. |
+| A debug invariant checker for contexts, run in tests after every rebuild: overlay keys canonical in the parent; a child's equalities include its parent's; every hidden row has a reason; child-local ids never appear in an ancestor. | Modelled on Easter Egg's invariants and checks. |
 | Benchmarks: per-child cost stays flat as the root grows (20k to 2M rows); copy volume per union. | The papers count e-nodes only, and a union in a child copies the loser's uses across the ancestor layers. The byte figures are in the [colored-context benchmark reports](../history/colors-m10-reports.md); the timed half is open (`docs/roadmap.md`). |
 | The smaller id wins at every level, as in egglog. | Ids are minted store-wide in order, so the smaller id is the older class, as in egglog; a child's parent is frozen, so every id the child sees from its ancestors is older than the child's own. |
 

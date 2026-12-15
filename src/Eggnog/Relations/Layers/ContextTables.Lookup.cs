@@ -18,9 +18,9 @@ namespace Eggnog.Relations
         /// <summary>
         /// Finds the row of <paramref name="table"/> the context sees with the key at
         /// <paramref name="key"/>[<paramref name="offset"/>], searching the layers from depth <paramref name="top"/>
-        /// down (the write phase: merges, merge functions, catch-up and predictions). The first layer whose key index
-        /// holds the key decides: its row if no level above it hides the row, otherwise none, since no row with a
-        /// hidden row's key is visible below the hidden row's layer.
+        /// down (the write phase: merges, merge functions and predictions). The first layer whose key index holds the
+        /// key decides: its row if no level above it hides the row, otherwise none, since no row with a hidden row's
+        /// key is visible below the hidden row's layer.
         /// </summary>
         /// <remarks>
         /// Reads hidden sets in any state, so it is exact inside the context's merge, where hides are not sealed yet.

@@ -14,8 +14,8 @@ namespace Eggnog
     /// </summary>
     /// <remarks>
     /// As egglog at 5e655cae builds it, the query matches subsumed rows too (<see cref="RuleProgram.IncludeSubsumed"/>).
-    /// The worklist is context-private, so a child's is its own and deleting from it is allowed where a rule may not
-    /// delete; its rows are canonical when staged and deleted by the bits the action rule matched.
+    /// The worklist is context-private, so a child's is its own; its rows are canonical when staged and deleted by the
+    /// bits the action rule matched.
     /// </remarks>
     internal sealed class ScheduledRule
     {

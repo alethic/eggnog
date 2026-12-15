@@ -16,8 +16,8 @@ namespace Eggnog.Relations
         ContextTables? layers;
 
         /// <summary>
-        /// The retraction guard of the state's database, taken when the state was created and consulted when a removal
-        /// is staged; <c>null</c> in a bare database. Copied by clones.
+        /// The retraction guard of the state's database, taken when the state was created and called when a removal is
+        /// staged; <c>null</c> at a root and in a bare database. Copied by clones.
         /// </summary>
         RetractionGuard? guard;
 
@@ -39,7 +39,7 @@ namespace Eggnog.Relations
         internal ContextTables? Layers => layers;
 
         /// <summary>
-        /// Gets the retraction guard the state's removals go through, or <c>null</c>.
+        /// Gets the retraction guard that records the state's removals, or <c>null</c>.
         /// </summary>
         internal RetractionGuard? Guard => guard;
 

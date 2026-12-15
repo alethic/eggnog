@@ -31,9 +31,9 @@ namespace Eggnog.Relations
     /// handles may flush concurrently.
     /// </para>
     /// <para>
-    /// Colored contexts: a buffer handed out by <see cref="Database.NewBuffer"/> in a store carries its database's
-    /// retraction guard (<see cref="AttachRetractionGuard"/>), so a removal staged through it is a retraction the guard
-    /// may refuse, as through an execution state. Buffers of rebuilds and refreshes come from
+    /// Colored contexts: a buffer handed out by <see cref="Database.NewBuffer"/> in a child context carries its
+    /// database's retraction guard (<see cref="AttachRetractionGuard"/>), so a removal staged through it is a
+    /// retraction the guard records, as through an execution state. Buffers of rebuilds and refreshes come from
     /// <see cref="Table.NewBuffer"/> and carry none. A guarded buffer takes the same branch out of the fast path as a
     /// table without deletion, so an unguarded removal pays nothing for it.
     /// </para>
@@ -150,7 +150,7 @@ namespace Eggnog.Relations
         /// </summary>
         /// <param name="key">The key; exactly <see cref="KeyCount"/> cells, copied.</param>
         /// <exception cref="InvalidOperationException">The table does not allow deletion, or the attached retraction
-        /// guard refuses the removal.</exception>
+        /// guard cannot record the removal (<see cref="RetractionGuard.CheckRemove"/>).</exception>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void StageRemove(ReadOnlySpan<uint> key)
         {
@@ -179,11 +179,10 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Makes every removal staged through this buffer (and its fresh handles) pass <paramref name="retractionGuard"/>'s
-        /// <see cref="RetractionGuard.CheckRemove"/> for <paramref name="table"/> when it is staged:
-        /// <see cref="Database.NewBuffer"/> attaches its database's guard, so a raw buffer is no way around the
-        /// retraction rules (a context with live descendants retracts no shared row, and a child deletes shared rows
-        /// only under a frozen parent). Called before the buffer is used.
+        /// Makes every removal staged through this buffer (and its fresh handles) pass
+        /// <paramref name="retractionGuard"/>'s <see cref="RetractionGuard.CheckRemove"/> for <paramref name="table"/>
+        /// when it is staged: <see cref="Database.NewBuffer"/> attaches its database's guard, so a removal through a
+        /// raw buffer is recorded as one through an execution state is. Called before the buffer is used.
         /// </summary>
         /// <param name="retractionGuard">The guard.</param>
         /// <param name="table">The table the buffer stages into.</param>
@@ -196,10 +195,11 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// The checks a removal skips on the fast path: the table must allow deletion, and the attached guard must allow
+        /// The checks a removal skips on the fast path: the table must allow deletion, and the attached guard records
         /// the retraction.
         /// </summary>
-        /// <exception cref="InvalidOperationException">The table does not allow deletion, or the guard refuses.</exception>
+        /// <exception cref="InvalidOperationException">The table does not allow deletion, or the guard cannot record
+        /// the removal.</exception>
         [MethodImpl(MethodImplOptions.NoInlining)]
         void CheckRemove()
         {

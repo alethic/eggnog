@@ -209,7 +209,7 @@ namespace Eggnog.Tests.Scopes
         }
 
         [Fact]
-        public async Task AWritableScopeDisposedFromAnotherThreadIsReleasedWhenItsDomainsCallEnds()
+        public async Task AWritableScopeDisposedFromAnotherThreadIsReleasedWhenItsCallEnds()
         {
             var t = new ScopeTheory();
             using var entered = new ManualResetEventSlim();

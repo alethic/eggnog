@@ -83,60 +83,16 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Brings the context up to date: brings a parent that is not frozen up to date, flushes the host writes staged
-        /// here (<see cref="FlushUpdates"/>), then rebuilds. At the root it rebuilds only when its union-find grew
-        /// since its last rebuild, so writes staged at the root and not flushed stay pending into the next run, as in
-        /// egglog, and the root adds no pass and no epoch at rest. Nothing for a frozen context.
+        /// Brings the context up to date: flushes the host writes staged here (<see cref="FlushUpdates"/>), then
+        /// rebuilds. At the root it rebuilds only when its union-find grew since its last rebuild, so writes staged at
+        /// the root and not flushed stay pending into the next run, as in egglog, and the root adds no pass and no
+        /// epoch at rest. Nothing for a frozen context.
         /// </summary>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
         /// <exception cref="InvalidOperationException">The context is faulted; its domain is held by another thread; or
         /// work is due and the call comes from inside an operation of the same domain.</exception>
         /// <exception cref="PanicException">The flush of host writes recorded a failure.</exception>
-        public void EnsureClean() => EnsureCleanCore(ancestorsCurrent: false);
-
-        /// <summary>
-        /// <see cref="EnsureClean()"/> for a context whose writable ancestors this thread domain has just brought up to
-        /// date, root first, with nothing in between: it skips bringing them up to date again, which would find
-        /// nothing to do. What a walk down a chain calls at each level (<c>Scope.CatchUp</c>), so that the walk costs
-        /// one ancestor pass per level, not one per level and ancestor.
-        /// </summary>
-        /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The context is faulted; its domain is held by another thread; or
-        /// work is due and the call comes from inside an operation of the same domain.</exception>
-        /// <exception cref="PanicException">The flush of host writes recorded a failure.</exception>
-        public void EnsureCleanBelowCurrentAncestors() => EnsureCleanCore(ancestorsCurrent: true);
-
-        /// <summary>
-        /// Brings the context up to date, and its writable ancestors first unless <paramref name="ancestorsCurrent"/>.
-        /// </summary>
-        void EnsureCleanCore(bool ancestorsCurrent)
-        {
-            context.ThrowIfDisposed();
-            if (context.IsFrozen)
-                return;
-
-            using var scope = context.Domain.Enter();
-            if (ancestorsCurrent == false && parent is { IsFrozen: false })
-            {
-                // A loop over the writable ancestors, root first, not a recursion through the parent, so a chain of any
-                // depth needs no more stack than one level. Every context of the chain is a bridge context's.
-                var chain = context.Ancestors;
-                var top = chain.Length - 2;
-                while (top > 0 && chain[top - 1].IsFrozen == false)
-                    top--;
-
-                for (var a = top; a < chain.Length - 1; a++)
-                    ((EGraphContext)chain[a].Host!).EnsureCleanLevel();
-            }
-
-            EnsureCleanLevel();
-        }
-
-        /// <summary>
-        /// Brings this level up to date, its writable ancestors being up to date: flushes its host writes and rebuilds
-        /// it. The body of <see cref="EnsureClean()"/> once the walk has brought every writable ancestor up to date.
-        /// </summary>
-        void EnsureCleanLevel()
+        public void EnsureClean()
         {
             context.ThrowIfDisposed();
             if (context.IsFrozen)
@@ -146,7 +102,6 @@ namespace Eggnog.Relations
             if (hostWrites.IsEmpty == false)
                 FlushCore(throwOnFailure: true);
 
-            // Every writable ancestor is up to date by now, here or in the caller's walk, so the rebuild is this level's.
             if (IsRoot)
             {
                 if (context.DisplacedCount != context.JournalMark)
@@ -154,14 +109,14 @@ namespace Eggnog.Relations
             }
             else
             {
-                context.RebuildBelowCurrentAncestors();
+                context.Rebuild();
             }
         }
 
         /// <summary>
-        /// Rebuilds the context (<see cref="Context.Rebuild"/>, the one loop of every level): catches a child up with
-        /// its ancestors and makes its rows canonical, or runs egglog's passes at the root. Host writes staged here are
-        /// not flushed (<see cref="EnsureClean"/> does both).
+        /// Rebuilds the context (<see cref="Context.Rebuild"/>, the one loop of every level): makes a child's rows
+        /// canonical, or runs egglog's passes at the root. Host writes staged here are not flushed
+        /// (<see cref="EnsureClean"/> does both).
         /// </summary>
         /// <returns>Whether any pass changed anything.</returns>
         public bool Rebuild() => context.Rebuild();
@@ -173,11 +128,11 @@ namespace Eggnog.Relations
         /// rules), and the root's panic side channel drops a panic a failed run recorded.
         /// </summary>
         /// <remarks>
-        /// In a child, the catch-up before the run (<see cref="EnsureClean"/>) can record a failing lattice merge without
-        /// throwing. The database keeps only the first failure, so the run then reports the catch-up's failure as its
-        /// own, and a failure of the run itself is not reported beside it. Callers that need the two told apart take the
-        /// catch-up's failure before the run, as the library does after each scope's rebuild, where a catch-up's
-        /// failure faults the scope and a run's does not.
+        /// In a child, the rebuild before the run (<see cref="EnsureClean"/>) can record a failing lattice merge
+        /// without throwing. The database keeps only the first failure, so the run then reports the rebuild's failure
+        /// as its own, and a failure of the run itself is not reported beside it. Callers that need the two told apart
+        /// take the rebuild's failure before the run, as the library does after each scope's rebuild, where the
+        /// rebuild's failure faults the scope and a run's does not.
         /// </remarks>
         internal IterationReport RunRulesCore(ReadOnlySpan<EGraphRuleId> rules, bool egglogCompatible)
         {

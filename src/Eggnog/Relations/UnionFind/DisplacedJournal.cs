@@ -13,22 +13,18 @@ namespace Eggnog.Relations
     /// <remarks>
     /// <para>
     /// Definition: the journal holds exactly the ids x with <c>find_C(x) ≠ x</c> that were not displaced in the
-    /// parent's view when the context was created, each once, in nondecreasing timestamp order. They come from three
-    /// sources: the losers of the context's own unions; the canonical ids that lost while re-keying after a parent
-    /// change; and imports, the parent's displacements of ids that were canonical in the context. Canonicity is lost
-    /// once and never regained, so an id is appended at most once.
+    /// parent's view when the context was created, each once, in nondecreasing timestamp order: the losers of the
+    /// context's own unions, since its parent is frozen. Canonicity is lost once and never regained, so an id is
+    /// appended at most once.
     /// </para>
     /// <para>
     /// The journal is what makes a child's rebuild incremental: a layer rebuilt at journal row r finds every id that
-    /// stopped being canonical since as the suffix from r (the rebuilder's hint column), and a grandchild catches up
-    /// with the child's union-find through one cursor into it: the journal holds every displacement the child has
-    /// seen since its creation, imports included, so the grandchild's union-find catch-up reads no other ancestor's
-    /// displacements.
+    /// stopped being canonical since as the suffix from r (the rebuilder's hint column).
     /// </para>
     /// <para>
     /// Layout: ids and timestamps in parallel arrays (the timestamp binary search touches only timestamps), and an
     /// id-to-row hash map; about 16 bytes per row. Threading: reads are safe from many threads while nothing appends;
-    /// <see cref="Append"/> needs exclusive access (the owning context's merge and catch-up).
+    /// <see cref="Append"/> needs exclusive access (the owning context's merge).
     /// </para>
     /// </remarks>
     internal sealed class DisplacedJournal
@@ -67,8 +63,7 @@ namespace Eggnog.Relations
         /// Appends the row <c>(id, timestamp)</c>. Amortized O(1).
         /// </summary>
         /// <param name="id">An id that just stopped being canonical in the owning context, not journaled yet.</param>
-        /// <param name="timestamp">The epoch of the union or catch-up; no smaller than
-        /// <see cref="LastTimestamp"/>.</param>
+        /// <param name="timestamp">The epoch of the union; no smaller than <see cref="LastTimestamp"/>.</param>
         /// <exception cref="InvalidOperationException"><paramref name="timestamp"/> is smaller than
         /// <see cref="LastTimestamp"/>. Nothing changed.</exception>
         public void Append(uint id, uint timestamp)

@@ -108,7 +108,7 @@ namespace Eggnog
                     if (IsDisposed)
                         throw new ObjectDisposedException(Path, $"Scope '{Path}' is disposed.");
 
-                    var engine = CreateEngineChild(contextOptions);
+                    var engine = Engine.CreateChild(contextOptions);
                     var path = Path + "/scope#" + Graph.NextScopeSerial().ToString(System.Globalization.CultureInfo.InvariantCulture);
                     var child = new Scope(this, engine, path);
                     children.Add(child);
@@ -181,13 +181,8 @@ namespace Eggnog
                 if (IsFrozen)
                     return;
 
-                // A scope with a writable parent is caught up first, as a call into a scope is, and then refused.
-                CatchUpUnderWritableParent();
-                if (Parent is { IsFrozen: false })
-                    throw new InvalidOperationException("A scope can be frozen only once its parent is");
-
-                // A child catches up with what its parent wrote before it froze, left out of Version as at any entry.
-                // The root is left to the engine's freeze, which rebuilds it.
+                // A child is brought up to date first, its staged writes flushed and its layer rebuilt; a failure the
+                // catch-up leaves recorded faults it. The root is left to the engine's freeze, which rebuilds it.
                 if (IsRoot == false)
                 {
                     Runtime.TakeFailure();
@@ -209,17 +204,6 @@ namespace Eggnog
                 // rules, under that lock.
                 lock (Graph.DefinitionLock)
                     FreezeEngine();
-
-                // Each child subtree that shares this scope's guard gets a guard of its own, as the engine gives each a
-                // domain of its own when the parent freezes. This thread holds the shared guard and no other call of
-                // the domain is in progress, so none of those subtrees is in use. A child that another thread created
-                // once the engine context froze (IsFrozen was already true) has a guard of its own, which a call may
-                // hold: it keeps it.
-                var shared = Guard;
-                lock (childrenLock)
-                    foreach (var child in children)
-                        if (ReferenceEquals(child.Guard, shared))
-                            child.AssignGuard(new ScopeGuard());
             }
             finally
             {
@@ -268,10 +252,6 @@ namespace Eggnog
                 if (Guard.InObserver)
                     throw new InvalidOperationException("Not allowed inside a run observer");
 
-                // A scope whose parent is writable is brought up to date first, so that a failure of its catch-up fails
-                // the definition; a child of a frozen scope is caught up at its next read, write, run, CreateChild or
-                // Freeze (see the remarks on Scope).
-                CatchUpUnderWritableParent();
                 var builder = new RuleBuilder(Graph, name);
                 try
                 {
@@ -335,7 +315,6 @@ namespace Eggnog
                 if (Guard.InObserver)
                     throw new InvalidOperationException("Not allowed inside a run observer");
 
-                CatchUpUnderWritableParent();
                 var (forward, backward) = BiRewrite.Draft(Graph, name, define);
                 lock (Graph.DefinitionLock)
                 {
@@ -387,7 +366,7 @@ namespace Eggnog
                 if (IsDisposed)
                     throw new ObjectDisposedException(Path, $"Scope '{Path}' is disposed.");
 
-                var child = CreateEngineChild(new Relations.ContextOptions { InheritWatermarks = Graph.InheritWatermarks });
+                var child = Engine.CreateChild(new Relations.ContextOptions { InheritWatermarks = Graph.InheritWatermarks });
                 child.Runtime.Owner = this;
                 transientChildren++;
                 return child;
@@ -445,14 +424,6 @@ namespace Eggnog
             if (IsRoot || IsDisposed == false)
                 return null;
 
-            // Inside an engine call of this scope's domain (a primitive that disposed it, say), the engine would refuse
-            // the disposal as re-entrant: the domain's last exit runs it instead.
-            if (Engine.Context.Context.Domain.Depth > 0)
-            {
-                Guard.DeferRelease(this);
-                return null;
-            }
-
             ScopeGuard entered;
             var spinner = new SpinWait();
             while (true)
@@ -463,16 +434,9 @@ namespace Eggnog
                         return null;
                 }
 
-                entered = Guard;
+                entered = guard;
                 if (entered.TryEnterForRelease())
-                {
-                    // A freeze of the nearest writable ancestor may have given this scope a new guard meanwhile.
-                    if (ReferenceEquals(entered, Guard))
-                        break;
-
-                    entered.ExitAfterRelease();
-                    continue;
-                }
+                    break;
 
                 // The domain is busy on another thread, for a call or another release: its last exit runs this release. If
                 // it was left meanwhile, the exit may already have taken the list, so try again.
@@ -517,41 +481,6 @@ namespace Eggnog
                 parent.children.Remove(this);
 
             return parent.IsDisposed ? parent : null;
-        }
-
-        /// <summary>
-        /// Gives this scope and its descendants a new guard: the subtree becomes its own thread domain, after its parent
-        /// froze, as the engine gives the subtree's contexts a domain of their own.
-        /// </summary>
-        void AssignGuard(ScopeGuard next)
-        {
-            // A walk with a work list, not a recursion, so a subtree of any depth needs no more stack than one level.
-            var work = new Stack<Scope>();
-            work.Push(this);
-            while (work.TryPop(out var scope))
-            {
-                scope.guard = next;
-                lock (scope.childrenLock)
-                    foreach (var child in scope.children)
-                        work.Push(child);
-            }
-        }
-
-        /// <summary>
-        /// Creates an engine child, turning a failure recorded on this scope into a <see cref="RuleEvaluationException"/>
-        /// that faults it.
-        /// </summary>
-        ContextEngineScope CreateEngineChild(Relations.ContextOptions options)
-        {
-            Runtime.TakeFailure();
-            try
-            {
-                return Engine.CreateChild(options);
-            }
-            catch (Relations.PanicException panic)
-            {
-                throw FaultWith(panic);
-            }
         }
 
         /// <summary>

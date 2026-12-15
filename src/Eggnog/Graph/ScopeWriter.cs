@@ -181,11 +181,12 @@ namespace Eggnog
         internal void Close() => closed = true;
 
         /// <summary>
-        /// Enters the scope's thread domain for one call and brings the scope up to date with its ancestors. A
-        /// refusal while the batch is open rejects the batch; a call after the batch ended changes nothing. The batch's end
-        /// is checked again once the domain is entered: the batch's thread closes the writer before it leaves the domain, so
-        /// a call from another thread that waited out the batch sees it ended instead of planning into a committed batch.
-        /// Cost: beyond the guard, two reads of the change stamp per writable scope from here up to the first frozen one.
+        /// Enters the scope's thread domain for one call and brings the scope up to date (<see cref="Scope.CatchUp"/>).
+        /// A refusal while the batch is open rejects the batch; a call after the batch ended changes nothing. The
+        /// batch's end is checked again once the domain is entered: the batch's thread closes the writer before it
+        /// leaves the domain, so a call from another thread that waited out the batch sees it ended instead of planning
+        /// into a committed batch. Cost: beyond the guard and the engine's own catch-up, one volatile read of the
+        /// recorded failure in a child.
         /// </summary>
         /// <exception cref="InvalidOperationException">The call came from another thread, or from a user delegate the
         /// engine invoked.</exception>
@@ -215,9 +216,8 @@ namespace Eggnog
                 throw new ObjectDisposedException(nameof(ScopeWriter), "The Write batch has ended.");
             }
 
-            // A call the callback made in the domain between two of the batch's calls (an ancestor's query whose
-            // primitives interned containers of classes there, say) may have left the scope behind its ancestors;
-            // writes and runs that would change what the batch read are refused. The catch-up is left out of Version.
+            // The catch-up flushes and rebuilds what the callback's calls since the batch's last call left pending in
+            // this scope, and takes a failure, so that the call is planned against the scope as it stands.
             try
             {
                 Scope.CatchUp();

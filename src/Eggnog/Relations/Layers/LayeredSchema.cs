@@ -18,10 +18,8 @@ namespace Eggnog.Relations
     /// the union-find, which has no <see cref="LayeredTableSchema"/>.
     /// </para>
     /// <para>
-    /// It also holds the root's side of layering: the root's retraction guard (<see cref="RootGuard"/>), the root's
-    /// single-layer view of every table (<see cref="RootView"/>, which children whose ancestors never touched a table
-    /// share), and the compaction gate of every shared root table, which keeps the root from renumbering rows its
-    /// descendants hold cursors and hidden sets over.
+    /// It also holds the root's side of layering: the root's single-layer view of every table (<see cref="RootView"/>,
+    /// which children whose ancestors never touched a table share).
     /// </para>
     /// </remarks>
     internal sealed class LayeredSchema
@@ -58,19 +56,12 @@ namespace Eggnog.Relations
             byId = new LayeredTableSchema?[store.UnionFindTable.Index + 1];
             functionTables = Array.Empty<TableId>();
             rootViews = new TableView?[byId.Length];
-            RootGuard = new RetractionGuard(this, null);
         }
 
         /// <summary>
         /// Gets the store the schema belongs to.
         /// </summary>
         internal Store Store => store;
-
-        /// <summary>
-        /// Gets the root context's retraction guard: the root retracts no row of a shared table while it has live
-        /// descendants.
-        /// </summary>
-        public RetractionGuard RootGuard { get; }
 
         /// <summary>
         /// Gets the union-find table's id, <see cref="Store.UnionFindTable"/>.
@@ -171,10 +162,6 @@ namespace Eggnog.Relations
                 var grown = new LayeredTableSchema?[Math.Max(tables.Length, id.Index + 1)];
                 Array.Copy(tables, grown, tables.Length);
                 grown[id.Index] = schema;
-
-                // A shared root table does not compact while the root has live descendants.
-                if (contextPrivate == false)
-                    schema.Root.CompactionGate = store.Root.Gate;
 
                 // Grown geometrically: a slot beyond the registered ids is never read as a view.
                 var views = rootViews;
