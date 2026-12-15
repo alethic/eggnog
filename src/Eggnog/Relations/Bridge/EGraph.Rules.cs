@@ -28,10 +28,14 @@ namespace Eggnog.Relations
         /// </summary>
         /// <remarks>
         /// The rule's id is reserved now (a freed id is reused), so a builder that is never built keeps its id reserved,
-        /// as in egglog. A semi-naive rule's runs consider only matches that involve a row new since its last run in the
-        /// running context; a rule that is not semi-naive considers every match on every run (egglog's <c>:naive</c> rules
-        /// and one-shot commands). Rules are definitions of the e-graph, not of a context: every context may run every
-        /// rule. Thread-safe.
+        /// as in egglog, until the root's restore closes the level it was made in (<see cref="RestoreRoot"/>), which
+        /// takes the reservation back. A builder made before a restore of the root does not build after it
+        /// (<see cref="EGraphRuleBuilder.Build"/>): egglog's builder borrows the e-graph, so none outlives a pop. A
+        /// semi-naive rule's runs consider only matches that involve a row new since its last run in the running
+        /// context; a rule that is not semi-naive considers every match on every run (egglog's <c>:naive</c> rules and
+        /// one-shot commands). Rules are definitions of the e-graph, not of a context: every context may run every
+        /// rule. Thread-safe, except against the root's save and restore, which the caller keeps it out of
+        /// (<see cref="SaveRoot"/>).
         /// </remarks>
         /// <param name="description">The rule's description, which keys its reports.</param>
         /// <param name="semiNaive">Whether runs consider only matches involving new rows.</param>
@@ -46,7 +50,8 @@ namespace Eggnog.Relations
         /// <summary>
         /// Removes a rule; its id may be handed out again, with a new generation, so no context applies the freed
         /// rule's progress to the new one. egglog's <c>free_rule</c> (egglog-bridge/src/rule.rs:158-161). An unknown id
-        /// is ignored. Thread-safe.
+        /// is ignored. Thread-safe, except against the root's save and restore, which the caller keeps it out of
+        /// (<see cref="SaveRoot"/>).
         /// </summary>
         /// <remarks>
         /// egglog keeps the lazy panic functions a rule's lookups and external calls created
@@ -102,8 +107,10 @@ namespace Eggnog.Relations
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Each rule is planned at its first run (with the statistics of the tables at that time; the plan is never
-        /// revisited). Then one rule set is built at the current timestamp <c>T</c>: each rule contributes its semi-naive
+        /// Each rule is planned at its first run, with the statistics of the tables at that time, and keeps its plan,
+        /// except that the root's restore forgets a plan built inside the level it closes (<see cref="RestoreRoot"/>,
+        /// <see cref="RuleInfo.ForgetPlan"/>), so the next run plans the rule again. Then one rule set is built at the
+        /// current timestamp <c>T</c>: each rule contributes its semi-naive
         /// variants for its watermark (<see cref="BridgeQuery.AddRulesFromCached(RuleSetBuilder, uint, CachedPlanInfo, uint[])"/>), and
         /// a rule listed again runs with <c>T</c>. Every rule matches against the same snapshot; their writes, all stamped
         /// <c>T</c>, merge at the end, and the iteration then advances the timestamp, or rebuilds if the run made an

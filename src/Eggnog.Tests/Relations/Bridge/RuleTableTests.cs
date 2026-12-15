@@ -248,10 +248,11 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A slot the clone holds reserved and unbuilt stays reserved for the builder that reserved it, which builds
-        /// after the restore. Once that builder has built and its rule was freed since the clone, a reservation made
-        /// since in the same slot is gone with the restore, as every reservation made since is, and the slot stays
-        /// reserved, as the clone holds it.
+        /// A slot the clone holds reserved and unbuilt stays reserved after the restore, and a
+        /// <see cref="RuleTable.Publish"/> with the reservation's generation fills it; an e-graph's builder does not
+        /// build after a restore (<see cref="EGraphRuleBuilder.Build"/>), so there the slot stays reserved for good.
+        /// Once the slot was built, freed and reserved again since the clone, the reservation made since is gone with
+        /// the restore, as every reservation made since is, and the slot stays reserved, as the clone holds it.
         /// </summary>
         [Fact]
         public void AnUnbuiltReservationTheCloneHoldsIsKeptOnlyForItsBuilder()

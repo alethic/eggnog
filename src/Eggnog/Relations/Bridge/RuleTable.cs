@@ -21,10 +21,11 @@ namespace Eggnog.Relations
     /// never applies to the rule that reuses its id.
     /// </para>
     /// <para>
-    /// The root's save copies the table (<see cref="Clone"/>), and its restore puts the copy back
-    /// (<see cref="RestoreFrom"/>), as egglog's pop puts back its clone of <c>rules</c>: the ids handed out since the
-    /// save are handed out again. The generations are not put back: they only rise, so progress recorded for a rule
-    /// defined since the save never applies to the rule that reuses its id.
+    /// The root's save (<see cref="EGraph.SaveRoot"/>) copies the table (<see cref="Clone"/>), and its restore
+    /// (<see cref="EGraph.RestoreRoot"/>) puts the copy back (<see cref="RestoreFrom"/>), as egglog's pop puts back its
+    /// clone of <c>rules</c>: the ids handed out since the save are handed out again. The generations are not put back:
+    /// they only rise, so progress recorded for a rule defined since the save never applies to the rule that reuses its
+    /// id.
     /// </para>
     /// <para>
     /// Threading: writers serialize on a lock; readers (<see cref="TryGet"/>, run on any thread, also by the rule tasks of
@@ -189,9 +190,10 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Creates a copy of the table, for the root's save, which <see cref="RestoreFrom"/> puts back: its slots,
-        /// reservations, generations, free list and counts, sharing the rules, as egglog's derived clone of the e-graph
-        /// copies <c>rules</c> (egglog-bridge/src/lib.rs:114-120). Under the lock. O(capacity).
+        /// Creates a copy of the table, for the root's save (<see cref="EGraph.SaveRoot"/>), which
+        /// <see cref="RestoreFrom"/> puts back: its slots, reservations, generations, free list and counts, sharing the
+        /// rules, as egglog's derived clone of the e-graph copies <c>rules</c> (egglog-bridge/src/lib.rs:114-120).
+        /// Under the lock. O(capacity).
         /// </summary>
         /// <returns>The copy, a table of its own.</returns>
         public RuleTable Clone()
@@ -211,8 +213,8 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Allocates the arrays <see cref="RestoreFrom"/> fills, empty and as long as the table's, so that a restore
-        /// allocates them before it writes anything. O(capacity).
+        /// Allocates the arrays <see cref="RestoreFrom"/> fills, empty and as long as the table's, so that the root's
+        /// restore (<see cref="EGraph.RestoreRoot"/>) allocates them before it writes anything. O(capacity).
         /// </summary>
         /// <returns>A slot array and a reservation array.</returns>
         public (RuleInfo?[] Slots, bool[] Reserved) NewRestoreArrays()
@@ -225,12 +227,12 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Puts back the table <paramref name="copy"/> was cloned from (<see cref="Clone"/>), for the root's restore:
-        /// the slots, reservations, free list and counts become the copy's, so the rules built since the clone are
-        /// gone, the rules freed since are back, and the ids handed out since are handed out again, as egglog's pop
-        /// gives them. A reservation made since the clone is gone too, so its builder's <see cref="Publish"/> is
-        /// refused. The generations never go back: the next reservation of each slot gets a generation above every one
-        /// the slot has had. Under the lock. O(capacity).
+        /// Puts back the table <paramref name="copy"/> was cloned from (<see cref="Clone"/>), for the root's restore
+        /// (<see cref="EGraph.RestoreRoot"/>): the slots, reservations, free list and counts become the copy's, so the
+        /// rules built since the clone are gone, the rules freed since are back, and the ids handed out since are
+        /// handed out again, as egglog's pop gives them. A reservation made since the clone is gone too, so its
+        /// builder's <see cref="Publish"/> is refused. The generations never go back: the next reservation of each slot
+        /// gets a generation above every one the slot has had. Under the lock. O(capacity).
         /// </summary>
         /// <remarks>
         /// <para>
@@ -243,10 +245,12 @@ namespace Eggnog.Relations
         /// only read.
         /// </para>
         /// <para>
-        /// A slot the copy holds reserved and unbuilt keeps that reservation for the builder that made it before the
-        /// clone, unless the slot's generation moved since: a slot is reserved again only after its rule was built and
-        /// freed, so that builder has built (<see cref="EGraphRuleBuilder.Build"/> builds once). The slot then stays
-        /// reserved and its generation rises once more, so the reservation made since is gone, as every other is.
+        /// A slot the copy holds reserved and unbuilt stays reserved, as the copy holds it. If the slot's generation
+        /// moved since the clone, its rule was built, freed and reserved again since, so its generation rises once
+        /// more and the reservation made since is gone, as every other is; otherwise the reservation the clone saw
+        /// stands, and <see cref="Publish"/> takes it. An e-graph's builder does not build after a restore
+        /// (<see cref="EGraphRuleBuilder.Build"/>), so there such a slot stays reserved for good, as the id of a
+        /// builder never built does in egglog.
         /// </para>
         /// </remarks>
         /// <param name="copy">A clone of this table.</param>

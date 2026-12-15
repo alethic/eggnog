@@ -16,8 +16,9 @@ namespace Eggnog.Relations
     /// The plan is built once, by whichever context first runs or pre-plans the rule, on that context's statistics, and
     /// shared by every context: <see cref="GetOrBuildCachedPlan"/> double-checks under the rule's plan gate, so
     /// concurrent children of a frozen parent plan a rule once. The plan is immutable (<see cref="CachedPlanInfo"/>).
-    /// The root's restore forgets a plan built since its save (<see cref="ForgetPlan"/>), so the rule's next run plans
-    /// it again, as egglog's pop puts back the rule's copy from before it was planned.
+    /// The root's restore (<see cref="EGraph.RestoreRoot"/>) forgets a plan built since its save
+    /// (<see cref="ForgetPlan"/>), so the rule's next run plans it again, as egglog's pop puts back the rule's copy
+    /// from before it was planned.
     /// </para>
     /// <para>
     /// <see cref="AllowInheritance"/> is computed with the plan: a naive rule never inherits, and a semi-naive rule
@@ -26,7 +27,7 @@ namespace Eggnog.Relations
     /// </para>
     /// <para>
     /// Thread-safe: the plan and the flag are published with a volatile write, and forgotten only by the root's
-    /// restore, which no run overlaps; everything else is immutable.
+    /// restore (<see cref="EGraph.RestoreRoot"/>), which no run overlaps; everything else is immutable.
     /// </para>
     /// </remarks>
     internal sealed class RuleInfo
@@ -92,7 +93,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets the rule's plan, built at its first run or by a freeze that pre-plans it; <c>null</c> before, and from
-        /// <see cref="ForgetPlan"/> until the rule is planned again. egglog's <c>cached_plan</c>. A volatile read.
+        /// <see cref="ForgetPlan"/>, which the root's restore calls (<see cref="EGraph.RestoreRoot"/>), until the rule
+        /// is planned again. egglog's <c>cached_plan</c>. A volatile read.
         /// </summary>
         public CachedPlanInfo? CachedPlan => Volatile.Read(ref cachedPlan);
 
@@ -144,10 +146,10 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Forgets the rule's plan and <see cref="AllowInheritance"/>, so that its next run plans it again, on the
-        /// statistics of that time: the root's restore, for a rule its save found unplanned. egglog's pop puts back the
-        /// rule's copy from the push, whose <c>cached_plan</c> is the push's (egglog-bridge/src/lib.rs:966-972,
-        /// 1404-1409). The flag is cleared first, so a reader that sees no plan sees no flag. No context may plan or
-        /// run the rule meanwhile.
+        /// statistics of that time: the root's restore (<see cref="EGraph.RestoreRoot"/>), for a rule its save found
+        /// unplanned. egglog's pop puts back the rule's copy from the push, whose <c>cached_plan</c> is the push's
+        /// (egglog-bridge/src/lib.rs:966-972, 1404-1409). The flag is cleared first, so a reader that sees no plan sees
+        /// no flag. No context may plan or run the rule meanwhile.
         /// </summary>
         public void ForgetPlan()
         {

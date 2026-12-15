@@ -276,6 +276,12 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
+        /// Gets the number of registered types: their ids are <c>[0, TypeCount)</c>. Lock-free, one volatile read; a
+        /// restore (<see cref="RestoreFrom"/>) lowers it to its copy's.
+        /// </summary>
+        internal int TypeCount => Volatile.Read(ref tables).Length;
+
+        /// <summary>
         /// Gets the number of base values interned in this registry's intern tables, summed over every registered type:
         /// how much the append-only store has grown. Values stored inline are not counted.
         /// </summary>

@@ -21,15 +21,17 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// The eager panic functions, by message, so that repeated messages share one external function (lib.rs:123-128).
-        /// Under <see cref="registrationGate"/>.
+        /// Under <see cref="registrationGate"/>. The root's restore installs the copy its save took
+        /// (<see cref="RestoreRoot"/>), as egglog's pop puts back its clone's <c>panic_funcs</c>.
         /// </summary>
-        readonly Dictionary<string, ExternalFunctionId> panicFuncs = new(StringComparer.Ordinal);
+        Dictionary<string, ExternalFunctionId> panicFuncs = new(StringComparer.Ordinal);
 
         /// <summary>
         /// The inverse of <see cref="panicFuncs"/>: the message of each interned eager panic function, by id, so that
-        /// <see cref="FreeExternalFunction"/> forgets a freed panic in constant time. Under <see cref="registrationGate"/>.
+        /// <see cref="FreeExternalFunction"/> forgets a freed panic in constant time. Under
+        /// <see cref="registrationGate"/>; restored with it.
         /// </summary>
-        readonly DenseIdMap<ExternalFunctionId, string> panicFuncMessages = new();
+        DenseIdMap<ExternalFunctionId, string> panicFuncMessages = new();
 
         /// <summary>
         /// Gets the root's panic side channel: the first message a panic function recorded for a root state since the last
@@ -51,7 +53,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets the external function that panics with <paramref name="message"/>, creating it the first time the message
-        /// is used. egglog's <c>new_panic</c> (lib.rs:1482-1491). Thread-safe.
+        /// is used. egglog's <c>new_panic</c> (lib.rs:1482-1491). Thread-safe, except against the root's save and
+        /// restore, which the caller keeps it out of (<see cref="SaveRoot"/>).
         /// </summary>
         /// <param name="message">The panic message.</param>
         /// <returns>The function's id; the same for the same message.</returns>
@@ -73,7 +76,8 @@ namespace Eggnog.Relations
         /// <summary>
         /// Creates an external function that panics with the message <paramref name="message"/> builds, which runs only
         /// when it first panics. egglog's <c>new_panic_lazy</c> (lib.rs:1493-1500). Not interned: every call creates a
-        /// function. Thread-safe.
+        /// function. Thread-safe, except against the root's save and restore, which the caller keeps it out of
+        /// (<see cref="SaveRoot"/>).
         /// </summary>
         /// <param name="message">Builds the panic message.</param>
         /// <returns>The function's id.</returns>
@@ -87,7 +91,8 @@ namespace Eggnog.Relations
         /// Registers a low-level external function, which receives the raw execution state. egglog's
         /// <c>register_external_func</c> (lib.rs:275-291): a trust boundary, since the function has unrestricted access.
         /// A function that reads tables must say so (<see cref="ExternalFunction.ReadsTables"/>), so its rules never
-        /// inherit watermarks. Thread-safe.
+        /// inherit watermarks. Thread-safe, except against the root's save and restore, which the caller keeps it out
+        /// of (<see cref="SaveRoot"/>).
         /// </summary>
         /// <param name="function">The function.</param>
         /// <returns>Its id; freed ids are reused.</returns>

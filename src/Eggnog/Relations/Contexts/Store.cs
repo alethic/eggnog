@@ -479,9 +479,12 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Throws when <paramref name="root"/> is frozen: its children read the rows and ids it holds, so it is never
-        /// saved or restored.
+        /// saved or restored. The bridge refuses with it before its own save does anything
+        /// (<see cref="EGraph.SaveRoot"/>).
         /// </summary>
-        static void ThrowIfRootFrozen(Context root)
+        /// <param name="root">The store's root.</param>
+        /// <exception cref="InvalidOperationException">The root is frozen.</exception>
+        internal static void ThrowIfRootFrozen(Context root)
         {
             if (root.IsFrozen)
                 throw new InvalidOperationException("The root is frozen; its children read its rows and ids, so it cannot be saved or restored.");
