@@ -143,7 +143,8 @@ namespace Eggnog.Relations
         /// <summary>
         /// Initializes a copy of <paramref name="source"/>: egglog's <c>Clone for SortedWritesTable</c>
         /// (core-relations/src/table/mod.rs:154-171). Rows, key index and runs are copied, staged writes are copied
-        /// into a new pending state, the merge function is shared, and the rebuild bookkeeping starts over.
+        /// into a new pending state, the merge function is shared, and the rebuild marks (<see cref="rebuiltAt"/>) are
+        /// copied; the subset tracker and the rebuild index start over, as egglog's clone resets them.
         /// </summary>
         /// <param name="source">The table to copy.</param>
         SortedWritesTable(SortedWritesTable source)
@@ -166,6 +167,7 @@ namespace Eggnog.Relations
             runCount = source.runCount;
             pending = source.pending.DeepCopy();
             subsetTracker = new SubsetTracker();
+            rebuiltAt = source.rebuiltAt?.Clone();
         }
 
         /// <inheritdoc />
