@@ -40,9 +40,9 @@ namespace Eggnog.Relations
     /// <para>
     /// Threading: <see cref="GetOrInsert"/>, <see cref="TryGetId(in TContainer, out uint)"/>,
     /// <see cref="TryGetContainer"/> and <see cref="ForEach{TVisitor}"/> may run on any number of threads at once
-    /// (egglog's <c>&amp;self</c> methods, called from parallel rule actions). Rebuilding needs exclusive access
-    /// (egglog's <c>&amp;mut self</c>). Locks are always taken hash-cons shard first, then a reverse-map or index shard,
-    /// never the other way round. The unlocked probes (<see cref="TryGetIdUnlocked"/>,
+    /// (egglog's <c>&amp;self</c> methods, called from parallel rule actions). Rebuilding and restoring need exclusive
+    /// access (egglog's <c>&amp;mut self</c>). Locks are always taken hash-cons shard first, then a reverse-map or
+    /// index shard, never the other way round. The unlocked probes (<see cref="TryGetIdUnlocked"/>,
     /// <see cref="TryGetContainerUnlocked"/>) are for an environment nothing writes any more, a frozen child's layer
     /// (<see cref="ContainerLayer{TContainer}"/>).
     /// </para>
@@ -384,6 +384,29 @@ namespace Eggnog.Relations
 
         /// <inheritdoc />
         public override ContainerEnvBase Clone() => new ContainerEnv<TContainer>(this);
+
+        /// <inheritdoc />
+        /// <remarks>
+        /// Each shard of the copy's hash-cons and reverse map replaces this environment's shard of the same number,
+        /// and the element index takes the copy's shards the same way (<see cref="ContainerValueIndex.RestoreFrom"/>).
+        /// The shard arrays stay: a clone keeps the shard layout, so the shard counts agree.
+        /// </remarks>
+        internal override void RestoreFrom(ContainerEnvBase copy)
+        {
+            ArgumentNullException.ThrowIfNull(copy);
+
+            // The caller's refusals make a mismatch impossible, so only DEBUG checks it.
+            Debug.Assert(copy is ContainerEnv<TContainer> same && same.TypeId == TypeId && same.toId.Length == toId.Length, "a container environment is restored from its own clone");
+            var source = (ContainerEnv<TContainer>)copy;
+            for (var i = 0; i < toId.Length; i++)
+            {
+                toId[i] = source.toId[i];
+                byId[i] = source.byId[i];
+            }
+
+            valIndex.RestoreFrom(source.valIndex);
+            RestoreHoldsIds(source.HoldsIds);
+        }
 
         /// <inheritdoc />
         public override bool AnyContainerMentions(uint value) => valIndex.ContainsElement(value);

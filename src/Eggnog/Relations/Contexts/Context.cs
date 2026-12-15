@@ -76,9 +76,10 @@ namespace Eggnog.Relations
         readonly ContainerLayers? containerLayers;
 
         /// <summary>
-        /// The context's find: the root's union-find, or the parent's find extended with <see cref="overlay"/>.
+        /// The context's find: the root's union-find, or the parent's find extended with <see cref="overlay"/>. The
+        /// root's restore builds it again over the restored union-find (<see cref="RestoreRoot"/>).
         /// </summary>
-        readonly LayeredUnionFind finder;
+        LayeredUnionFind finder;
 
         /// <summary>
         /// The parent's find as it was handed to this child at creation; <c>null</c> at the root.
@@ -107,7 +108,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// The find this context gives the children it creates: its own chain until it freezes, then its flattened
-        /// form. Written before the frozen flag, read after it.
+        /// form. Written before the frozen flag, read after it. At a writable root it is <see cref="finder"/>, which
+        /// the root's restore replaces in both.
         /// </summary>
         LayeredUnionFind finderForChildren;
 
@@ -130,13 +132,15 @@ namespace Eggnog.Relations
         uint semiNaiveFloor;
 
         /// <summary>
-        /// The number of passes the last <see cref="Rebuild"/> ran (<see cref="LastRebuildPasses"/>). Domain thread only.
+        /// The number of passes the last <see cref="Rebuild"/> ran (<see cref="LastRebuildPasses"/>); 0 after the
+        /// root's restore (<see cref="RestoreRoot"/>) until the next rebuild. Domain thread only.
         /// </summary>
         int lastRebuildPasses;
 
         /// <summary>
         /// The largest epoch the context captured (<see cref="BeginEpoch"/>) or ran rules at (<see cref="UseEpoch"/>):
-        /// with <see cref="semiNaiveFloor"/>, the floor of a rule run's timestamp. Domain thread only.
+        /// with <see cref="semiNaiveFloor"/>, the floor of a rule run's timestamp. The root's restore puts back the
+        /// save's, with the clock (<see cref="RestoreRoot"/>). Domain thread only.
         /// </summary>
         uint lastEpoch;
         volatile bool frozen;
@@ -270,16 +274,18 @@ namespace Eggnog.Relations
         public uint CreatedAt => createdAt;
 
         /// <summary>
-        /// Gets the context's change stamp: it moves when a merge adds or removes rows or a clear empties a table, and
-        /// not for no-ops or redundant unions.
+        /// Gets the context's change stamp: it moves when a merge adds or removes rows or a clear empties a table, once
+        /// when the root's restore takes back a level that did (<see cref="Store.RestoreRoot"/>), and not for no-ops or
+        /// redundant unions.
         /// </summary>
         public long Version => database.ChangeStamp;
 
         /// <summary>
         /// Gets a stamp of the rows the context's views show: the sum of <see cref="Version"/> over the context and its
         /// ancestors. Each only grows, so the sum moves whenever any of them merges rows in or out (a compaction
-        /// included), hides or clears, and only then. A rule set records it when its first header is evaluated, and a
-        /// child's run refuses the rule set once it moved (<see cref="Database.RunRuleSet"/>). O(depth).
+        /// included), hides or clears, or the root's restore takes such a change back, and only then. A rule set
+        /// records it when its first header is evaluated, and a child's run refuses the rule set once it moved
+        /// (<see cref="Database.RunRuleSet"/>). O(depth).
         /// </summary>
         internal long ViewStamp
         {

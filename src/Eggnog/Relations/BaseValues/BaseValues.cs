@@ -27,10 +27,12 @@ namespace Eggnog.Relations
     /// be stored in the first column of a table, where that representation marks a deleted row.
     /// </para>
     /// <para>
-    /// Thread-safe. <see cref="Get{TCodec, T}"/> and <see cref="Unwrap{TCodec, T}"/> never lock on the inline path or on
-    /// lookups, and take one intern-table shard lock to intern. Registration takes a lock and publishes copy-on-write
-    /// arrays, so it may run concurrently with boxing (egglog requires <c>&amp;mut self</c> for it instead). Interned
-    /// values are never freed: the store is append-only, as in egglog.
+    /// Thread-safe, except <see cref="RestoreFrom"/>, which needs exclusive access. <see cref="Get{TCodec, T}"/> and
+    /// <see cref="Unwrap{TCodec, T}"/> never lock on the inline path or on lookups, and take one intern-table shard
+    /// lock to intern. Registration takes a lock and publishes copy-on-write arrays, so it may run concurrently with
+    /// boxing (egglog requires <c>&amp;mut self</c> for it instead). Interned values are never freed: the store is
+    /// append-only, as in egglog, except that a restore drops the types registered since its copy was taken, with the
+    /// values interned in them, as egglog's pop drops them with the registry its push cloned.
     /// </para>
     /// <para>
     /// Two members egglog lacks serve readers that must not grow the store, such as host reads of constants that are
@@ -66,17 +68,23 @@ namespace Eggnog.Relations
         static int slotCount;
 
         readonly object sync = new();
-        readonly Dictionary<Type, BaseValueTypeId> idsByCodec;
+
+        /// <summary>
+        /// The type ids by codec type, read and written under <see cref="sync"/>. <see cref="RestoreFrom"/> takes its
+        /// copy's.
+        /// </summary>
+        Dictionary<Type, BaseValueTypeId> idsByCodec;
 
         /// <summary>
         /// The tables by <see cref="BaseValueTypeId"/>. Never written after publication: registration replaces the
-        /// array, so clones can share it.
+        /// array, so clones can share it, and <see cref="RestoreFrom"/> takes its copy's.
         /// </summary>
         BaseValueTable[] tables;
 
         /// <summary>
         /// The tables by <see cref="BaseValueSlot{TCodec, T}"/> slot, <c>null</c> where this registry has no such type.
-        /// Never written after publication.
+        /// Never written after publication: registration replaces the array, and <see cref="RestoreFrom"/> takes its
+        /// copy's.
         /// </summary>
         BaseValueTable?[] tablesBySlot;
 
@@ -272,10 +280,11 @@ namespace Eggnog.Relations
         /// how much the append-only store has grown. Values stored inline are not counted.
         /// </summary>
         /// <remarks>
-        /// Lock-free; costs one read per registered type. Never decreases. A clone (<see cref="Clone"/>) shares the
-        /// tables of the types registered before it was made, so a value of such a type interned through either
-        /// registry counts in both. Under concurrent interning the sum reads each table at its own moment, not all of
-        /// them at once.
+        /// Lock-free; costs one read per registered type. Never decreases, except across a restore
+        /// (<see cref="RestoreFrom"/>), which drops the types registered since its copy was taken. A clone
+        /// (<see cref="Clone"/>) shares the tables of the types registered before it was made, so a value of such a
+        /// type interned through either registry counts in both. Under concurrent interning the sum reads each table at
+        /// its own moment, not all of them at once.
         /// </remarks>
         public long InternedCount
         {
@@ -314,6 +323,30 @@ namespace Eggnog.Relations
         /// </summary>
         /// <returns>The clone.</returns>
         public BaseValues Clone() => new(this);
+
+        /// <summary>
+        /// Puts the registry back to <paramref name="copy"/>, a clone taken earlier (<see cref="Clone"/>), in place,
+        /// as egglog's pop puts back the registry its push cloned: the registry takes the copy's types, ids and intern
+        /// tables, so the types registered since go, with the values interned in them. The copy shares the intern
+        /// table of every type registered before it was made, so a value interned since in one of those keeps its
+        /// <see cref="Value"/>. The registry object, which the library holds, stays. Requires exclusive access: no
+        /// other thread may use the registry meanwhile, although the restore takes the registration lock. The copy
+        /// must not be used afterwards: the registry takes its dictionary. O(1).
+        /// </summary>
+        /// <param name="copy">The clone.</param>
+        internal void RestoreFrom(BaseValues copy)
+        {
+            ArgumentNullException.ThrowIfNull(copy);
+
+            lock (sync)
+            {
+                idsByCodec = copy.idsByCodec;
+
+                // Registration's order. No reader runs meanwhile, since a restore has exclusive access.
+                Volatile.Write(ref tables, copy.tables);
+                Volatile.Write(ref tablesBySlot, copy.tablesBySlot);
+            }
+        }
 
         /// <summary>
         /// Allocates the next process-wide base value type slot. Called once per type by

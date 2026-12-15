@@ -377,6 +377,85 @@ namespace Eggnog.Relations.Tests
             copy.CheckInvariants();
         }
 
+        /// <summary>
+        /// A restore takes back the types registered since the clone, and puts the clone's containers into the
+        /// environments registered before it, which stay the registered ones.
+        /// </summary>
+        [Fact]
+        public void RestoringTakesBackTypesAndContainersInPlace()
+        {
+            var (db, uf, ids) = Setup();
+            var values = db.Containers;
+            var vecId = values.RegisterType<VecContainer>(ids, new UnionContainerMerge(uf));
+            var a = NewId(db, ids);
+            var b = NewId(db, ids);
+            var v = db.WithExecutionState(es => values.RegisterValue(new VecContainer(a), es));
+            var env = values.GetEnvironment<VecContainer>();
+            var saved = values.Environments;
+            var copy = values.Clone();
+
+            // After the clone: a container interned, one rebuilt in place, and a type registered.
+            var w = db.WithExecutionState(es => values.RegisterValue(new VecContainer(a, b), es));
+            Union(db, uf, a, b);
+            RebuildAll(db, uf);
+            values.RegisterType<SetContainer>(ids, new UnionContainerMerge(uf));
+            Assert.Equal(2, values.TypeCount);
+
+            values.RestoreFrom(copy, saved);
+
+            Assert.Equal(1, values.TypeCount);
+            Assert.Same(saved, values.Environments);
+            Assert.False(values.TryGetTypeId<SetContainer>(out _));
+            Assert.False(values.TryGetEnvironment<SetContainer>(out _));
+            Assert.Throws<KeyNotFoundException>(() => values.GetEnvironment(new ContainerTypeId(1)));
+
+            // The environment held before the clone is the registered one, by type and by id, with the clone's
+            // containers.
+            Assert.Same(env, values.GetEnvironment<VecContainer>());
+            Assert.Same(env, values.GetEnvironment(vecId));
+            Assert.Equal(1, env.Count);
+            Assert.True(values.TryGetValue<VecContainer>(v, out var kept));
+            Assert.Equal(new VecContainer(a), kept);
+            Assert.False(values.TryGetValue<VecContainer>(w, out _));
+            values.CheckInvariants();
+
+            // A type registered after the restore takes the id the restore freed.
+            Assert.Equal(new ContainerTypeId(1), values.RegisterType<SetContainer>(ids, new UnionContainerMerge(uf)));
+        }
+
+        /// <summary>
+        /// A restore puts back whether types hold e-class ids: a type marked as holding them since the clone goes back
+        /// to holding none, and so does <see cref="ContainerValues.HasEqContainers"/>.
+        /// </summary>
+        [Fact]
+        public void RestoringPutsBackWhichTypesHoldIds()
+        {
+            var (db, uf, ids) = Setup();
+            var values = db.Containers;
+            values.RegisterType<VecContainer>(ids, new UnionContainerMerge(uf), holdsIds: false);
+            var env = values.GetEnvironment<VecContainer>();
+            var saved = values.Environments;
+            var copy = values.Clone();
+            Assert.False(values.HasEqContainers);
+
+            values.RegisterType<VecContainer>(ids, new UnionContainerMerge(uf));
+            Assert.True(env.HoldsIds);
+            Assert.True(values.HasEqContainers);
+
+            values.RestoreFrom(copy, saved);
+            Assert.False(env.HoldsIds);
+            Assert.False(values.HasEqContainers);
+            Assert.Same(env, values.GetEnvironment<VecContainer>());
+
+            // A type registered since over an eq sort goes, and the flag with it.
+            var saved2 = values.Environments;
+            var copy2 = values.Clone();
+            values.RegisterType<SetContainer>(ids, new UnionContainerMerge(uf));
+            Assert.True(values.HasEqContainers);
+            values.RestoreFrom(copy2, saved2);
+            Assert.False(values.HasEqContainers);
+        }
+
     }
 
 }

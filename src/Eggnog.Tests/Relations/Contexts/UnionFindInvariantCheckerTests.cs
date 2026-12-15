@@ -8,9 +8,10 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// Tests for the union-find part of the context invariant checker: a clean context passes, and each deliberate
-    /// corruption of a context's union-find structures, made behind the engine's back through reflection or internal
-    /// members, is reported with the invariant it breaks.
+    /// Tests for the union-find and holders parts of the context invariant checker: a clean context passes, and each
+    /// deliberate corruption of a context's union-find structures, or of what holds the root's union-find and schema
+    /// entries, made behind the engine's back through reflection or internal members, is reported with the invariant it
+    /// breaks.
     /// </summary>
     public class UnionFindInvariantCheckerTests
     {
@@ -196,6 +197,41 @@ namespace Eggnog.Relations.Tests
             child.CheckInvariants();
             SetField(child, "flattened", null);
             AssertViolation(child, "frozen prefix:");
+        }
+
+        /// <summary>
+        /// A store whose union-find is not the root database's table 0 is reported. The stale table is a clone with the
+        /// same unions, so the root stays clean and only the holders are wrong.
+        /// </summary>
+        [Fact]
+        public void AStaleRootUnionFindIsReported()
+        {
+            var store = new Store();
+            var root = store.Root;
+            var ids = Enumerable.Range(0, 4).Select(_ => root.NewId()).ToArray();
+            root.Union(ids[1], ids[0]);
+            root.Union(ids[3], ids[2]);
+            root.Rebuild();
+            root.CheckInvariants();
+            var stale = (DisplacedTable)store.RootUnionFind.Clone();
+            typeof(Store).GetProperty(nameof(Store.RootUnionFind))!.SetValue(store, stale);
+            Assert.True(root.IsClean);
+            AssertViolation(root, "holders:");
+        }
+
+        /// <summary>
+        /// A schema entry over another table entry than the root database's is reported.
+        /// </summary>
+        [Fact]
+        public void ASchemaEntryOverAnotherTableEntryIsReported()
+        {
+            var store = new Store();
+            var f = store.AddTable(StoreTests.Function(store), [], [store.UnionFindTable], "f");
+            var root = store.Root;
+            root.CheckInvariants();
+            var other = root.Database.Clone().GetTableInfo(f);
+            Field<LayeredTableSchema?[]>(store.Schema, "byId")[f.Index] = new LayeredTableSchema(f, other, false, 0);
+            AssertViolation(root, "holders:");
         }
 
     }

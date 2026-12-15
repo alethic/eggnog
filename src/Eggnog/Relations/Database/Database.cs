@@ -44,9 +44,9 @@ namespace Eggnog.Relations
     /// </para>
     /// <para>
     /// Threading: methods that change the database (adding tables, counters or functions, merging, rebuilding,
-    /// clearing, cloning) need exclusive access, egglog's <c>&amp;mut self</c>. Staging and counter increments may run
-    /// concurrently with reads. Parallelism follows <see cref="Parallelism"/>: database-level operations go parallel
-    /// above <see cref="ParallelHeuristics.DbLevelThreshold"/> rows in total.
+    /// clearing, cloning, restoring) need exclusive access, egglog's <c>&amp;mut self</c>. Staging and counter
+    /// increments may run concurrently with reads. Parallelism follows <see cref="Parallelism"/>: database-level
+    /// operations go parallel above <see cref="ParallelHeuristics.DbLevelThreshold"/> rows in total.
     /// </para>
     /// <para>
     /// Colored contexts (Contexts/Database.Contexts.cs): a <see cref="Store"/>'s root database is this egglog database,
@@ -63,10 +63,10 @@ namespace Eggnog.Relations
 
         readonly ParallelHeuristics parallelism;
         readonly TableCatalog catalog;
-        readonly DenseIdMap<TableId, TableInfo> tables;
+        DenseIdMap<TableId, TableInfo> tables;
         readonly CounterSet counters;
-        readonly ExternalFunctionRegistry externalFunctions;
-        readonly DependencyGraph deps;
+        ExternalFunctionRegistry externalFunctions;
+        DependencyGraph deps;
         readonly DatabaseView view;
         long totalSizeEstimate;
         string? failure;
@@ -537,7 +537,9 @@ namespace Eggnog.Relations
         /// <remarks>
         /// egglog's push/pop clone stays a root operation: a child's database shares the root's counters and reads its
         /// parent's rows, and a root with live children has rows those children read, so neither can be copied on its
-        /// own. The copy belongs to no context.
+        /// own. The copy belongs to no context. <see cref="RestoreFrom"/> puts the database back to it in place. A
+        /// store's root save takes one (<see cref="Store.SaveRoot"/>), and its restore puts the root back to it
+        /// (<see cref="Store.RestoreRoot"/>).
         /// </remarks>
         /// <returns>The copy.</returns>
         /// <exception cref="InvalidOperationException">This is a child context's database, or a root whose context has
