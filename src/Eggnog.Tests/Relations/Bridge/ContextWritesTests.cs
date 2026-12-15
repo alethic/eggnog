@@ -280,6 +280,33 @@ namespace Eggnog.Relations.Tests
             Assert.Empty(ContextGraph.Keys(child, g.Edge));
         }
 
+        /// <summary>
+        /// <see cref="EGraphContext.ClearHostWrites"/>, which the root's restore calls, drops the rows and unions
+        /// staged at the root unmerged: the root is clean again, and a flush then changes nothing.
+        /// </summary>
+        [Fact]
+        public void ClearingTheHostWritesDropsWhatTheRootStaged()
+        {
+            var g = new ContextGraph();
+            var a = g.Root.FreshId();
+            var b = g.Root.FreshId();
+            var c = g.Root.FreshId();
+            g.Assert(g.Root, g.Edge, a, c);
+            g.Root.FlushUpdates();
+            var version = g.Root.Version;
+
+            g.Assert(g.Root, g.Edge, a, b);
+            g.Root.StageUnion(b, c);
+            Assert.False(g.Root.IsClean);
+
+            g.Root.ClearHostWrites();
+            Assert.True(g.Root.IsClean);
+            g.Root.FlushUpdates();
+            Assert.Equal(version, g.Root.Version);
+            Assert.Equal([$"{a.Rep} {c.Rep}"], ContextGraph.Keys(g.Root, g.Edge));
+            Assert.NotEqual(g.Root.Find(b), g.Root.Find(c));
+        }
+
     }
 
 }

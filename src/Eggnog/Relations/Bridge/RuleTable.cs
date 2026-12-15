@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 
@@ -20,11 +21,17 @@ namespace Eggnog.Relations
     /// never applies to the rule that reuses its id.
     /// </para>
     /// <para>
+    /// The root's save copies the table (<see cref="Clone"/>), and its restore puts the copy back
+    /// (<see cref="RestoreFrom"/>), as egglog's pop puts back its clone of <c>rules</c>: the ids handed out since the
+    /// save are handed out again. The generations are not put back: they only rise, so progress recorded for a rule
+    /// defined since the save never applies to the rule that reuses its id.
+    /// </para>
+    /// <para>
     /// Threading: writers serialize on a lock; readers (<see cref="TryGet"/>, run on any thread, also by the rule tasks of
-    /// concurrent children) are lock-free. The slot array is copied and published whole when it grows (copy-on-write),
-    /// and a slot is written with a volatile write, so a reader sees either a complete rule or none. A definition
-    /// copies the array only when it grows, not on every change, so defining n rules costs O(n), not O(n²); the rule
-    /// layer defines a rule per query.
+    /// concurrent children) are lock-free. The slot array is copied and published whole when it grows or a restore
+    /// replaces it (copy-on-write), and a slot is written with a volatile write, so a reader sees either a complete
+    /// rule or none. A definition copies the array only when it grows, not on every change, so defining n rules costs
+    /// O(n), not O(n²); the rule layer defines a rule per query.
     /// </para>
     /// </remarks>
     internal sealed class RuleTable
@@ -44,7 +51,8 @@ namespace Eggnog.Relations
         public int Count => Volatile.Read(ref count);
 
         /// <summary>
-        /// Gets one more than the largest id ever handed out: every rule's id is below it.
+        /// Gets one more than the largest id handed out, not counting those a restore took back
+        /// (<see cref="RestoreFrom"/>), which are handed out again: every rule's id is below it.
         /// </summary>
         public int Capacity => Volatile.Read(ref next);
 
@@ -178,6 +186,96 @@ namespace Eggnog.Relations
             for (var i = 0; i < current.Length; i++)
                 if (Volatile.Read(ref current[i]) is { } info)
                     into.Add(info);
+        }
+
+        /// <summary>
+        /// Creates a copy of the table, for the root's save, which <see cref="RestoreFrom"/> puts back: its slots,
+        /// reservations, generations, free list and counts, sharing the rules, as egglog's derived clone of the e-graph
+        /// copies <c>rules</c> (egglog-bridge/src/lib.rs:114-120). Under the lock. O(capacity).
+        /// </summary>
+        /// <returns>The copy, a table of its own.</returns>
+        public RuleTable Clone()
+        {
+            var copy = new RuleTable();
+            lock (gate)
+            {
+                copy.free.AddRange(free);
+                copy.slots = (RuleInfo?[])slots.Clone();
+                copy.generations = (int[])generations.Clone();
+                copy.reserved = (bool[])reserved.Clone();
+                copy.next = next;
+                copy.count = count;
+            }
+
+            return copy;
+        }
+
+        /// <summary>
+        /// Allocates the arrays <see cref="RestoreFrom"/> fills, empty and as long as the table's, so that a restore
+        /// allocates them before it writes anything. O(capacity).
+        /// </summary>
+        /// <returns>A slot array and a reservation array.</returns>
+        public (RuleInfo?[] Slots, bool[] Reserved) NewRestoreArrays()
+        {
+            int length;
+            lock (gate)
+                length = slots.Length;
+
+            return (new RuleInfo?[length], new bool[length]);
+        }
+
+        /// <summary>
+        /// Puts back the table <paramref name="copy"/> was cloned from (<see cref="Clone"/>), for the root's restore:
+        /// the slots, reservations, free list and counts become the copy's, so the rules built since the clone are
+        /// gone, the rules freed since are back, and the ids handed out since are handed out again, as egglog's pop
+        /// gives them. A reservation made since the clone is gone too, so its builder's <see cref="Publish"/> is
+        /// refused. The generations never go back: the next reservation of each slot gets a generation above every one
+        /// the slot has had. Under the lock. O(capacity).
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The copy's slots and reservations are copied into <paramref name="slots"/> and <paramref name="reserved"/>,
+        /// which <see cref="NewRestoreArrays"/> allocated before the restore wrote anything: arrays of the table's
+        /// current length, because the generations keep theirs, and a growth resizes all three from the slot array's
+        /// length. The free list is refilled within the capacity it had at the clone. The slot array is then published
+        /// whole with a volatile write, for the lock-free readers. The caller keeps every definition and free of a rule
+        /// out from the allocation to the end of the restore, so the lengths are asserted, not checked. The copy is
+        /// only read.
+        /// </para>
+        /// <para>
+        /// A slot the copy holds reserved and unbuilt keeps that reservation for the builder that made it before the
+        /// clone, unless the slot's generation moved since: a slot is reserved again only after its rule was built and
+        /// freed, so that builder has built (<see cref="EGraphRuleBuilder.Build"/> builds once). The slot then stays
+        /// reserved and its generation rises once more, so the reservation made since is gone, as every other is.
+        /// </para>
+        /// </remarks>
+        /// <param name="copy">A clone of this table.</param>
+        /// <param name="slots">The slot array to fill and publish, from <see cref="NewRestoreArrays"/>.</param>
+        /// <param name="reserved">The reservation array to fill and keep, from <see cref="NewRestoreArrays"/>.</param>
+        public void RestoreFrom(RuleTable copy, RuleInfo?[] slots, bool[] reserved)
+        {
+            ArgumentNullException.ThrowIfNull(copy);
+            ArgumentNullException.ThrowIfNull(slots);
+            ArgumentNullException.ThrowIfNull(reserved);
+            lock (gate)
+            {
+                Debug.Assert(slots.Length == this.slots.Length && reserved.Length == this.slots.Length, "the arrays are as long as the table's");
+                Debug.Assert(copy.slots.Length <= slots.Length, "the table's arrays only grow");
+                Array.Copy(copy.slots, slots, copy.slots.Length);
+                Array.Copy(copy.reserved, reserved, copy.reserved.Length);
+
+                // A reservation the copy holds unbuilt is spent if its slot was reserved again since the clone.
+                for (var i = 0; i < copy.next; i++)
+                    if (copy.reserved[i] && copy.slots[i] is null && generations[i] != copy.generations[i])
+                        generations[i]++;
+
+                free.Clear();
+                free.AddRange(copy.free);
+                this.reserved = reserved;
+                Volatile.Write(ref next, copy.next);
+                Volatile.Write(ref count, copy.count);
+                Volatile.Write(ref this.slots, slots);
+            }
         }
 
         /// <summary>

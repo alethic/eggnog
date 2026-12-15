@@ -18,6 +18,12 @@ namespace Eggnog.Relations
     /// replaces its handle, as egglog's map insert does.
     /// </para>
     /// <para>
+    /// The root's save keeps the map (<see cref="Snapshot"/>), and its restore publishes it again
+    /// (<see cref="Restore"/>), so a name registered since the save no longer resolves. egglog's copies of the e-graph
+    /// share one registry instead (egglog-bridge/src/lib.rs:130-135), so after its pop such a name still resolves, to a
+    /// table id the restored database lacks or has given to another table.
+    /// </para>
+    /// <para>
     /// Threading: lookups are lock-free and may run on any number of threads, also while a function is being
     /// registered. Registration copies the map and publishes the copy (O(functions), once per declared function), so a
     /// reader always sees a complete map.
@@ -58,6 +64,13 @@ namespace Eggnog.Relations
         public int Count => Volatile.Read(ref tableActions).Count;
 
         /// <summary>
+        /// Gets the published map from names to handles, for the root's save: a registration copies the map and
+        /// publishes the copy, so the map returned is never written and stays as it is now. <see cref="Restore"/>
+        /// publishes it again. Lock-free.
+        /// </summary>
+        public Dictionary<string, TableAction> Snapshot => Volatile.Read(ref tableActions);
+
+        /// <summary>
         /// Registers <paramref name="action"/> under <paramref name="name"/>, replacing any handle of that name. egglog's
         /// <c>register_table</c>.
         /// </summary>
@@ -73,6 +86,19 @@ namespace Eggnog.Relations
                 copy[name] = action;
                 Volatile.Write(ref tableActions, copy);
             }
+        }
+
+        /// <summary>
+        /// Publishes <paramref name="saved"/>, a map <see cref="Snapshot"/> returned, again, for the root's restore:
+        /// the names registered since the snapshot no longer resolve, and a name registered again since resolves to its
+        /// handle from before. A departure from egglog, whose copies share the registry (see the type's remarks).
+        /// </summary>
+        /// <param name="saved">The map; it stays unwritten, as every published map does.</param>
+        public void Restore(Dictionary<string, TableAction> saved)
+        {
+            ArgumentNullException.ThrowIfNull(saved);
+            lock (sync)
+                Volatile.Write(ref tableActions, saved);
         }
 
         /// <summary>

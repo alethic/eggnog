@@ -201,6 +201,12 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
+        /// Drops the host writes staged on this context, unmerged (<see cref="HostWrites.Clear"/>): the root's restore,
+        /// which returns the root to its save, when nothing was staged. Domain thread only. O(1).
+        /// </summary>
+        internal void ClearHostWrites() => hostWrites.Clear();
+
+        /// <summary>
         /// Throws unless the context may be written: not disposed, frozen or faulted.
         /// </summary>
         void ThrowIfUnwritable()
