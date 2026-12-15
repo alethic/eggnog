@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 
 using Xunit;
@@ -13,7 +14,8 @@ namespace Eggnog.Relations.Tests
     /// shared and context-private tables alike, and the guard, a child's alone, records a child's retractions and
     /// refuses none on its descendants' account. A subsumption is a value change, not a retraction, and is not recorded
     /// (<see cref="ChildSubsumeAndDeleteTests"/>). The guard execution states carry, a child's guard recording at each
-    /// enforcement point, and a child's deletes and clears.
+    /// enforcement point, a child's deletes and clears, and a frozen child's refusal of a removal that a state or a
+    /// buffer made before its freeze stages, which its guard does not record.
     /// </summary>
     public class RetractionTests
     {
@@ -98,6 +100,42 @@ namespace Eggnog.Relations.Tests
 
             staging.ClearTable(points[4]);
             Assert.True(staging.Tables.TryGetLayer(points[4])!.HasRetractions);
+        }
+
+        /// <summary>
+        /// A frozen child's guard records nothing, and a removal that a state or a buffer made before the freeze stages
+        /// there is refused: when it is published for a table the child has a layer of, whose pending state the freeze
+        /// sealed, and when it is staged for one it has none of, since a frozen context creates no layer.
+        /// </summary>
+        [Fact]
+        public void AFrozenChildRecordsNoRemovalAndRefusesIt()
+        {
+            var store = new Store(ParallelHeuristics.Serial);
+            var f = store.AddTable(MaxFunction(1), name: "f");
+            var g = store.AddTable(MaxFunction(1), name: "g");
+            var root = store.Root;
+            var a = root.NewId();
+            root.Freeze();
+
+            // Writing f makes the child's layer of f; an execution state and a buffer of f are made before it freezes.
+            var child = root.CreateChild();
+            Insert(child, f, a, 1, 0);
+            var stale = child.Database.CreateExecutionState();
+            var buffer = child.Database.NewBuffer(f);
+            child.Freeze();
+
+            // With a layer of the table, the removal is staged and recorded nowhere, and its publication is refused.
+            stale.StageRemove(f, [a]);
+            Assert.False(child.Tables!.TryGetLayer(f)!.HasRetractions);
+            Assert.Equal("The context is frozen.", Assert.Throws<InvalidOperationException>(() => stale.Flush()).Message);
+
+            buffer.StageRemove([a]);
+            Assert.False(child.Tables.TryGetLayer(f)!.HasRetractions);
+            Assert.Equal("The context is frozen.", Assert.Throws<InvalidOperationException>(() => buffer.Flush()).Message);
+
+            // Without one, the layer cannot be created, so the removal is refused when it is staged.
+            Assert.Equal("A frozen context cannot be written.", Assert.Throws<InvalidOperationException>(() => stale.StageRemove(g, [a])).Message);
+            Assert.Null(child.Tables.TryGetLayer(g));
         }
 
     }

@@ -119,14 +119,19 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The storage parts are reported too: the bridge composes the storage checker (here its frozen-prefix item).
+        /// The storage parts are reported too: the bridge composes the storage checker (here its frozen-prefix item),
+        /// and none of the bridge's own parts reports the storage violation.
         /// </summary>
         [Fact]
         public void StorageViolationsAreReported()
         {
+            // The storage checker samples a fixed number of ids spread over the minted ones, so with only two minted
+            // each is sampled, and the corruption below reported, many times over; eight keep its report under its cap
+            // on reported violations, which would otherwise drop whatever a bridge part reports after it.
             var g = new ContextGraph();
-            var a = g.Root.FreshId();
-            var b = g.Root.FreshId();
+            var ids = Enumerable.Range(0, 8).Select(_ => g.Root.FreshId()).ToArray();
+            var a = ids[0];
+            var b = ids[1];
             g.Root.Freeze();
             using var child = g.Root.CreateChild();
             child.StageUnion(a, b);
@@ -143,7 +148,7 @@ namespace Eggnog.Relations.Tests
             {
                 var error = Assert.Throws<ContextInvariantException>(() => child.CheckInvariants());
                 Assert.Contains(error.Violations, v => v.StartsWith("frozen prefix:"));
-                Assert.Equal(0, error.Violations.Count(v => v.StartsWith("C")));
+                Assert.All(error.Violations, v => Assert.StartsWith("frozen prefix:", v));
             }
             finally
             {

@@ -70,8 +70,10 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Marks the context's layer of <paramref name="table"/> as retracted, creating the layer if needed. A
-        /// context-private table records nothing, the union-find has no layer, and a frozen context is never written:
-        /// a removal a stale state stages there is refused when it is published.
+        /// context-private table records nothing, the union-find has no layer, and a frozen context is never written: a
+        /// removal a stale state stages there is refused when it is staged if the context has no layer of the table
+        /// (the layer cannot be created, <see cref="ContextTables.GetOrCreateLayer"/>), and otherwise when it is
+        /// published (the layer's pending state is sealed).
         /// </summary>
         [MethodImpl(MethodImplOptions.NoInlining)]
         void Record(TableId table)

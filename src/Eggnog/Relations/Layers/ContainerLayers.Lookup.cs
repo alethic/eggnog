@@ -66,13 +66,18 @@ namespace Eggnog.Relations
         /// <summary>
         /// Gets whether a container of the type <paramref name="root"/> holds has id <paramref name="id"/> in the view of
         /// this context, as <see cref="TryGetContainer{TContainer}"/> finds one, type-erased: the nearest level whose
-        /// layer of the type owns the id answers, else the root. O(depth) lock-free tests and one probe.
+        /// layer of the type owns the id answers, else the root. Asked of a context's parent only, by the context's
+        /// container pass and checker, so every level it reads is frozen and read without locks; the root under its
+        /// shard lock. O(depth) lock-free tests and one probe.
         /// </summary>
         bool ContainsId(ContainerEnvBase root, uint id)
         {
             for (var level = this; level is not null; level = level.parent)
+            {
+                Debug.Assert(level.frozen, "an ancestor of a context is frozen");
                 if (level.LayerAt(root.TypeId) is { } layer && level.Owns(layer, id))
-                    return layer.ContainsId(id, level.frozen);
+                    return layer.ContainsId(id);
+            }
 
             return root.ContainsId(id);
         }

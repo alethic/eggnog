@@ -108,13 +108,14 @@ namespace Eggnog.Relations
         /// (egglog-bridge/src/lib.rs:666-681).
         /// </para>
         /// <para>
-        /// The loop ends by sealing the child's hidden sets and dropping the cached views its passes made stale
-        /// (<see cref="EndPasses"/>). An exception escaping a child's pass faults it; a clock that has run out, which a
-        /// pass finds before its work (<see cref="BeginEpoch"/>), does not. When the clock runs out before a later
-        /// pass, the loop's end runs first, so what the passes before it did is sealed and visible, and the next
-        /// rebuild that has an epoch goes on from there: the context is clean if those passes left nothing to do, and
-        /// otherwise stays unclean. DEBUG builds check the context's invariants at the end, and after a clock that ran
-        /// out if the context is clean (<see cref="CheckInvariants"/>).
+        /// A child's pass ends with a merge, and every merge's epilogue seals the hidden sets that gained a hide since
+        /// the last seal and drops the cached views whose structure changed (<see cref="ContextTables.AfterMerge"/>).
+        /// An exception escaping a child's pass faults it; a clock that has run out, which a pass finds before its work
+        /// (<see cref="BeginEpoch"/>), does not. When the clock runs out before a later pass, what the passes before it
+        /// did stays, sealed and visible, and the next rebuild that has an epoch goes on from there: the context is
+        /// clean if those passes left nothing to do, and otherwise stays unclean. DEBUG builds check the context's
+        /// invariants at the end, and after a clock that ran out if the context is clean
+        /// (<see cref="CheckInvariants"/>).
         /// </para>
         /// </remarks>
         /// <returns>Whether any pass changed anything; <c>false</c> for a frozen or clean context.</returns>
@@ -146,8 +147,8 @@ namespace Eggnog.Relations
             {
                 // Each pass reads the clock before its work and outside the fault: a clock that has run out throws
                 // here, before the pass changes anything, so it leaves the context unfaulted. Each pass takes the
-                // journal from where the last one stopped (ContextTables.RebuildPass), so the passes that already ran
-                // are ended as the loop ends them, and a later rebuild goes on from there.
+                // journal from where the last one stopped (ContextTables.RebuildPass), so what the passes that
+                // already ran did stays, and a later rebuild goes on from there.
                 uint epoch;
                 try
                 {
@@ -155,7 +156,6 @@ namespace Eggnog.Relations
                 }
                 catch (OverflowException) when (first == false)
                 {
-                    EndPasses();
 #if DEBUG
                     if (IsClean)
                         CheckInvariants();
@@ -195,25 +195,11 @@ namespace Eggnog.Relations
             }
 
             journalMark = DisplacedCount;
-            EndPasses();
 
 #if DEBUG
             CheckInvariants();
 #endif
             return changed;
-        }
-
-        /// <summary>
-        /// Ends the passes of a <see cref="Rebuild"/> in a child: seals the hidden sets the passes grew and drops the
-        /// cached views the passes made stale. Nothing at the root. Domain thread only.
-        /// </summary>
-        void EndPasses()
-        {
-            if (tables is not { } t)
-                return;
-
-            t.SealHidden();
-            t.InvalidateViews(false);
         }
 
         /// <summary>

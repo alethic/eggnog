@@ -129,8 +129,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets whether nothing was notified since the last reset: a child context is clean only without pending
-        /// notifications, so a chain's clean test reads it at every level. One volatile read, no lock; a notify racing
-        /// the read may or may not be seen, as with <see cref="Reset()"/>.
+        /// notifications, so its clean test reads it (<see cref="Context.IsClean"/>). One volatile read, no lock; a
+        /// notify racing the read may or may not be seen, as with <see cref="Reset()"/>.
         /// </summary>
         public bool IsEmpty => Volatile.Read(ref count) == 0;
 

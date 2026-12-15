@@ -965,8 +965,8 @@ rebuilds:
 
 - host writes mint while they are planned, and a flush that runs out before its merge drops its staged host writes;
 - a run reads the clock before its iteration, and a rebuild before each pass; a rebuild that runs out after its first
-  pass first ends the passes that ran, as its loop ends (hidden sets sealed, views dropped), so the context is clean if
-  they left nothing to do, and a later rebuild goes on from the journal mark otherwise;
+  pass keeps what the passes that ran did (each pass's merge seals its hidden sets and drops the views it made stale),
+  so the context is clean if they left nothing to do, and a later rebuild goes on from the journal mark otherwise;
 - a rule search that runs out of ids discards everything it staged, in the layers it created and the ones it found;
 - a child's constructor reads the clock before it is published.
 

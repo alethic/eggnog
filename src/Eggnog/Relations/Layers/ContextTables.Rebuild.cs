@@ -254,7 +254,7 @@ namespace Eggnog.Relations
         /// <summary>
         /// Hides every row recorded by <see cref="StageCopy"/> since <see cref="PendingHides"/>, after their copies are
         /// staged and flushed: a hide is never applied before the row carrying its information is pending. The hides
-        /// are sealed by the merge of the same pass, or by <see cref="Context.Rebuild"/>'s epilogue.
+        /// are sealed by the epilogue of the merge that follows in the same pass (<see cref="AfterMerge"/>).
         /// </summary>
         /// <returns>Whether any row was hidden.</returns>
         bool ApplyHides()

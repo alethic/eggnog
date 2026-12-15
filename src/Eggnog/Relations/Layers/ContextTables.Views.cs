@@ -183,22 +183,20 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Gets whether <see cref="GetView"/> here would return the parent's view: none cached, and either the context
-        /// is frozen with no slot for the table or the table is shared and the context has no layer of it.
+        /// Gets whether <see cref="GetView"/> here would return the parent's view, asked of an ancestor, which is
+        /// frozen, by <see cref="ParentView"/>: none cached, and either no slot for the table (a frozen context's
+        /// arrays never grow) or the table is shared and the context has no layer of it.
         /// </summary>
         bool SharesParentView(TableId table)
         {
+            Debug.Assert(frozen, "an ancestor of a context is frozen");
             var cache = Volatile.Read(ref views);
             var index = table.Index;
-            if ((uint)index < (uint)cache.Length)
-            {
-                if (Volatile.Read(ref cache[index]) is not null)
-                    return false;
-            }
-            else if (frozen)
-            {
+            if ((uint)index >= (uint)cache.Length)
                 return true;
-            }
+
+            if (Volatile.Read(ref cache[index]) is not null)
+                return false;
 
             return schema[table] is { IsContextPrivate: false } && TryGetLayer(table) is null;
         }
@@ -237,14 +235,16 @@ namespace Eggnog.Relations
             layers[depth] = new LayerView(depth, own.Info, HiddenRows.None, frozen);
             var floor = ClearedFloor(table);
 
-            // Every ancestor is frozen: a frozen context folds its own hides into its views at its freeze, and a
-            // writable one reads the fold its parent made over the layers below and its own hides beside it.
+            // Every ancestor is frozen, and its layer is read as frozen: a frozen context folds its own hides into its
+            // views at its freeze, and a writable one reads the fold its parent made over the layers below and its own
+            // hides beside it.
             var frozenTop = frozen ? depth : depth - 1;
 
             // The own layer's hides while the context is writable; a frozen context folded them at its freeze.
             var ownHides = frozen == false && own.HasHidden ? own : null;
             for (var j = floor; j < depth; j++)
             {
+                Debug.Assert(chain[j].IsFrozen, "an ancestor of a context is frozen");
                 if (AncestorInfo(j, table) is not { } info)
                     continue;
 
@@ -254,7 +254,7 @@ namespace Eggnog.Relations
                     frozenPart = frozenTop == depth ? FoldAtFreeze(table, j, own, rowCount) : FrozenFold(frozenTop, table, j);
 
                 var livePart = ownHides?.HiddenOver(j) is { Count: > 0 } set ? set : null;
-                layers[j] = new LayerView(j, info, new HiddenRows(frozenPart, livePart), j == 0 ? schema.Store.Root.IsFrozen : chain[j].IsFrozen);
+                layers[j] = new LayerView(j, info, new HiddenRows(frozenPart, livePart), true);
             }
 
             return new TableView(table, s.Spec, layers);

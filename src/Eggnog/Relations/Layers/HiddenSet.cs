@@ -205,8 +205,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Builds the union of <paramref name="sets"/>, all sealed and over one generation of one layer, as a new
-        /// sealed set (the live sets of the non-frozen levels of a view, or a frozen fold). O(Σ n), or O(layer / 64)
-        /// for bitsets.
+        /// sealed set (the fold a freezing context stores for a layer: its parent's fold and its own hides). O(Σ n), or
+        /// O(layer / 64) for bitsets.
         /// </summary>
         /// <param name="sets">The sets; at least one.</param>
         /// <param name="layerRowCount">The layer's physical row count.</param>
