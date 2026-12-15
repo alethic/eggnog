@@ -16,19 +16,16 @@ namespace Eggnog.Relations
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The content is looked up through the view (<see cref="TryGetId{TContainer}"/>); on a miss the layer is made on
-        /// first use, and its own environment probes again under the content's shard lock, mints an id from the
-        /// context's id blocks and inserts (<see cref="ContainerEnv{TContainer}.GetOrInsertLocal"/>), recording the
-        /// entry in the context's container log while its descendants live. The context's rule tasks that race to
-        /// intern one content agree on one id. The ancestors never see the container, so disposing the context drops
-        /// it with its layers (<see cref="Release"/>); its id stays local to the context.
+        /// The content is looked up through the view (<see cref="TryGetId{TContainer}"/>); on a miss the layer is made
+        /// on first use, and its own environment probes again under the content's shard lock, mints an id from the
+        /// context's id blocks and inserts (<see cref="ContainerEnv{TContainer}.GetOrInsertLocal"/>). The context's
+        /// rule tasks that race to intern one content agree on one id. The ancestors never see the container, so
+        /// disposing the context drops it with its layers (<see cref="Release"/>); its id stays local to the context.
         /// </para>
         /// <para>
-        /// The ancestors hold still meanwhile: a frozen one never changes, and a writable one does not run while its
-        /// descendant does. When a writable ancestor later gains an equal content under another id, the context's
-        /// catch-up merges the two, the smaller id winning, as egglog's one hash-cons would have kept the first
-        /// (<see cref="SettleCollision{TContainer}"/>). Interning is immediate and never rolled back, as in egglog: a
-        /// container interned by a rule whose other writes fail stays.
+        /// The ancestors hold still meanwhile: they are frozen and never change, so none gains an equal content under
+        /// another id later. Interning is immediate and never rolled back, as in egglog: a container interned by a rule
+        /// whose other writes fail stays.
         /// </para>
         /// <para>
         /// Cost: the view's lookup by content, one probe per level with a non-empty layer of the type plus the root's;

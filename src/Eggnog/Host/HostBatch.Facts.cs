@@ -158,25 +158,16 @@ namespace Eggnog
         /// last one's rebuild; there its own write may be what conflicts instead. Its primitives run once, as egglog's
         /// command evaluates them: one over the tables or classes is planned after such a flush in the first place
         /// (<see cref="Needs(TermShape)"/>), and a pure one over values gives the plan again the result it gave the first
-        /// (<see cref="computed"/>). A flush the scope refuses, for a batch open under it, refuses the fact, which
-        /// writes nothing, before anything of it is kept.
+        /// (<see cref="computed"/>).
         /// </summary>
         /// <returns><c>false</c> when the fact is to be planned again.</returns>
         /// <exception cref="FactConflictException">A held write conflicted, or the fact's merges made rows conflict, and
         /// the fact stands.</exception>
         /// <exception cref="RuleEvaluationException">A held write's merge failed; or the flush of the facts before failed,
         /// as egglog's command whose merge panics, and the fact is not written.</exception>
-        /// <exception cref="InvalidOperationException">The fact's merges make rows conflict, and a scope under this one
-        /// has a <see cref="Scope.Write"/> batch open, which the flush would change; the fact is not written.</exception>
         bool EndFact()
         {
             PlanHeldEffects();
-            if (mergeConflicts is not null && scope.HasBatchBelow)
-            {
-                UndoFact(keepTerms: false);
-                throw BatchBelow();
-            }
-
             if (mergeConflicts is not null && mergedBeforeFact)
             {
                 UndoFact(keepTerms: false);
@@ -322,15 +313,8 @@ namespace Eggnog
             }
 
             // Its unions make rows meet with different values: the rebuild that keeps one of them follows at once, and the
-            // fact fails with its own failure. A scope with a batch open under it refuses the rebuild, and what the fact
-            // held goes, before the next fact starts.
+            // fact fails with its own failure.
             var conflicts = mergeConflicts is not null;
-            if (conflicts && scope.HasBatchBelow)
-            {
-                UndoFact(keepTerms: true);
-                return;
-            }
-
             mergeConflicts = null;
             MarkFact();
             SettleFact();

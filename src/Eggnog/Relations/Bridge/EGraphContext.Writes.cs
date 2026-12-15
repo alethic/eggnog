@@ -64,42 +64,19 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Gets whether this context may delete a row of a shared table, as its retraction guard decides (decision 1): it
-        /// has no live descendant, and no writable parent. Two volatile reads.
-        /// </summary>
-        public bool CanRetract => context.Gate.HasLiveDescendants == false && context.Parent is not { IsFrozen: false };
-
-        /// <summary>
-        /// Gets why this context may not delete a row of a shared table, as its retraction guard decides (decision 1):
-        /// it has live descendants, or its parent is writable; <c>null</c> when it may.
-        /// </summary>
-        public string? RetractionRefusal
-        {
-            get
-            {
-                if (context.Gate.HasLiveDescendants)
-                    return $"it has {context.Gate.LiveDescendants} live descendant context(s), which would not see the deletion";
-
-                if (context.Parent is { IsFrozen: false })
-                    return "its parent is writable, and a child deletes only under a frozen parent";
-
-                return null;
-            }
-        }
-
-        /// <summary>
         /// Stages the removal of the row of <paramref name="key"/> from <paramref name="function"/> for the next
         /// <see cref="FlushUpdates"/>: egglog's <c>stage_remove</c> of a top-level <c>delete</c>. A key with no row
-        /// removes nothing; the table's merge deletes before it inserts. The context's retraction guard decides here,
-        /// before anything is staged.
+        /// removes nothing; the table's merge deletes before it inserts. In a child the retraction is recorded here
+        /// (<see cref="RetractionGuard"/>), and a function whose merge is not a lattice merge is refused here, before
+        /// anything is staged.
         /// </summary>
         /// <param name="function">The function.</param>
         /// <param name="key">One value per key column.</param>
         /// <exception cref="ArgumentException">The function is not declared, or the key's width is not its key
         /// count.</exception>
-        /// <exception cref="InvalidOperationException">The context is frozen or faulted; the retraction guard refuses the
-        /// removal (<see cref="RetractionRefusal"/>); the domain is held by another thread; or the call comes from inside
-        /// a callback of the domain.</exception>
+        /// <exception cref="InvalidOperationException">The context is frozen or faulted; in a child, the function's
+        /// merge is not a lattice merge, which only the root may write; the domain is held by another thread; or the
+        /// call comes from inside a callback of the domain.</exception>
         public void StageRemove(FunctionId function, ReadOnlySpan<Value> key)
         {
             ThrowIfUnwritable();
@@ -209,19 +186,17 @@ namespace Eggnog.Relations
         /// </summary>
         /// <remarks>
         /// <para>
-        /// A parent that is not frozen is brought up to date first, and the context catches up with it (<see
-        /// cref="Context.PrepareForWrite"/>) before anything is staged. Then the staged rows and unions are replayed
-        /// into one state stamped with the flush's epoch <c>T</c> (rows subsumed as staged; the id cells of rows staged
-        /// through this API canonicalized here), merged at <c>T</c>, and the clock advances; a flush that grew the
-        /// union-find rebuilds. A failure the merge or the rebuild recorded is taken and thrown as <see
-        /// cref="PanicException"/> (the e-graph's egglog-compatible <see cref="EGraph.FlushUpdates"/> leaves it to the
-        /// next run instead).
+        /// The staged rows and unions are replayed into one state stamped with the flush's epoch <c>T</c> (rows
+        /// subsumed as staged; the id cells of rows staged through this API canonicalized here), merged at <c>T</c>,
+        /// and the clock advances; a flush that grew the union-find rebuilds. A failure the merge or the rebuild
+        /// recorded is taken and thrown as <see cref="PanicException"/> (the e-graph's egglog-compatible
+        /// <see cref="EGraph.FlushUpdates"/> leaves it to the next run instead).
         /// </para>
         /// <para>
         /// An exception escaping a child's flush faults it, except a clock that has run out, which faults no context.
-        /// When it runs out before the merge (in the parent's rebuild, the catch-up or the flush's own epoch), the
-        /// staged host writes are dropped, so nothing is merged and nothing is left staged. When it runs out in the
-        /// rebuild after the merge, the merge stays and the rebuild stops between two passes (<see cref="Context.Rebuild"/>).
+        /// When it runs out before the merge (at the flush's own epoch), the staged host writes are dropped, so nothing
+        /// is merged and nothing is left staged. When it runs out in the rebuild after the merge, the merge stays and
+        /// the rebuild stops between two passes (<see cref="Context.Rebuild"/>).
         /// </para>
         /// </remarks>
         /// <returns>Whether the merge changed the context; changes made by the rebuild are not reported.</returns>
@@ -330,8 +305,8 @@ namespace Eggnog.Relations
         /// Removes every row of <paramref name="function"/> from the context's view (<see cref="Context.ClearTable"/>),
         /// and every row of it staged here and not flushed: egglog's <c>clear_table</c> at the root (lib.rs:409-424,
         /// which drops what in-flight buffers staged for the table); in a child, the child's layer is cleared and the
-        /// ancestors' rows of the function disappear from its views. Refused while the context has live descendants,
-        /// and in a child whose parent is not frozen; a refused clear drops nothing.
+        /// ancestors' rows of the function disappear from its views. Refused in a child for a function whose merge is
+        /// not a lattice merge; a refused clear drops nothing.
         /// </summary>
         /// <remarks>Rows staged for other functions, and staged unions, are kept for the next flush. O(the clear) plus
         /// O(staged cells).</remarks>
@@ -394,12 +369,6 @@ namespace Eggnog.Relations
             uint timestamp;
             try
             {
-                if (parent is { IsFrozen: false } p)
-                    p.EnsureClean();
-
-                // Catch up before anything is staged: replayed rows are stamped after every ancestor change they could
-                // collide with, and canonicalized against the current union-find.
-                context.PrepareForWrite();
                 timestamp = context.BeginEpoch();
             }
             catch (OverflowException) when (owner.Store.ClockExhausted)
@@ -488,9 +457,9 @@ namespace Eggnog.Relations
         /// accepted, then the root flushes (<see cref="FlushCore"/>, which leaves a recorded failure to the next run).
         /// </summary>
         /// <remarks>
-        /// Bypasses <see cref="HostWrites"/>: rows replayed as given need no catch-up at the root, so keeping them
-        /// bridge-side would only retain a copy of the batch, and the root pays nothing per staged insert. If a row is
-        /// malformed nothing of the batch is published.
+        /// Bypasses <see cref="HostWrites"/>: the rows are stamped and staged as given and flushed in the same call, so
+        /// keeping them bridge-side would only retain a copy of the batch, and the root pays nothing per staged insert.
+        /// If a row is malformed nothing of the batch is published.
         /// <para>
         /// Writes land in the order the host issued them: rows and unions the root staged earlier through the context
         /// API (<see cref="StageRow(FunctionId, ReadOnlySpan{Value})"/>, <see cref="StageTerm"/>, <see

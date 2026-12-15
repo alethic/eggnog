@@ -9,9 +9,8 @@ namespace Eggnog.Relations
 
     /// <summary>
     /// Admits one thread at a time, re-entrantly, and refuses a second thread instead of waiting: the "thread domain"
-    /// of colored contexts. A context that is not frozen shares one guard with every descendant created under it, so
-    /// the whole non-frozen chain behaves as a single thread; each child of a frozen context gets a guard of its own,
-    /// which is what lets siblings under a frozen parent run concurrently.
+    /// of colored contexts. Every context gets a guard of its own when it is created; only a frozen context has
+    /// children, so siblings under a frozen parent run concurrently.
     /// </summary>
     /// <remarks>
     /// <para>

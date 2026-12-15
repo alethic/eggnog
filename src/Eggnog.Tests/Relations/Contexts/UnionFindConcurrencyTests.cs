@@ -129,7 +129,6 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(parents, displaced.UnionFind.Parents.ToArray());
             Assert.Equal(rows, displaced.Children.ToArray());
             Assert.Equal(stamps, displaced.Timestamps.ToArray());
-            Assert.Equal(0, root.Gate.LiveDescendants);
             Assert.Equal(0, root.ChildCount);
             Assert.True(root.IsFrozen);
             root.CheckInvariants();

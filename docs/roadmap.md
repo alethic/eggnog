@@ -133,9 +133,9 @@ of them fall on the same side of the gate; otherwise it is inconclusive, up to f
 - **Per-child cost.** Bytes per child are flat as the root grows from 20,000 to 2,000,000 rows (about 96 KB for 100
   unions and a rebuild, 145 KB with a flush and a rule run); time per child must stay flat within 1.5x, or children cost
   more on large graphs.
-- **Memory per structure.** Per-child bytes split by structure (layer tables, hidden sets, overlay, cursors, watermarks,
-  indexes) from a `dotnet-gcdump` snapshot of 1,000 live children, whose total must agree with `--context-footprint`
-  within 5%. It needs no idle machine.
+- **Memory per structure.** Per-child bytes split by structure (layer tables, hidden sets, overlay, watermarks, indexes)
+  from a `dotnet-gcdump` snapshot of 1,000 live children, whose total must agree with `--context-footprint` within 5%.
+  It needs no idle machine.
 - **Library paths.** `QueryScopeBenchmarks` and `LibraryRunOverheadBenchmarks` check their results and wait for the
   campaign's times. `PredicateQueryBenchmarks` and `PredicateHostQueryBenchmarks`, the latency of queries on frozen
   scopes over the benchmarks' copy of the predicate fixture, check their results and wait for a first timing on an idle
@@ -146,8 +146,8 @@ of them fall on the same side of the gate; otherwise it is inconclusive, up to f
 ## Library work
 
 - **Scopes managed by the garbage collector.** A child scope that is never disposed is never collected: it keeps 3-30
-  KB, its ancestors' live-descendant counts and its local rules. An internal core per scope with a private sentinel
-  makes `Dispose` optional ([decisions](engine/decisions.md), row 18).
+  KB, its place in its parent's list of children and its local rules. An internal core per scope with a private
+  sentinel makes `Dispose` optional ([decisions](engine/decisions.md), row 18).
 - **The scope core's gate.** The scope core lands if the full suite passes on both frameworks in Release, tiered
   compilation on and off, with a collection forced at every run observer and `CreateChild`; no sentinel finalizer runs
   for a disposed scope, a bare child costs at most 5% more, and a dropped one retains at most 64 B.

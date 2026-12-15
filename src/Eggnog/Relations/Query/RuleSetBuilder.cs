@@ -185,11 +185,10 @@ namespace Eggnog.Relations
         /// The rule set pins the views of every table its rules' atoms and lookups read
         /// (<see cref="ContextView.Snapshot(ReadOnlySpan{RulePlan}, DenseIdMap{ActionId, ActionInfo}, TableId?)"/>),
         /// and records the view's generation and stamp as they were when its first header was evaluated, so the run's
-        /// headers and trie roots read the same views. A merge between the first header and the run, in the context or an
-        /// ancestor, moves one of them, and a child's run then refuses the rule set (<see cref="Database.RunRuleSet"/>):
-        /// its header subsets name rows of the views as they were when the headers were evaluated, which the run's
-        /// snapshot does not show. With neither moved, the snapshot holds the cached view instances header evaluation
-        /// read.
+        /// headers and trie roots read the same views. A merge in the context between the first header and the run
+        /// moves one of them, and a child's run then refuses the rule set (<see cref="Database.RunRuleSet"/>): its
+        /// header subsets name rows of the views as they were when the headers were evaluated, which the run's snapshot
+        /// does not show. With neither moved, the snapshot holds the cached view instances header evaluation read.
         /// </para>
         /// <para>
         /// At a root the views are its single-layer views, shared by every rule set, so building allocates no snapshot.

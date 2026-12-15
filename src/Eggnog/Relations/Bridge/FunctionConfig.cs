@@ -42,9 +42,9 @@ namespace Eggnog.Relations
         public bool CanSubsume { get; init; }
 
         /// <summary>
-        /// Gets whether the table is private to each context: descendants never read it, so it is not layered, never
-        /// gated and may be retracted freely (<see cref="Store.AddTable"/>). egglog's design keeps scheduler bookkeeping
-        /// so; egglog itself has no contexts.
+        /// Gets whether the table is private to each context: descendants never read it, so it is not layered, and the
+        /// retraction guard records nothing of it (<see cref="Store.AddTable"/>). egglog's design keeps scheduler
+        /// bookkeeping so; egglog itself has no contexts.
         /// </summary>
         public bool ContextPrivate { get; init; }
 

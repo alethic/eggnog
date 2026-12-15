@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Threading;
 
 namespace Eggnog
@@ -44,10 +43,8 @@ namespace Eggnog
         Exception? engineFailure;
         int disposed;
         int calls;
-        long upkeepStamps;
         HostBatch? openBatch;
-        int batchesBelow;
-        volatile ScopeGuard guard;
+        readonly ScopeGuard guard;
 
         /// <summary>
         /// Initializes the root scope of <paramref name="graph"/>.
@@ -160,9 +157,8 @@ namespace Eggnog
         /// Disposes the scope: never throws. It refuses new calls on the scope at once. The class values it returned stay
         /// usable in its calls already in progress and in its live descendants; outside its subtree they are refused as
         /// disposed. Its local rules and engine state are released once it has no live children (transient query
-        /// children included) and no call is in progress in it or, on another thread, in its thread domain; whichever thread
-        /// removes the last obstacle releases it. A second call does nothing; on the root it does nothing, because the root
-        /// lives as long as the graph.
+        /// children included) and no call of it is in progress; whichever thread removes the last obstacle releases it.
+        /// A second call does nothing; on the root it does nothing, because the root lives as long as the graph.
         /// </summary>
         /// <remarks>
         /// What the scope drew from the graph stays with the graph: the values it interned (its constants, and the
@@ -212,10 +208,8 @@ namespace Eggnog
         internal ScopeRuntime Runtime { get; }
 
         /// <summary>
-        /// Gets the guard of the scope's thread domain. Reassigned only when the scope's nearest writable ancestor
-        /// freezes, on that domain's thread, while it holds the guard and no other call of the domain is in progress (see
-        /// <see cref="Freeze"/>); so the guard of a scope a call has entered never changes until the call leaves it. Enter it
-        /// through <see cref="EnterGuard"/>, which re-reads it once entered.
+        /// Gets the guard of the scope's thread domain: its own, fixed at creation, since every scope is a thread
+        /// domain of its own. Enter it through <see cref="EnterGuard"/>.
         /// </summary>
         internal ScopeGuard Guard => guard;
 
@@ -250,33 +244,6 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Brings a scope whose parent is writable up to date, for the entry points that enter without a catch-up
-        /// (<see cref="DefineRule"/>, <see cref="DefineBiRewrite{TSort}"/>, <see cref="Freeze"/>, and the queries of an
-        /// <see cref="Extractor"/> of a writable scope), so that they report a failure of the catch-up as a read does.
-        /// The root, and a scope whose parent is frozen, are not caught up here: <see cref="DefineRule"/>,
-        /// <see cref="DefineBiRewrite{TSort}"/> and an extractor's queries leave the catch-up a child of a frozen scope
-        /// owes for what its ancestors wrote before they froze, and its failure, to the child's next read, write, run,
-        /// <see cref="CreateChild"/> or <see cref="Freeze"/>. Called on the domain's thread, with its guard held.
-        /// </summary>
-        /// <exception cref="RuleEvaluationException">A lattice merge the catch-up ran threw, in this scope or a writable
-        /// ancestor, or a failure the catch-up's flush recorded; the scope is faulted.</exception>
-        internal void CatchUpUnderWritableParent()
-        {
-            if (Parent is not { IsFrozen: false })
-                return;
-
-            Runtime.TakeFailure();
-            try
-            {
-                CatchUp();
-            }
-            catch (Relations.PanicException panic)
-            {
-                throw FaultWith(panic);
-            }
-        }
-
-        /// <summary>
         /// Throws when the scope may not be written or run: inside a run observer, or frozen.
         /// </summary>
         /// <exception cref="InvalidOperationException">The scope may not be written.</exception>
@@ -290,143 +257,38 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Brings the scope up to date at the entry of a call, leaving the catch-up out of <see cref="Version"/>. Each
-        /// writable ancestor is brought up to date first, outermost first, and its catch-up is left out of its own
-        /// <see cref="Version"/>; then this scope's staged writes are flushed (there are none between calls: every
-        /// batch flushes before it returns) and its layer is rebuilt against its ancestors. The root is only made
-        /// clean, and nothing is left out of its <see cref="Version"/>. Called on the domain's thread, with its guard
-        /// held. Cost: two reads of the change stamp and one volatile read of the recorded failure per writable scope
-        /// from here up to the first frozen one or the root, beyond the engine's own catch-up, which this call makes in
-        /// the order the engine would.
+        /// Brings the scope up to date at the entry of a call: its staged writes are flushed (there are none between
+        /// calls: every batch flushes before it returns) and its layer is rebuilt against its frozen ancestors; the
+        /// root is only made clean. Called on the domain's thread, with its guard held. Cost: one volatile read of the
+        /// recorded failure in a child, beyond the engine's own catch-up.
         /// </summary>
         /// <exception cref="Relations.PanicException">The flush of host writes recorded a failure.</exception>
-        /// <exception cref="RuleEvaluationException">A merge of a scope's catch-up recorded a failure: a lattice delegate that
-        /// threw while the rebuild merged an ancestor's rows into that scope's layer, which the engine records and does not
-        /// throw. The scope whose catch-up failed and this scope are faulted with it; the walk stops there.</exception>
-        internal void CatchUp() => CatchUpCore(this);
-
-        /// <summary>
-        /// Brings the scope up to date as <see cref="CatchUp"/> describes.
-        /// </summary>
-        /// <param name="called">The scope the call was made on: this scope or a descendant in its thread domain.</param>
-        /// <exception cref="RuleEvaluationException">A merge of this scope's catch-up, or of an ancestor's, recorded a
-        /// failure; the scope where it happened and <paramref name="called"/> are faulted.</exception>
-        void CatchUpCore(Scope called)
-        {
-            // The writable scopes from here up, caught up root first in a loop rather than by a recursion through the
-            // parent, so a chain of any depth needs no more stack than one level.
-            var count = 1;
-            for (var up = Parent; up is { IsFrozen: false }; up = up.Parent)
-                count++;
-
-            if (count == 1)
-            {
-                CatchUpLevel(called);
-                return;
-            }
-
-            var chain = ArrayPool<Scope>.Shared.Rent(count);
-            try
-            {
-                var at = this;
-                for (var i = count - 1; i >= 0; i--, at = at.Parent!)
-                    chain[i] = at;
-
-                for (var i = 0; i < count; i++)
-                    chain[i].CatchUpLevel(called);
-            }
-            finally
-            {
-                Array.Clear(chain, 0, count);
-                ArrayPool<Scope>.Shared.Return(chain);
-            }
-        }
-
-        /// <summary>
-        /// Brings this scope alone up to date, its writable ancestors being up to date: one step of
-        /// <see cref="CatchUpCore"/>'s walk.
-        /// </summary>
-        /// <param name="called">The scope the call was made on.</param>
-        /// <exception cref="RuleEvaluationException">A merge of this scope's catch-up recorded a failure; the scope and
-        /// <paramref name="called"/> are faulted.</exception>
-        void CatchUpLevel(Scope called)
+        /// <exception cref="RuleEvaluationException">A merge of the scope's catch-up recorded a failure: a lattice
+        /// delegate that threw while the rebuild merged into the scope's layer, which the engine records and does not
+        /// throw. The scope is faulted with it.</exception>
+        internal void CatchUp()
         {
             // The root is behind its own writes only after a rebuild that ran out of epochs before it finished: every
             // other flush there rebuilds to the end and takes what its merges recorded. Its catch-up is then that
             // rebuild, which throws OverflowException, since the epochs never come back: it records nothing and is not
             // checked.
-            if (IsRoot)
-            {
-                Engine.EnsureClean();
-                return;
-            }
+            Engine.EnsureClean();
 
-            // The walk has just brought every writable ancestor up to date, root first, so only this level is left.
-            var before = Engine.Version;
-            Engine.EnsureCleanBelowCurrentAncestors();
-            var moved = Engine.Version - before;
-            if (moved != 0)
-                Interlocked.Add(ref upkeepStamps, moved);
-
-            // The rebuild records a lattice merge that throws and goes on: the layer kept the old value, so the
-            // failure is taken here, at the call that ran the merge, rather than left for the scope's next write.
-            if (Engine.TryTakeRecordedFailure(out var message))
-                throw FaultCatchUp(message, called);
+            // The rebuild records a lattice merge that throws and goes on: the layer kept the old value, so the failure
+            // is taken here, at the call that ran the merge, rather than left for the scope's next write.
+            if (IsRoot == false && Engine.TryTakeRecordedFailure(out var message))
+                throw FaultWith(new Relations.PanicException(message));
         }
 
         /// <summary>
-        /// Turns a failure this scope's catch-up recorded into a <see cref="RuleEvaluationException"/>, with the runtime's
-        /// record of it when there is one, and faults this scope and <paramref name="called"/> with it.
-        /// </summary>
-        /// <param name="message">The engine's failure message.</param>
-        /// <param name="called">The scope the call was made on.</param>
-        /// <returns>The exception, to throw.</returns>
-        RuleEvaluationException FaultCatchUp(string message, Scope called)
-        {
-            var exception = FaultWith(new Relations.PanicException(message));
-            if (ReferenceEquals(called, this) == false)
-                called.Fault(exception);
-
-            return exception;
-        }
-
-        /// <summary>
-        /// Gets whether a scope under this one has a <see cref="Write"/> batch open, whose plan a write here would change.
-        /// </summary>
-        internal bool HasBatchBelow => batchesBelow > 0;
-
-        /// <summary>
-        /// Counts a <see cref="Write"/> batch opened (<paramref name="delta"/> 1) or ended (-1) on this scope in each of its
-        /// writable ancestors, which share its thread domain and refuse writes and runs while their count is positive.
-        /// Called on the domain's thread, with its guard held. Cost: one increment per writable ancestor; none at the
-        /// root.
-        /// </summary>
-        /// <param name="delta">1 when the batch opens, -1 when it ends.</param>
-        void CountOpenBatch(int delta)
-        {
-            for (var up = Parent; up is { IsFrozen: false }; up = up.Parent)
-                up.batchesBelow += delta;
-        }
-
-        /// <summary>
-        /// Enters the guard of the scope's thread domain and returns it. The guard is read again once entered: a freeze
-        /// of the nearest writable ancestor may have given this scope a new one between the read and the entry (see
-        /// <see cref="Freeze"/>), and the entry then moves to the new guard, so that every call holds its scope's
-        /// current guard. One compare-and-swap, and one read of the field.
+        /// Enters the guard of the scope's thread domain and returns it. One compare-and-swap.
         /// </summary>
         /// <returns>The guard entered; the caller leaves it with <see cref="ScopeGuard.Exit"/>.</returns>
         /// <exception cref="InvalidOperationException">Another thread is using the domain.</exception>
         internal ScopeGuard EnterGuard()
         {
-            while (true)
-            {
-                var entered = guard;
-                entered.Enter(this);
-                if (ReferenceEquals(entered, guard))
-                    return entered;
-
-                entered.Exit();
-            }
+            guard.Enter(this);
+            return guard;
         }
 
         /// <summary>
@@ -546,8 +408,8 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Enters the scope for a write or a run: as <see cref="Enter"/>, and the scope must be writable and no descendant of
-        /// it may have a <see cref="Write"/> batch open. The caller ends it with <see cref="Exit"/>(<c>true</c>).
+        /// Enters the scope for a write or a run: as <see cref="Enter"/>, and the scope must be writable. The caller
+        /// ends it with <see cref="Exit"/>(<c>true</c>).
         /// </summary>
         /// <exception cref="InvalidOperationException">The scope may not be written or run now.</exception>
         internal void EnterWrite()
@@ -564,12 +426,6 @@ namespace Eggnog
             try
             {
                 ThrowIfNotWritable();
-
-                // An open batch's plan was checked against this scope as it stands: a write or a run here would
-                // change what the batch read, so it waits until the batch ends. One read of a field.
-                if (batchesBelow > 0)
-                    throw new InvalidOperationException($"Scope '{Path}' cannot be written or run while a scope under it has a Write batch open; write it before or after the batch.");
-
                 CatchUp();
             }
             catch

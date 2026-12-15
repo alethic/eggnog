@@ -243,26 +243,23 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Leaves out of an iteration the rules that may not run in <paramref name="scope"/>: one that deletes where
-        /// the scope may not delete (it has live descendants, or a writable parent), and one that writes a function
-        /// whose merge is not a lattice below the root. <c>Run</c> refuses such a rule before any work when the
-        /// schedule reaches it at the start; one defined on another thread during the run cannot be refused then, and
-        /// failing the run half-way would leave its earlier iterations' writes behind and lose its report, so it takes
-        /// part only in the iterations where it may run. Returns <paramref name="rules"/> itself, allocation-free, when
-        /// every rule may run.
+        /// Leaves out of an iteration the rules that may not run in <paramref name="scope"/>: one that writes a
+        /// function whose merge is not a lattice below the root. <c>Run</c> refuses such a rule before any work when
+        /// the schedule reaches it at the start; one defined on another thread during the run cannot be refused then,
+        /// and failing the run half-way would leave its earlier iterations' writes behind and lose its report, so it
+        /// takes part only in the iterations where it may run. Returns <paramref name="rules"/> itself,
+        /// allocation-free, when every rule may run.
         /// </summary>
         /// <param name="scope">The scope the iteration runs in.</param>
         /// <param name="rules">The iteration's rules.</param>
         /// <returns>The rules that may run in <paramref name="scope"/>.</returns>
         static IReadOnlyList<CompiledRule> Permitted(Scope scope, IReadOnlyList<CompiledRule> rules)
         {
-            bool? canDelete = null;
             List<CompiledRule>? kept = null;
             for (var i = 0; i < rules.Count; i++)
             {
                 var program = rules[i].Program;
-                var refused = (program.RootOnlyWrite is not null && scope.IsRoot == false)
-                    || (program.Deletes.Length > 0 && (canDelete ??= scope.Engine.CanDelete) == false);
+                var refused = program.RootOnlyWrite is not null && scope.IsRoot == false;
                 if (refused)
                 {
                     if (kept is null)

@@ -7,9 +7,9 @@ namespace Eggnog.Relations
     {
 
         /// <summary>
-        /// Runs <paramref name="action"/> as one write batch of this context: inside the context's domain, after
-        /// catching up with the parent, with a fresh execution state stamped with a captured epoch; then flushes the
-        /// state, records its failure, merges, and ends the epoch.
+        /// Runs <paramref name="action"/> as one write batch of this context: inside the context's domain, with a fresh
+        /// execution state stamped with a captured epoch; then flushes the state, records its failure, merges, and ends
+        /// the epoch.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -25,8 +25,8 @@ namespace Eggnog.Relations
         /// but a write to a context of the same domain (a nested <c>Write</c> or <see cref="Union"/>) and a rebuild
         /// that would run a pass are refused with <see cref="InvalidOperationException"/> before they change anything,
         /// as are <see cref="CreateChild"/>, <see cref="Freeze"/> and <see cref="Dispose"/>. Such a nested operation
-        /// would run an epoch of its own inside the batch's, or change the parent the batch caught up with, and the
-        /// batch's own merge would then fail its order check or run against a stale parent.
+        /// would run an epoch of its own inside the batch's, or freeze or dispose the context the batch writes, and the
+        /// batch's own merge would then fail.
         /// </para>
         /// <para>
         /// In a child the rows merge into the child's layers: each incoming row's id cells are canonicalized in the
@@ -67,7 +67,6 @@ namespace Eggnog.Relations
             using var scope = current.Enter();
             ThrowIfNotWritable();
             ThrowIfInCallback(current, nameof(Write));
-            PrepareForWrite();
             var epoch = BeginEpoch();
             try
             {
@@ -103,42 +102,20 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Brings the context up to date before anything is staged in it: rebuilds a parent that is not frozen, then,
-        /// in a child that is behind its parent's union-find, or some ancestor of which changed since it last caught up
-        /// (<see cref="ContextTables.NeedsCatchUp"/>, which includes an eq-sort container in an ancestor's container log
-        /// that the pre-loop scan of the child's rebuild has not read), rebuilds the child, which catches up first. The
-        /// child's own pending rebuild work (unions merged since its last rebuild, and the ancestor containers its scan
-        /// kept for the catch-up) is left for <see cref="Rebuild"/>. Nothing at the root.
-        /// </summary>
-        internal void PrepareForWrite()
-        {
-            if (parent is null)
-                return;
-
-            if (parent.IsFrozen == false)
-                parent.Rebuild();
-
-            if (IsUnionFindCurrent == false || tables!.NeedsCatchUp)
-                Rebuild();
-        }
-
-        /// <summary>
         /// Removes every row of <paramref name="table"/> from this context's view. At the root, egglog's
         /// <c>clear_table</c> (<see cref="Relations.Database.ClearTable"/>); in a child, the child's layer is cleared
         /// and every ancestor layer of a shared table disappears from its views
         /// (<see cref="ContextTables.ClearTable"/>).
         /// </summary>
         /// <remarks>
-        /// The retraction guard refuses the clear of a shared table while the context has live descendants, and in a
-        /// child whose parent is not frozen; a refusal changes nothing and does not fault the child. Runs inside the
-        /// context's domain, after catching up with the parent.
+        /// A refusal changes nothing and does not fault the child. Runs inside the context's domain.
         /// </remarks>
         /// <param name="table">The table.</param>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The context is frozen or faulted; the clear is refused (by the
-        /// retraction guard, or because the table's merge is not a lattice merge, which only the root may write); the
-        /// domain is held by another thread; or the call comes from inside a write batch's action or another callback
-        /// of the same domain (<see cref="ThreadAffinityGuard.InCallback"/>).</exception>
+        /// <exception cref="InvalidOperationException">The context is frozen or faulted; the clear is refused because
+        /// the table's merge is not a lattice merge, which only the root may write; the domain is held by another
+        /// thread; or the call comes from inside a write batch's action or another callback of the same domain
+        /// (<see cref="ThreadAffinityGuard.InCallback"/>).</exception>
         public void ClearTable(TableId table)
         {
             ThrowIfNotWritable();
@@ -155,10 +132,8 @@ namespace Eggnog.Relations
             if (table == store.UnionFindTable)
                 throw new InvalidOperationException($"The union-find ({Store.UnionFindName}) of a child context cannot be cleared: its displacements are never retracted.");
 
-            PrepareForWrite();
-
-            // The checks of ContextTables.ClearTable run before it changes anything; a failure after them faults.
-            t.Guard.CheckClear(table);
+            // The layer refuses a table whose merge is not a lattice merge before anything changes; a failure after it
+            // faults.
             t.GetOrCreateLayer(table);
 
             try

@@ -26,8 +26,8 @@ namespace Eggnog.Relations
         /// its notification list; counters and external functions come from the view.
         /// </summary>
         /// <remarks>
-        /// In a store the state also takes the child context's layering, through which it reads committed tables, and
-        /// the database's retraction guard (<see cref="Database.GuardForNewState"/>), which its removals go through.
+        /// In a child context the state also takes the context's layering, through which it reads committed tables, and
+        /// the database's retraction guard (<see cref="Database.RetractionGuard"/>), which records its removals.
         /// </remarks>
         /// <param name="view">The database view.</param>
         /// <param name="timestamp">The timestamp of the batch this state executes.</param>
@@ -37,7 +37,7 @@ namespace Eggnog.Relations
             this.view = view;
             viewResolved = true;
             layers = view.Owner.Layers;
-            guard = view.Owner.GuardForNewState();
+            guard = view.Owner.RetractionGuard;
         }
 
         /// <summary>

@@ -412,7 +412,6 @@ namespace Eggnog
                 var batch = new HostBatch(this);
                 var writer = new ScopeWriter(this, batch);
                 openBatch = batch;
-                CountOpenBatch(1);
                 ExceptionDispatchInfo? failure = null;
                 try
                 {
@@ -424,7 +423,6 @@ namespace Eggnog
                 }
                 finally
                 {
-                    CountOpenBatch(-1);
                     openBatch = null;
                     writer.Close();
                 }
@@ -442,10 +440,8 @@ namespace Eggnog
                 if (failure is not null && IsFaulted)
                     failure.Throw();
 
-                // The callback may have made calls in this scope's domain that left it behind its ancestors without
-                // changing what the batch read (an ancestor's query whose primitives interned containers of classes
-                // there). The catch-up is made here, left out of Version as at the entry, so that the commit's flush
-                // makes only the batch's changes.
+                // The catch-up after the callback flushes and rebuilds what the callback's calls left pending in this
+                // scope, and takes a failure, so that the commit's flush makes only the batch's changes.
                 if (batch.IsEmpty == false)
                 {
                     Runtime.TakeFailure();

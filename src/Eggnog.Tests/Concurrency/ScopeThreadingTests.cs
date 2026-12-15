@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
-using System.Threading.Tasks;
 
 using Eggnog.Tests.Predicates;
 using Eggnog.Tests.Predicates.Scoped;
@@ -17,10 +16,11 @@ namespace Eggnog.Tests.Concurrency
     /// <summary>
     /// Thread domains of scopes under load: each scope is a thread domain of its own, so the children of a frozen scope
     /// run at the same time, a second thread fails fast in a busy domain, and a child created while its parent freezes
-    /// keeps the domain its call holds; frozen scopes are read, queried and extracted from many threads in transient
-    /// query children; releases wait for the last call; a freeze keeps the rules and queries it lists to plan while
-    /// other threads dispose queries and release scopes; and runs meet definitions made on other threads, container
-    /// types among them. Every test runs on dedicated threads, never on pool threads that could run a task inline.
+    /// is refused or gets a domain of its own; frozen scopes are read, queried and extracted from many threads in
+    /// transient query children; releases wait for the last call; a freeze keeps the rules and queries it lists to plan
+    /// while other threads dispose queries and release scopes; and runs meet definitions made on other threads,
+    /// container types among them. Every test runs on dedicated threads, never on pool threads that could run a task
+    /// inline.
     /// </summary>
     public sealed class ScopeThreadingTests
     {
@@ -53,14 +53,6 @@ namespace Eggnog.Tests.Concurrency
         }
 
         /// <summary>
-        /// Gets a scope's private children lock: holding it stands for a concurrent <c>CreateChild</c>, <c>Children</c>
-        /// or transient query that holds it, and widens the window between the engine's freeze and the rule layer's
-        /// reassignment of guards to a deterministic one.
-        /// </summary>
-        static object ChildrenLockOf(Scope scope) =>
-            typeof(Scope).GetField("childrenLock", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(scope)!;
-
-        /// <summary>
         /// Gets a query's private lock: holding it stands for a concurrent call that starts or ends a use of the query,
         /// and stops a freeze that lists the query to plan there, after it has listed the schedulers' rules.
         /// </summary>
@@ -73,83 +65,15 @@ namespace Eggnog.Tests.Concurrency
         static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
 
         /// <summary>
-        /// A child created on another thread once its parent's context is frozen, but before the freeze has given the
-        /// parent's children their new guards, keeps the guard its call holds: a third thread that writes into the
-        /// child during that call fails fast as in use on another thread, and the call exits cleanly. Holding the
-        /// parent's children lock keeps that window open.
+        /// A thread calls <c>CreateChild</c> while another freezes the parent, and each call is either refused, while
+        /// the parent still reads as writable, or makes a child with a thread domain of its own, which the thread calls
+        /// into at once, while the freeze may still be in progress: the call holds the child's guard throughout.
         /// </summary>
         [Fact]
-        public void AChildCreatedAsItsParentFreezesKeepsTheGuardItsCallHolds()
-        {
-            var t = new ScopeTheory();
-            var all = t.Graph.DefineQuery("all", q => q.When(t.Fact.Of(q.Var<string>("x"))));
-            t.Root.Freeze();
-            var parent = t.Root.CreateChild();
-            parent.Assume(t.Fact.Of("a"));
-            var childrenLock = ChildrenLockOf(parent);
-            var errors = new Exception?[3];
-            using var entered = new ManualResetEventSlim();
-            using var go = new ManualResetEventSlim();
-            var depthInCall = -1;
-            Scope child;
-            Thread freezer;
-            Thread caller;
-
-            Monitor.Enter(childrenLock);
-            try
-            {
-                freezer = Spawn(parent.Freeze, errors, 0);
-                Assert.True(SpinWait.SpinUntil(() => parent.IsFrozen, Patience));
-
-                // The parent's context is frozen: a child made now gets a thread domain of its own, and a call on it
-                // may start at once on another thread.
-                child = parent.CreateChild();
-                var created = child;
-                caller = Spawn(() => created.ForEachMatch(all, _ =>
-                {
-                    entered.Set();
-                    go.Wait(Patience);
-                    depthInCall = created.Guard.Depth;
-                    return false;
-                }), errors, 1);
-                Assert.True(entered.Wait(Patience));
-            }
-            finally
-            {
-                Monitor.Exit(childrenLock);
-            }
-
-            Assert.True(freezer.Join(Patience));
-            Assert.Null(errors[0]);
-
-            // The caller is still inside its call on the child: a second thread must fail fast.
-            var intruder = Spawn(() => child.Assume(t.Fact.Of("intruder")), errors, 2);
-            Assert.True(intruder.Join(Patience));
-            go.Set();
-            Assert.True(caller.Join(Patience));
-
-            var observed = string.Join("; ",
-                errors[2] is InvalidOperationException refused && refused.Message.Contains("in use on another thread", StringComparison.Ordinal)
-                    ? "the intruder was refused" : $"the intruder's write ran during the call ({errors[2]?.GetType().Name ?? "no exception"})",
-                depthInCall > 0 ? "the call held the child's guard" : "the call did not hold the child's guard",
-                errors[1] is null ? "the call ended cleanly" : $"the call's exit threw {errors[1]!.GetType().Name}: {errors[1]!.Message}");
-            if (observed != "the intruder was refused; the call held the child's guard; the call ended cleanly")
-                Assert.Fail(observed);
-        }
-
-        /// <summary>
-        /// The race of <see cref="AChildCreatedAsItsParentFreezesKeepsTheGuardItsCallHolds"/> without any help: a
-        /// thread calls <c>CreateChild</c> while another freezes the parent, and each call is either refused, while the
-        /// parent still reads as writable, or makes a child with a thread domain of its own, which the thread calls
-        /// into at once, while the freeze may still be in progress: the call holds the child's guard throughout, and
-        /// the child keeps it.
-        /// </summary>
-        [Fact]
-        public void ChildrenCreatedAsTheirParentFreezesKeepTheGuardsTheirCallsHold()
+        public void ChildrenCreatedAsTheirParentFreezesAreRefusedOrHaveGuardsOfTheirOwn()
         {
             const int Trials = 60;
             const int Readers = 2;
-            var reassigned = 0;
             var torn = 0;
             var refusals = 0;
             var otherRefusals = new List<string>();
@@ -167,11 +91,10 @@ namespace Eggnog.Tests.Concurrency
                 var errors = new Exception?[2 + Readers];
                 var depth = -1;
                 var stop = 0;
-                ScopeGuard? created = null;
-                Scope? child = null;
 
                 // Readers list the parent's children meanwhile (a snapshot under its children lock, any thread), so the
-                // freezing thread and the creating thread meet that lock in either order.
+                // creating thread, which makes the child under that lock once the parent reads as frozen, makes it at
+                // varying points of the rest of the freeze.
                 var readers = Enumerable.Range(0, Readers).Select(r => Spawn(() =>
                 {
                     while (Volatile.Read(ref stop) == 0)
@@ -199,8 +122,6 @@ namespace Eggnog.Tests.Concurrency
                         }
                     }
 
-                    child = made;
-                    created = made.Guard;
                     made.ForEachMatch(all, _ =>
                     {
                         frozen.Wait(Patience);
@@ -223,9 +144,6 @@ namespace Eggnog.Tests.Concurrency
                 Assert.Null(errors[1]);
                 Assert.Null(errors[2]);
                 Assert.Null(errors[3]);
-                if (ReferenceEquals(created, child?.Guard) == false)
-                    reassigned++;
-
                 if (depth == 0)
                     torn++;
 
@@ -234,9 +152,9 @@ namespace Eggnog.Tests.Concurrency
             }
 
             var observed = $"{torn} torn, {failedExits.Count} failed exits{(failedExits.Count > 0 ? " (" + failedExits[0] + ")" : "")}, "
-                + $"{reassigned} of {Trials} children reassigned, {otherRefusals.Count} of {refusals} refusals not as writable"
+                + $"{otherRefusals.Count} of {refusals} refusals not as writable"
                 + $"{(otherRefusals.Count > 0 ? " (" + otherRefusals[0] + ")" : "")}";
-            if (torn > 0 || failedExits.Count > 0 || reassigned > 0 || otherRefusals.Count > 0)
+            if (torn > 0 || failedExits.Count > 0 || otherRefusals.Count > 0)
                 Assert.Fail(observed);
         }
 
@@ -825,61 +743,6 @@ namespace Eggnog.Tests.Concurrency
             Assert.True(schemas[0].Engine.IsDisposed);
             Assert.False(schemas[1].IsDisposed);
             Assert.Equal(1, schemas[1].Count(queries[1]));
-        }
-
-        /// <summary>
-        /// Each child of a frozen scope is its own thread domain, and a scope's guard is reassigned only while no call
-        /// of the domain is in progress. A child created in the window between the engine freeze and <c>Freeze</c>'s
-        /// reassignment of the child guards (held open here by holding the parent's children lock, which the
-        /// reassignment takes; the lock is reentrant, so the thread that holds it creates the child) and already running
-        /// on another thread keeps its domain: a third thread gets the rule layer's refusal, and the run completes.
-        /// </summary>
-        [Fact]
-        public void AChildCreatedWhileItsParentFreezesKeepsItsThreadDomain()
-        {
-            var t = new ScopeTheory();
-            using var entered = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
-            t.DefineBlocking(entered, release);
-            t.Root.Freeze();
-            var parent = t.Root.CreateChild();
-            var childrenLock = typeof(Scope).GetField("childrenLock", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-                .GetValue(parent)!;
-
-            Task freeze;
-            Scope? child = null;
-            Task<RunReport>? run = null;
-            Monitor.Enter(childrenLock);
-            try
-            {
-                freeze = Task.Factory.StartNew(parent.Freeze, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                Assert.True(SpinWait.SpinUntil(() => parent.IsFrozen, TimeSpan.FromSeconds(30)));
-
-                // The engine froze the parent; Freeze waits for the children lock. This thread creates a child, and
-                // another runs it.
-                child = parent.CreateChild();
-                child.Assume(t.Fact.Of("a"));
-                run = Task.Factory.StartNew(() => child.Run(Schedule.Saturate(t.Rules)), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                Assert.True(entered.Wait(TimeSpan.FromSeconds(30)));
-            }
-            finally
-            {
-                Monitor.Exit(childrenLock);
-            }
-
-            Assert.True(freeze.Wait(TimeSpan.FromSeconds(30)));
-
-            // The child's domain is in use by the run: a second thread must get the rule layer's refusal.
-            var intruder = Task.Factory.StartNew(() => Record.Exception(() => child!.Assume(t.Fact.Of("b"))),
-                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).GetAwaiter().GetResult();
-            release.Set();
-            var finished = Record.Exception(() => run.GetAwaiter().GetResult());
-
-            Assert.Contains("is in use on another thread", Assert.IsType<InvalidOperationException>(intruder).Message);
-            Assert.Null(finished);
-            var report = run.Result;
-            Assert.Equal(RunStopReason.Completed, report.StopReason);
-            Assert.True(child!.Check(t.Seen.Of("a")));
         }
 
         /// <summary>

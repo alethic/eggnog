@@ -88,8 +88,16 @@ namespace Eggnog
         /// <inheritdoc />
         public void Union<TSort>(TSort a, TSort b) where TSort : struct, ISort<TSort> => Tables.Union(a, b);
 
-        /// <inheritdoc />
+        /// <summary>
+        /// Deletes the row of a key: egglog's <c>remove</c>. Only where the scope may delete. As egglog's flush applies
+        /// a command's removals before its inserts, the call's writes at the key are kept, and its reads still see the
+        /// row.
+        /// </summary>
         /// <remarks>Only where the scope may delete, as a rule that deletes.</remarks>
+        /// <param name="table">The relation, function or constructor, of the call's graph.</param>
+        /// <param name="keys">One value per key column.</param>
+        /// <exception cref="ArgumentException">The table, or a value, is not one the call may write: below the root, a
+        /// function whose merge is not a lattice.</exception>
         public void Remove(TableHandle table, params ReadOnlySpan<object> keys) => Tables.Remove(table, keys);
 
         /// <inheritdoc />

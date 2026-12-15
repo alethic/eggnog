@@ -331,9 +331,9 @@ namespace Eggnog.Relations.Tests
 
                 reads.Add(Task.Run(() =>
                 {
-                    Assert.True(layer.ContainsId(local, frozen: true));
-                    Assert.True(layer.ContainsId(x, frozen: true));
-                    Assert.False(layer.ContainsId(a, frozen: true));
+                    Assert.True(layer.ContainsId(local));
+                    Assert.True(layer.ContainsId(x));
+                    Assert.False(layer.ContainsId(a));
                 }));
 
                 Assert.True(Task.WaitAll(reads.ToArray(), Patience), "a frozen layer was read under its locks");

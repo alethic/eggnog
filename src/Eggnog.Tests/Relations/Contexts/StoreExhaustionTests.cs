@@ -210,12 +210,12 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// A child whose rebuild runs out of the clock after its first pass, on its own union, is left unfaulted with
-        /// that pass ended as the loop ends it: its hidden sets sealed. The pass left nothing to do, so the child is
-        /// clean, its invariants hold, and it reads without an epoch.
+        /// A child whose rebuild runs out of the clock after its first pass, on its own union, is left unfaulted, with
+        /// that pass's hidden sets sealed by its merge. The pass left nothing to do, so the child is clean, its
+        /// invariants hold, and it reads without an epoch.
         /// </summary>
         [Fact]
-        public void AChildWhoseRebuildRunsOutBetweenPassesEndsThePassesThatRan()
+        public void AChildWhoseRebuildRunsOutBetweenPassesKeepsThePassesThatRan()
         {
             var g = new ContextGraph();
             var a = g.Root.FreshId();
@@ -242,8 +242,8 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// A child whose rebuild runs out of the clock after a pass that left work for the next one (its union of a and
         /// b makes add(a, a) and add(b, b) equal in the first pass, and so the adds of each with itself in the second)
-        /// is left unfaulted and not clean, with the first pass ended as the loop ends it: its hidden sets sealed. A
-        /// later rebuild, which needs the clock, throws the same way.
+        /// is left unfaulted and not clean, with the first pass's hidden sets sealed by its merge. A later rebuild,
+        /// which needs the clock, throws the same way.
         /// </summary>
         [Fact]
         public void AChildWhoseRebuildRunsOutWithWorkLeftIsLeftNotClean()

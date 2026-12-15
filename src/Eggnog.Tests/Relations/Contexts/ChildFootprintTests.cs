@@ -106,18 +106,20 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// A container pass whose own losers no container holds allocates nothing, with a type of classes registered
         /// and holding a container: before its child has the pass's storage, it finds that no container below holds a
-        /// loser and makes none; once the child has it, made here by a pass over a dirty id inherited from an ancestor,
-        /// it probes the element indexes for each loser, but makes no execution state, canonicalizer or summary, and
-        /// reuses its storage. Each call replays the child's journal of 63 own losers by moving its container mark back.
+        /// loser and makes none; once the child has it, made here by a pass over an empty layer of the type, it probes
+        /// the element indexes for each loser, but makes no execution state, canonicalizer or summary, and reuses its
+        /// storage. Each call replays the child's journal of 63 own losers by moving its container mark back.
         /// </summary>
         [Fact]
         public void AContainerPassThatClaimsNothingAllocatesNothing()
         {
             var store = new Store(ParallelHeuristics.Serial);
-            store.Root.Database.Containers.RegisterType<VecContainer>(store.IdCounter, new UnionContainerMerge(store.UnionFindTable, store.ClockCounter));
+            var values = store.Root.Database.Containers;
+            values.RegisterType<VecContainer>(store.IdCounter, new UnionContainerMerge(store.UnionFindTable, store.ClockCounter));
+            var env = values.GetEnvironment<VecContainer>();
             var root = store.Root;
             var held = root.NewId();
-            var h = root.Database.WithExecutionState(state => state.Containers.GetOrInsert(new VecContainer(held), state));
+            root.Database.WithExecutionState(state => state.Containers.GetOrInsert(new VecContainer(held), state));
             var ids = new uint[64];
             for (var i = 0; i < ids.Length; i++)
                 ids[i] = root.NewId();
@@ -137,20 +139,22 @@ namespace Eggnog.Relations.Tests
             var before = Measure(() =>
             {
                 layers.ContainerMark = 0;
-                layers.RebuildPass(1, ReadOnlySpan<uint>.Empty);
+                layers.RebuildPass(1);
             });
 
             Assert.False(layers.HasPassStorage);
-            layers.RebuildPass(1, [h]);
+            layers.GetOrCreateLayer(env);
+            layers.ContainerMark = 0;
+            layers.RebuildPass(1);
             Assert.True(layers.HasPassStorage);
             var after = Measure(() =>
             {
                 layers.ContainerMark = 0;
-                layers.RebuildPass(1, ReadOnlySpan<uint>.Empty);
+                layers.RebuildPass(1);
             });
 
             Assert.Equal(end, layers.ContainerMark);
-            Assert.True(layers.IsEmpty);
+            Assert.True(layers.LayerOf(env)!.IsEmpty);
             Assert.True(before < 8, $"a container pass that claims nothing allocated {before:N0} B before the pass's storage");
             Assert.True(after < 8, $"a container pass that claims nothing allocated {after:N0} B with the pass's storage");
         }

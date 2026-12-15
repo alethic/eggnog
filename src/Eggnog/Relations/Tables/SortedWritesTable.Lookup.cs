@@ -77,7 +77,7 @@ namespace Eggnog.Relations
         /// <summary>
         /// Finds the live row whose key is the <see cref="KeyCount"/> cells starting at
         /// <paramref name="key"/>[<paramref name="offset"/>]: the form for keys held in an array, either row storage
-        /// read in place (catch-up, invariant checks) or the cells gathered for a lane
+        /// read in place (invariant checks) or the cells gathered for a lane
         /// (<see cref="TryGetColumn(uint[], int, int, out uint)"/>, which <see cref="SortedKeyNLookup"/> probes with).
         /// Expected O(<see cref="KeyCount"/>).
         /// </summary>

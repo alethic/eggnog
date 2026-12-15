@@ -14,9 +14,8 @@ namespace Eggnog.Relations
         public static ContextOptions Default { get; } = new();
 
         /// <summary>
-        /// Gets the parallelism of the context's database, or <c>null</c> for the default: a child of a frozen context
-        /// runs serially, a child of a context that is not frozen inherits its parent's heuristics (the two never run
-        /// concurrently).
+        /// Gets the parallelism of the context's database, or <c>null</c> for the default: a child runs serially, since
+        /// the children of a frozen context may run concurrently, one host thread each.
         /// </summary>
         public ParallelHeuristics? Parallelism { get; init; }
 

@@ -85,7 +85,6 @@ namespace Eggnog
             ExtractionCatalog.CurrentScope = Scope;
             try
             {
-                CatchUp(held);
                 var cell = ClassChecks.Require(Scope, root.Id, nameof(root));
                 lock (sync)
                 {
@@ -138,7 +137,6 @@ namespace Eggnog
             ExtractionCatalog.CurrentScope = Scope;
             try
             {
-                CatchUp(held);
                 var cell = ClassChecks.Require(Scope, root.Id, nameof(root));
                 lock (sync)
                 {
@@ -175,7 +173,6 @@ namespace Eggnog
             ExtractionCatalog.CurrentScope = Scope;
             try
             {
-                CatchUp(held);
                 var cell = ClassChecks.Require(Scope, root.Id, nameof(root));
                 lock (sync)
                 {
@@ -188,22 +185,6 @@ namespace Eggnog
                 ExtractionCatalog.CurrentScope = previous;
                 Scope.Exit(held);
             }
-        }
-
-        /// <summary>
-        /// Brings a writable scope whose parent is writable up to date before a query, as the structural entry points
-        /// do (<see cref="Scope.CatchUpUnderWritableParent"/>); the catch-up is left out of <see cref="Scope.Version"/>.
-        /// A frozen scope, the root and a child of a frozen scope are not caught up here. Called inside
-        /// <see cref="Scope.EnterExtraction"/>, with the guard held when <paramref name="held"/> is true. Cost: the entry
-        /// catch-up of a writable call under a writable parent; nothing otherwise.
-        /// </summary>
-        /// <param name="held">Whether the extraction entry took the scope's guard (the scope is writable).</param>
-        /// <exception cref="RuleEvaluationException">A lattice merge threw in the catch-up a query of a writable scope makes
-        /// first, in the scope or a writable ancestor; the scope is faulted, and so is the ancestor.</exception>
-        void CatchUp(bool held)
-        {
-            if (held)
-                Scope.CatchUpUnderWritableParent();
         }
 
         /// <summary>

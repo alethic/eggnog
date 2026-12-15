@@ -119,27 +119,43 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The storage parts are reported too: the bridge composes the storage checker (here its descendant-gate item).
+        /// The storage parts are reported too: the bridge composes the storage checker (here its frozen-prefix item),
+        /// and none of the bridge's own parts reports the storage violation.
         /// </summary>
         [Fact]
         public void StorageViolationsAreReported()
         {
+            // The storage checker samples a fixed number of ids spread over the minted ones, so with only two minted
+            // each is sampled, and the corruption below reported, many times over; eight keep its report under its cap
+            // on reported violations, which would otherwise drop whatever a bridge part reports after it.
             var g = new ContextGraph();
+            var ids = Enumerable.Range(0, 8).Select(_ => g.Root.FreshId()).ToArray();
+            var a = ids[0];
+            var b = ids[1];
             g.Root.Freeze();
             using var child = g.Root.CreateChild();
-            g.Root.Context.Gate.Enter();
+            child.StageUnion(a, b);
+            child.Freeze();
+            child.CheckInvariants();
+
+            // The child's union moves an id, so its freeze builds a flattened map; without it, the find its children
+            // get disagrees with the context's chain.
+            var field = typeof(Context).GetField("flattened", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var flattened = field.GetValue(child.Context);
+            Assert.NotNull(flattened);
+            field.SetValue(child.Context, null);
             try
             {
-                var error = Assert.Throws<ContextInvariantException>(() => g.Root.CheckInvariants());
-                Assert.NotEmpty(error.Violations);
-                Assert.Equal(0, error.Violations.Count(v => v.StartsWith("C")));
+                var error = Assert.Throws<ContextInvariantException>(() => child.CheckInvariants());
+                Assert.Contains(error.Violations, v => v.StartsWith("frozen prefix:"));
+                Assert.All(error.Violations, v => Assert.StartsWith("frozen prefix:", v));
             }
             finally
             {
-                g.Root.Context.Gate.Exit();
+                field.SetValue(child.Context, flattened);
             }
 
-            g.Root.CheckInvariants();
+            child.CheckInvariants();
         }
 
         /// <summary>

@@ -24,7 +24,7 @@ namespace Eggnog.Relations
     /// <para>
     /// To union <c>a</c> and <c>b</c> in the child, stage <c>[a, b, ts]</c>; <see cref="Merge"/> maps both through the
     /// parent's find, merges their overlay classes and journals the loser. The context must be current with its parent
-    /// when it merges, which its writes and rebuilds guarantee. Rows are never deleted or cleared, and the table cannot
+    /// when it merges, which holds since the parent is frozen. Rows are never deleted or cleared, and the table cannot
     /// be cloned (a child's union-find is not a standalone copy).
     /// </para>
     /// <para>

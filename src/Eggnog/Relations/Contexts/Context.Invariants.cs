@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Threading;
 
 namespace Eggnog.Relations
 {
@@ -19,30 +18,22 @@ namespace Eggnog.Relations
         const int SampledIds = 256;
 
         /// <summary>
-        /// How many times the gate check (the gate's count against the live descendants) tries to read the descendant
-        /// tree and the gate in one consistent state before it gives up for this run of the checker.
-        /// </summary>
-        const int GateReadAttempts = 16;
-
-        /// <summary>
         /// Checks the context's invariants and throws listing every violation found: the debug checker that tests run
         /// after every rebuild, and that DEBUG builds run at the end of <see cref="Rebuild"/>.
         /// </summary>
         /// <remarks>
         /// <para>
         /// Composition: the union-find part (<see cref="CheckUnionFindInvariants"/>: the union-find's classes, journal,
-        /// cursor and local ids, the frozen prefix and the gate), then, in a child, the tables part
+        /// journal mark and local ids, and the frozen prefix), then, in a child, the tables part
         /// (<see cref="ContextTables.CheckInvariants"/>: what the context holds and hides, and local ids in ancestor
         /// layers) and the container-layers part (<see cref="ContainerLayers.CheckInvariants"/>: each layer's own
         /// environment, the ids it may own, a frozen layer unchanged, and the context's view of containers canonical
-        /// with each content once), and at every level the container-log part
-        /// (<see cref="Relations.ContainerLog.CheckInvariants"/>: an inactive log empty, a frozen one not grown) and
-        /// the executor part (<see cref="ExecutorInvariants.Check"/>: views, frozen catalogs, sort order, stamps and
-        /// keys as the executor reads them). The root's rows are checked canonical where the root settles, at its
-        /// <see cref="Freeze"/>, in DEBUG builds (<see cref="CheckRootSettled"/>): elsewhere a raw root write may leave
-        /// a stale row until the next rebuild, as in egglog. Cost: linear in the context's overlay and journal, its
-        /// parent's displacements since its creation, its ancestors' overlays, journals and root rows (checked for the
-        /// context's local ids), the root's id range at the root, and the tables part's cost.
+        /// with each content once), and at every level the executor part (<see cref="ExecutorInvariants.Check"/>:
+        /// views, frozen catalogs, sort order, stamps and keys as the executor reads them). The root's rows are checked
+        /// canonical where the root settles, at its <see cref="Freeze"/>, in DEBUG builds
+        /// (<see cref="CheckRootSettled"/>): elsewhere a raw root write may leave a stale row until the next rebuild,
+        /// as in egglog. Cost: linear in the context's overlay and journal, its ancestors' overlays, journals and root
+        /// rows (checked for the context's local ids), the root's id range at the root, and the tables part's cost.
         /// </para>
         /// <para>
         /// A context that is not frozen is checked inside its thread domain, so nothing it reads changes under the
@@ -67,9 +58,9 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Adds every violation <see cref="CheckInvariants"/> reports to <paramref name="violations"/>, without
-        /// throwing: the union-find part, the tables part, the container-layers part, the container-log part and the
-        /// executor part. The bridge composes its own checker from it (<c>EGraphContext.CheckInvariants</c>). The
-        /// caller holds the domain of a context that is not frozen, and the context is clean.
+        /// throwing: the union-find part, the tables part, the container-layers part and the executor part. The bridge
+        /// composes its own checker from it (<c>EGraphContext.CheckInvariants</c>). The caller holds the domain of a
+        /// context that is not frozen, and the context is clean.
         /// </summary>
         /// <param name="violations">Receives one line per violation.</param>
         internal void CollectInvariantViolations(List<string> violations)
@@ -77,7 +68,6 @@ namespace Eggnog.Relations
             CheckUnionFindInvariants(violations);
             tables?.CheckInvariants(violations);
             containerLayers?.CheckInvariants(violations);
-            ContainerLog.CheckInvariants(Depth, violations);
             ExecutorInvariants.Check(this, violations);
         }
 
@@ -135,24 +125,18 @@ namespace Eggnog.Relations
         /// </summary>
         /// <remarks>
         /// At the root, the union-find array (<c>parents[i] ≤ i</c>, one row per displaced id, rows ordered by
-        /// timestamp, every displaced id non-canonical) and, once frozen, full compression. In a child: (1) the overlay
-        /// partitions its members into classes of at least two whose canonical is their minimum, each member canonical
-        /// in the parent and mapped to its slot; (2) coarsening <c>find_C(find_P(x)) = find_C(x)</c> and minimality on
-        /// the members, the journal, the parent's displacements since creation and sampled ids; (3) journal ids unique,
-        /// ordered, non-canonical, not displaced in the parent's view at creation, every non-canonical member
-        /// journaled, and completeness (every parent displacement since creation is non-canonical and journaled); (4)
-        /// the cursor bounds; (5) no id local to the child in an ancestor's overlay, journal or root rows. At every
-        /// level: (6) the frozen prefix and a flattened map that agrees with the chain; (7) the descendant gate equals
-        /// the live descendants counted recursively. Each violation starts with the name of its check: <c>root
-        /// union-find:</c> for the root's array, <c>frozen prefix:</c> for its compression and for (6), <c>overlay
-        /// classes:</c> and <c>overlay members:</c> (a member not canonical in the parent) for (1), <c>coarsening:</c>
-        /// for (2) and for a member that does not find its class's canonical, <c>journal:</c> for (3), <c>cursor
-        /// bounds:</c> for (4) and the journal mark, <c>local ids:</c> for (5) and for a local id journaled as the
-        /// parent's, and <c>gate:</c> for (7). Item 7 compares the two only when it read them in one consistent state
-        /// (<see cref="TryCountDescendantsConsistently"/>): always so for a context that is not frozen, whose
-        /// descendants share the domain the checker holds; under a frozen context, whose descendants come and go on
-        /// other threads, it retries and, if they never stand still, checks nothing this time rather than report a
-        /// violation that does not exist.
+        /// timestamp, every displaced id non-canonical), the journal mark within its rows and, once frozen, full
+        /// compression. In a child: (1) the overlay partitions its members into classes of at least two whose canonical
+        /// is their minimum, each member canonical in the parent and mapped to its slot; (2) coarsening
+        /// <c>find_C(find_P(x)) = find_C(x)</c> and minimality on the members, the journal and sampled ids; (3) journal
+        /// ids unique, ordered, non-canonical, not displaced in the parent's view at creation, and every non-canonical
+        /// member journaled; (4) the journal mark within the journal; (5) no id local to the child in an ancestor's
+        /// overlay, journal or root rows. At every level: (6) the frozen prefix and a flattened map that agrees with
+        /// the chain. Each violation starts with the name of its check: <c>root union-find:</c> for the root's array,
+        /// <c>frozen prefix:</c> for its compression and for (6), <c>overlay classes:</c> and <c>overlay members:</c>
+        /// (a member not canonical in the parent) for (1), <c>coarsening:</c> for (2) and for a member that does not
+        /// find its class's canonical, <c>journal:</c> for (3), <c>journal mark:</c> for (4) and the root's journal
+        /// mark, and <c>local ids:</c> for (5) and for a local id journaled as the parent's.
         /// </remarks>
         /// <param name="violations">Receives one line per violation.</param>
         internal void CheckUnionFindInvariants(List<string> violations)
@@ -164,38 +148,6 @@ namespace Eggnog.Relations
                 CheckChildUnionFind(violations);
 
             CheckFrozenPrefix(violations);
-            if (TryCountDescendantsConsistently(out var counted, out var live) && counted != live)
-                Report(violations, $"gate: {live} live descendants counted by the gate, {counted} found");
-        }
-
-        /// <summary>
-        /// Counts the live descendants by walking the children and reads the gate, in one consistent state of the tree:
-        /// no creation or disposal below this context began or ended between the reads (<see cref="DescendantGate"/>'s
-        /// change marks). Retries up to <see cref="GateReadAttempts"/> times.
-        /// </summary>
-        /// <param name="counted">The live descendants found by the walk.</param>
-        /// <param name="live">The gate's count.</param>
-        /// <returns><c>true</c> if the two were read in one consistent state; <c>false</c> if the tree kept changing.</returns>
-        bool TryCountDescendantsConsistently(out int counted, out int live)
-        {
-            var spin = new SpinWait();
-            for (var attempt = 0; attempt < GateReadAttempts; attempt++)
-            {
-                var before = gate.Changes;
-                if (gate.IsChanging == false)
-                {
-                    counted = CountLiveDescendants();
-                    live = gate.LiveDescendants;
-                    if (gate.IsChanging == false && gate.Changes == before)
-                        return true;
-                }
-
-                spin.SpinOnce();
-            }
-
-            counted = 0;
-            live = 0;
-            return false;
         }
 
         /// <summary>
@@ -231,12 +183,12 @@ namespace Eggnog.Relations
             }
 
             if (journalMark > children.Length)
-                Report(violations, $"cursor bounds: the journal mark {journalMark} is beyond the {children.Length} displaced ids");
+                Report(violations, $"journal mark: the journal mark {journalMark} is beyond the {children.Length} displaced ids");
         }
 
         /// <summary>
-        /// The union-find invariants of a child: its overlay's classes, coarsening, its journal, its cursor and its
-        /// local ids.
+        /// The union-find invariants of a child: its overlay's classes, coarsening, its journal, its journal mark and
+        /// its local ids.
         /// </summary>
         void CheckChildUnionFind(List<string> violations)
         {
@@ -318,38 +270,15 @@ namespace Eggnog.Relations
                     Report(violations, $"local ids: local id {id} is journaled as displaced by the parent");
             }
 
-            // (4) The cursor.
-            var parentCount = parent!.DisplacedCount;
-            if (unionFindCursor < parentDisplacedAtCreation || unionFindCursor > parentCount)
-                Report(violations, $"cursor bounds: the cursor {unionFindCursor} is outside [{parentDisplacedAtCreation}, {parentCount}]");
-
-            if (IsUnionFindCurrent == false)
-                Report(violations, $"cursor bounds: the context is clean but its cursor {unionFindCursor} is behind the parent's {parentCount} displaced ids");
-
+            // (4) The journal mark.
             if (journalMark > j.Count)
-                Report(violations, $"cursor bounds: the journal mark {journalMark} is beyond the journal's {j.Count} rows");
-
-            // Completeness: every parent displacement since creation stopped being canonical here and is journaled.
-            var parentIds = parent.DisplacedIds;
-            var suffix = new List<uint>();
-            for (var i = parentDisplacedAtCreation; i < Math.Min(parentCount, parentIds.Length); i++)
-            {
-                var id = parentIds[i];
-                suffix.Add(id);
-                if (f.Find(id) == id)
-                    Report(violations, $"journal: the parent displaced {id} but it is canonical here");
-                else if (j.Contains(id) == false)
-                    Report(violations, $"journal: the parent displaced {id} after this context was created, and it is not journaled");
-            }
+                Report(violations, $"journal mark: the journal mark {journalMark} is beyond the journal's {j.Count} rows");
 
             // (2) Coarsening and minimality.
             foreach (var x in members)
                 CheckCoarsening(violations, x, pf, f);
 
             foreach (var x in ids)
-                CheckCoarsening(violations, x, pf, f);
-
-            foreach (var x in suffix)
                 CheckCoarsening(violations, x, pf, f);
 
             foreach (var x in SampleIds())
@@ -451,34 +380,6 @@ namespace Eggnog.Relations
                 mark = level.parentDisplacedAtCreation;
                 level = level.parent;
             }
-        }
-
-        /// <summary>
-        /// Counts the live descendants by walking the children, with a work list rather than a recursion, so a subtree of
-        /// any depth needs no more stack than one level.
-        /// </summary>
-        int CountLiveDescendants()
-        {
-            var count = 0;
-            var work = new Stack<Context>();
-            work.Push(this);
-            while (work.TryPop(out var context))
-            {
-                Context[] snapshot;
-                lock (context.children)
-                    snapshot = context.children.ToArray();
-
-                foreach (var child in snapshot)
-                {
-                    if (child.disposed)
-                        continue;
-
-                    count++;
-                    work.Push(child);
-                }
-            }
-
-            return count;
         }
 
         /// <summary>

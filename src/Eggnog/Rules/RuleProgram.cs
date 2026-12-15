@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-
 namespace Eggnog
 {
 
@@ -36,18 +33,11 @@ namespace Eggnog
             WrittenIdConstants = writtenIdConstants;
             IdConstantOrigins = idConstantOrigins;
             NamedRegisters = namedRegisters;
-            List<TableHandle>? deletes = null;
             foreach (var op in head)
             {
                 if (op.Kind is HeadOpKind.Write or HeadOpKind.Delete && op.Table is FunctionHandle { Merge: not null } function)
                     RootOnlyWrite ??= function;
-
-                // A scheduler's action rule deletes its worklist row, which is context-private bookkeeping.
-                if (op.Kind == HeadOpKind.Delete && op.Table!.IsWorklist == false && (deletes ??= new()).Contains(op.Table) == false)
-                    deletes.Add(op.Table);
             }
-
-            Deletes = deletes?.ToArray() ?? Array.Empty<TableHandle>();
         }
 
         /// <summary>
@@ -97,12 +87,6 @@ namespace Eggnog
         /// when there is none.
         /// </summary>
         public FunctionHandle? RootOnlyWrite { get; }
-
-        /// <summary>
-        /// Gets the distinct tables the head deletes rows of, in first-use order: the program runs only where the scope
-        /// may delete.
-        /// </summary>
-        public TableHandle[] Deletes { get; }
 
         /// <summary>
         /// Gets whether the atoms match subsumed rows too: a scheduler's query, as egglog at 5e655cae builds it

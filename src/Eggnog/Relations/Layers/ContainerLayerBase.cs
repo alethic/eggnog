@@ -43,13 +43,13 @@ namespace Eggnog.Relations
         public abstract bool IsEmpty { get; }
 
         /// <summary>
-        /// Gets whether the layer's own environment holds a container with id <paramref name="id"/>, taking its shard
-        /// lock unless <paramref name="frozen"/>, when nothing writes it any more.
+        /// Gets whether the layer's own environment holds a container with id <paramref name="id"/>, always without its
+        /// shard lock: only the layers of a context's ancestors are asked, by its container pass and its checker, and
+        /// an ancestor is frozen, so nothing writes them any more.
         /// </summary>
         /// <param name="id">The id.</param>
-        /// <param name="frozen">Whether the owning context is frozen.</param>
         /// <returns><c>true</c> if a container has the id.</returns>
-        public bool ContainsId(uint id, bool frozen) => frozen ? OwnBase.ContainsIdUnlocked(id) : OwnBase.ContainsId(id);
+        public bool ContainsId(uint id) => OwnBase.ContainsIdUnlocked(id);
 
         /// <summary>
         /// Freezes the layer: its shadowed ids never change again, and the size of its own environment is stamped for

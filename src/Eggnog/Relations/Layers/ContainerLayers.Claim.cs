@@ -18,24 +18,20 @@ namespace Eggnog.Relations
         /// <param name="layer">The context's layer of the type.</param>
         /// <param name="id">The id.</param>
         /// <param name="state">The state a placement's merge runs in.</param>
-        /// <returns><c>true</c> if the layer claimed the id.</returns>
-        internal bool EnsureOwnable<TContainer>(ContainerEnv<TContainer> root, ContainerLayer<TContainer> layer, uint id, ExecutionState state)
+        internal void EnsureOwnable<TContainer>(ContainerEnv<TContainer> root, ContainerLayer<TContainer> layer, uint id, ExecutionState state)
             where TContainer : struct, IContainerValue<TContainer>
         {
-            if (Owns(layer, id))
-                return false;
-
-            Claim(root, layer, id, state);
-            return true;
+            if (Owns(layer, id) == false)
+                Claim(root, layer, id, state);
         }
 
         /// <summary>
         /// Claims the ancestor id <paramref name="id"/> for the context's layer <paramref name="layer"/>: shadows it,
         /// so that no ancestor's entry under it is visible from the context any more, and places a copy of each of
         /// those entries, read from the nearest level below that owns the id
-        /// (<see cref="ContainerEnv{TContainer}.CollectById"/>, under that level's locks unless it is frozen, and the
-        /// root's always), in the layer's own environment, where the context's container pass rebuilds it. Domain
-        /// thread only.
+        /// (<see cref="ContainerEnv{TContainer}.CollectById"/>, without locks at the levels below the context, which
+        /// are frozen, and under the root's locks), in the layer's own environment, where the context's container pass
+        /// rebuilds it. Domain thread only.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -150,16 +146,18 @@ namespace Eggnog.Relations
         /// Appends to <paramref name="destination"/> every entry stored under <paramref name="id"/> at the nearest
         /// level below the context that owns the id, or at the root when none does: what the context sees under the id
         /// before it claims it. A level that owns the id but holds nothing under it answers with nothing (the id was
-        /// merged away there). Under that level's shard locks unless it is frozen; the root's always.
+        /// merged away there). Without locks at a level below the context, which is frozen; under the root's shard
+        /// locks.
         /// </summary>
         void CollectBelow<TContainer>(ContainerEnv<TContainer> root, uint id, List<ContainerEntry<TContainer>> destination)
             where TContainer : struct, IContainerValue<TContainer>
         {
             for (var level = parent; level is not null; level = level.parent)
             {
+                Debug.Assert(level.frozen, "an ancestor of a context is frozen");
                 if (level.LayerOf(root) is { } below && level.Owns(below, id))
                 {
-                    below.Own.CollectById(id, destination, locked: level.frozen == false);
+                    below.Own.CollectById(id, destination, locked: false);
                     return;
                 }
             }
@@ -177,10 +175,11 @@ namespace Eggnog.Relations
         {
             for (var level = parent; level is not null; level = level.parent)
             {
+                Debug.Assert(level.frozen, "an ancestor of a context is frozen");
                 if (level.LayerOf(root) is not { IsEmpty: false } below)
                     continue;
 
-                if (below.TryGetId(container, hash, level.frozen, out id) && ShadowedAbove(level, root.TypeId, id) == false)
+                if (below.TryGetId(container, hash, frozen: true, out id) && ShadowedAbove(level, root.TypeId, id) == false)
                     return true;
             }
 

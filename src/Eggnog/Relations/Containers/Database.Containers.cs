@@ -147,12 +147,6 @@ namespace Eggnog.Relations
             if (containerRebuild.Changed)
                 MergeAll(next);
 
-            // Colored contexts: while the root has live descendants its container log is active, and the ids of
-            // containers rebuilt in place go to its Dirty stream, from which each child re-stamps its own rows (its root
-            // rows arrive as appends). One compare at the root when nothing is dirty.
-            if (containerRebuild.DirtyCount > 0 && containers!.Log.Active)
-                containers.Log.AppendDirty(containerRebuild.DirtyIds);
-
             // The rows of egglog's lowered globals are rebuilt with the others, so the merges of the pass read the
             // class constants as the pass makes them canonical (Bridge/Database.ClassConstants.cs).
             RefreshClassConstants(unionFind);

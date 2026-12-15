@@ -177,7 +177,7 @@ namespace Eggnog.Relations.Tests
             for (var i = contexts.Count - 1; i > 0; i--)
                 contexts[i].Context.Dispose();
 
-            Assert.False(store.Root.Gate.HasLiveDescendants);
+            Assert.Equal(0, store.Root.ChildCount);
         }
 
         /// <summary>

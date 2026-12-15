@@ -169,8 +169,9 @@ namespace Eggnog.Relations
                 if (ReferenceEquals(layer.Table, expected) == false || ReferenceEquals(layer.Info, expectedInfo) == false || layer.Depth != j)
                     Context.Report(violations, $"view coherence: the layer at depth {j} of the view of table {id} names another table");
 
-                // A view cached before its layer's context froze may still say not frozen, which only forgoes sharing;
-                // one that says frozen of a writable layer would share a catalog that merges reset.
+                // Every view is built after the levels below its context froze, and a freeze rebuilds the context's own
+                // views, so none says not frozen of a frozen layer; one that says frozen of a writable layer would
+                // share a catalog that merges reset.
                 var frozen = chain[j].IsFrozen;
                 if (layer.IsFrozen && frozen == false)
                     Context.Report(violations, $"view coherence: the layer at depth {j} of the view of table {id} says frozen, its context is not");

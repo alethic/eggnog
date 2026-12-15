@@ -12,15 +12,15 @@ namespace Eggnog.Relations
         /// table empty until it writes it again.
         /// </summary>
         /// <remarks>
-        /// The retraction guard refuses the clear of a shared table while the context has live descendants or its
-        /// parent is not frozen; the layer is created if needed (which a table whose merge is not a lattice merge
-        /// refuses). The own table moves to a new generation only (no descendant reads it); its indexes are reset, the
-        /// change stamp moves, hidden sets are sealed and every view is dropped. Domain thread only.
+        /// The retraction guard records the clear of a shared table; the layer is created if needed (which a table
+        /// whose merge is not a lattice merge refuses). The own table moves to a new generation only (no descendant
+        /// reads it); its indexes are reset, the change stamp moves, hidden sets are sealed and every view is dropped.
+        /// Domain thread only.
         /// </remarks>
         /// <param name="table">The table.</param>
-        /// <exception cref="InvalidOperationException">The clear is refused (by the retraction guard, or because the
-        /// table's merge is not a lattice merge, which only the root may write), or the table is the union-find, whose
-        /// rows are never deleted.</exception>
+        /// <exception cref="InvalidOperationException">The clear is refused because the table's merge is not a lattice
+        /// merge, which only the root may write, or the table is the union-find, whose rows are never
+        /// deleted.</exception>
         /// <exception cref="System.Collections.Generic.KeyNotFoundException">The table is not registered.</exception>
         internal void ClearTable(TableId table)
         {

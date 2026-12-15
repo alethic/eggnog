@@ -118,8 +118,8 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// One hundred unions and a rebuild in a child of a 20k-row and of a 200k-row frozen root: the rebuild examines
-        /// and copies the same 300 rows (one f and two r rows per loser), the catch-up reads nothing, and the larger
-        /// root costs at most 1.5 times the bytes.
+        /// and copies the same 300 rows (one f and two r rows per loser), and the larger root costs at most 1.5 times
+        /// the bytes.
         /// </summary>
         [Fact]
         public void AChildsRebuildCostDoesNotGrowWithTheRoot()
@@ -131,9 +131,6 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(3 * Unions, small.Statistics.AncestorRowsExamined);
             Assert.Equal(small.Statistics.AncestorRowsExamined, large.Statistics.AncestorRowsExamined);
             Assert.Equal(small.Statistics.RowsCopied, large.Statistics.RowsCopied);
-            Assert.Equal(small.Statistics.CatchUpRowsExamined, large.Statistics.CatchUpRowsExamined);
-            Assert.Equal(0, large.Statistics.CatchUpRowsExamined);
-            Assert.Equal(0, large.Statistics.RestampedCopies);
             Assert.True(large.Bytes <= small.Bytes * 3 / 2, $"the child workload allocated {small.Bytes} bytes over a 20k-row root and {large.Bytes} over a 200k-row root");
         }
 

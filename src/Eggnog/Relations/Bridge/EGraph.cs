@@ -48,11 +48,10 @@ namespace Eggnog.Relations
     /// Threading. Definitions (<see cref="AddTable"/>, <see cref="NewRule"/>, <see cref="NewPanic"/>,
     /// <see cref="RegisterExternalFunction"/>, <see cref="NewLocalSlot{T}"/>,
     /// <see cref="RegisterContainerType{TContainer}"/>) may be made from any thread (a table or a container type, once
-    /// the root is frozen or while no other thread uses it): they publish copy-on-write. A context and every descendant
-    /// created under it while it is not frozen form one thread domain; children of a frozen context have domains of
-    /// their own and may run concurrently, one host thread each, serially inside unless their options say otherwise
-    /// (<see cref="ContextOptions.Parallelism"/>). The parallelism of a single operation is inside the database's
-    /// operations.
+    /// the root is frozen or while no other thread uses it): they publish copy-on-write. Every context is a thread
+    /// domain of its own. Only a frozen context has children, and they may run concurrently, one host thread each,
+    /// serially inside unless their options say otherwise (<see cref="ContextOptions.Parallelism"/>). The parallelism
+    /// of a single operation is inside the database's operations.
     /// </para>
     /// </remarks>
     internal sealed partial class EGraph
@@ -112,8 +111,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Initializes an empty e-graph whose store and tables use <paramref name="parallelism"/> (the root of a
-        /// store-backed e-graph honours the host's degree of parallelism, and children of writable contexts inherit
-        /// it).
+        /// store-backed e-graph honours the host's degree of parallelism; a child runs serially unless its options say
+        /// otherwise, <see cref="ContextOptions.Parallelism"/>).
         /// </summary>
         /// <param name="parallelism">When operations go parallel.</param>
         internal EGraph(ParallelHeuristics parallelism)
@@ -273,7 +272,7 @@ namespace Eggnog.Relations
         /// <para>
         /// The table is added to the store (<see cref="Relations.Store.AddTable"/>): at any time, children or not;
         /// while the root is not frozen, not while another thread uses it. A child sees the new function as an empty
-        /// table it may write once it has caught up. Only lattice merges may be written in a child.
+        /// table, which it may write. Only lattice merges may be written in a child.
         /// </para>
         /// <para>
         /// The function is registered in the <see cref="ActionRegistry"/> under its name. The rule-based rebuild rules

@@ -66,8 +66,9 @@ namespace Eggnog.Relations
             ClockCounter = database.AddCounter();
             Counters = database.Counters;
             Counters.Increment(ClockCounter);
-            ContainerLog = database.Containers.Log;
-            ContainerLog.Clock = ChangeClock;
+
+            // The root's container environments exist before any child reads them.
+            _ = database.Containers;
             Schema = new LayeredSchema(this);
             Root = new Context(this, database);
         }
@@ -101,21 +102,6 @@ namespace Eggnog.Relations
         /// Gets the clock, counter 1, which starts at 1 (egglog-bridge/src/lib.rs:150-152).
         /// </summary>
         public CounterId ClockCounter { get; }
-
-        /// <summary>
-        /// Gets the root's container log, which the root's container environments own
-        /// (<see cref="ContainerValues.Log"/>): while the root has live descendants, the containers of classes that
-        /// appear in its environments and the ids its container rebuild changed in place, from which each child learns
-        /// of them through its cursor into the root (<see cref="Relations.ContainerLog"/>). A child's own log belongs to
-        /// its container layers (<see cref="ContainerLayers.Log"/>).
-        /// </summary>
-        public ContainerLog ContainerLog { get; }
-
-        /// <summary>
-        /// Gets the clock that every change of a level with live descendants moves, which a child's catch-up test reads
-        /// before it reads its ancestors (<see cref="Relations.ChangeClock"/>).
-        /// </summary>
-        public ChangeClock ChangeClock { get; } = new();
 
         /// <summary>
         /// Gets the number of ids the store can hand out: ids 0 to <see cref="UnionFind.MaxId"/>.
@@ -167,18 +153,6 @@ namespace Eggnog.Relations
         /// </summary>
         internal bool HasHadChildren => hasHadChildren;
 
-#if DEBUG
-        /// <summary>
-        /// DEBUG only: whether a caller has written rows through a database's raw execution-state API
-        /// (<see cref="Database.WithExecutionState{TResult}"/>, <see cref="Database.CreateExecutionState"/>), whose
-        /// rows carry the stamps the caller gives them. Only then may a catch-up re-stamp an ancestor row: every engine
-        /// and bridge path stamps with the state's timestamp, so a re-stamped copy in a store without raw writes is a
-        /// defect, which <c>ContextTables</c> asserts. Set once, never cleared; not synchronized (a stale read can only
-        /// skip the assertion).
-        /// </summary>
-        internal bool HasRawWrites { get; set; }
-#endif
-
         /// <summary>
         /// Gets the current epoch. Thread-safe, one volatile read.
         /// </summary>
@@ -206,8 +180,8 @@ namespace Eggnog.Relations
         /// <param name="readDependencies">The tables its merge function reads; already added.</param>
         /// <param name="writeDependencies">The tables its merge function only writes.</param>
         /// <param name="name">The table's name, or <c>null</c>.</param>
-        /// <param name="contextPrivate">Whether descendants never read the table: it is then not layered, never gated,
-        /// and may be retracted freely, even while the context has live descendants.</param>
+        /// <param name="contextPrivate">Whether descendants never read the table: it is then not layered, and the
+        /// retraction guard records nothing of it.</param>
         /// <returns>The table's id.</returns>
         /// <exception cref="ArgumentException">The table is not a <see cref="SortedWritesTable"/>, is already part of the
         /// database, or a read dependency is not added.</exception>

@@ -13,10 +13,9 @@ namespace Eggnog.Relations
         /// </summary>
         /// <remarks>
         /// An extractor is created on a clean context, whose visible rows are canonical, and queried later without
-        /// requiring it clean again: its staleness check (<see cref="ExtractionWatch"/>) already refuses every change to
-        /// what it reads, and a change elsewhere (an unrelated table written in an ancestor, host writes staged and not
-        /// merged) leaves the rows it reads, and their canonical form, as they were. O(ancestors that are not frozen) with
-        /// <paramref name="requireClean"/>, O(1) otherwise.
+        /// requiring it clean again: its staleness check (<see cref="ExtractionWatch"/>) already refuses every change
+        /// to what it reads, and a change elsewhere (host writes staged and not merged) leaves the rows it reads, and
+        /// their canonical form, as they were. O(1).
         /// </remarks>
         /// <param name="requireClean">Whether the context must be clean: at an extractor's creation.</param>
         /// <returns>The scope to dispose when the query ends.</returns>

@@ -11,8 +11,8 @@ namespace Eggnog.Relations.Tests
     /// <summary>
     /// Tests for <see cref="Context.Dispose"/> in full: the rules (the root and a context with live children refuse, a
     /// second call does nothing, every later call throws <see cref="ObjectDisposedException"/>), what it releases, its
-    /// container layers' own environments included, the gates it exits, disposing faulted and frozen contexts, and the
-    /// refusal of a dispose from inside a write batch.
+    /// container layers' own environments included, the parent it leaves, disposing faulted and frozen contexts, and
+    /// the refusal of a dispose from inside a write batch.
     /// </summary>
     public class DisposeTests
     {
@@ -69,10 +69,10 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Disposing releases the context's structures and host, and exits every ancestor's gate.
+        /// Disposing releases the context's structures and host, and removes it from its parent's children.
         /// </summary>
         [Fact]
-        public void DisposeReleasesAndExitsTheGates()
+        public void DisposeReleasesTheContextAndLeavesItsParent()
         {
             var store = new Store(ParallelHeuristics.Serial);
             var f = store.AddTable(MaxFunction(1), name: "f");
@@ -85,16 +85,16 @@ namespace Eggnog.Relations.Tests
             var grandchild = child.CreateChild();
             grandchild.Host = new object();
             Insert(grandchild, f, a, 2, 0);
-            Assert.Equal(2, root.Gate.LiveDescendants);
-            Assert.Equal(1, child.Gate.LiveDescendants);
+            Assert.Equal(1, root.ChildCount);
+            Assert.Equal(1, child.ChildCount);
 
             grandchild.Dispose();
             Assert.Null(grandchild.Host);
             Assert.Null(grandchild.Tables!.TryGetLayer(f));
-            Assert.Equal(1, root.Gate.LiveDescendants);
-            Assert.Equal(0, child.Gate.LiveDescendants);
+            Assert.Equal(1, root.ChildCount);
+            Assert.Equal(0, child.ChildCount);
             child.Dispose();
-            Assert.Equal(0, root.Gate.LiveDescendants);
+            Assert.Equal(0, root.ChildCount);
         }
 
         /// <summary>

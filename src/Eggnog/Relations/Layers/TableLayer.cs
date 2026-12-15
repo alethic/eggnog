@@ -138,7 +138,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets whether this context hides any row of any ancestor layer of the table (a set exists only once a row was
-        /// hidden, and sets never shrink). One volatile read: what lets a view build skip the levels that hide nothing.
+        /// hidden, and sets never shrink). One volatile read: what lets a writable context's view build skip its hidden
+        /// sets when it hides nothing.
         /// </summary>
         internal bool HasHidden => Volatile.Read(ref hiddenLayers) > 0;
 

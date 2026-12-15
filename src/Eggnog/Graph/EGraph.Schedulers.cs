@@ -147,7 +147,6 @@ namespace Eggnog
                 Subsumable = false,
                 Function = function,
                 Columns = columns,
-                IsWorklist = true,
             };
             PublishFunction(handle);
             return handle;

@@ -222,12 +222,11 @@ namespace Eggnog.Relations
             context.ThrowIfViewNotCurrent();
 
             // The header subsets were evaluated against the views as they were at the rule set's first header. A
-            // dropped view (the generation) or a merge, hide, clear or stop anywhere on the chain (the stamp: header
-            // subsets name rows, which a compaction moves) since then makes them describe other rows than the snapshot
-            // shows.
+            // dropped view (the generation) or a merge, hide or clear of the context (the stamp: header subsets name
+            // rows, which a compaction moves) since then makes them describe other rows than the snapshot shows.
             var generation = View.Generation;
             if (ruleSet.ViewGeneration != generation || ruleSet.ViewStamp != context.ViewStamp)
-                throw new InvalidOperationException("The context's views changed since the rule set's headers were evaluated (a merge, rebuild, clear or freeze of the context or an ancestor); build the rule set again.");
+                throw new InvalidOperationException("The context's views changed since the rule set's headers were evaluated (a merge, rebuild or clear of the context); build the rule set again.");
 
             // The run stamps every row it merges with the timestamp, so the timestamp must keep every layer's sort
             // column nondecreasing and the context's new rows at or above its floor.

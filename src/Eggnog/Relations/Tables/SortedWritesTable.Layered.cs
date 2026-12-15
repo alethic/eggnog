@@ -15,17 +15,10 @@ namespace Eggnog.Relations
         TableLayer? layer;
 
         /// <summary>
-        /// The gate whose live descendants forbid compaction: the root context's for a shared root table, the owner's
-        /// for a shared layer, none for a context-private or bare table.
-        /// </summary>
-        DescendantGate? compactionGate;
-
-        /// <summary>
         /// The row an incoming row is prepared in (canonicalized and stamped) before a layered insert probes it.
         /// </summary>
         uint[]? layerScratch;
 
-        int compactionsBlocked;
         volatile bool isShared;
 
         /// <summary>
@@ -34,23 +27,8 @@ namespace Eggnog.Relations
         internal TableLayer? Layer => layer;
 
         /// <summary>
-        /// Gets or sets the gate whose live descendants forbid compaction. Set when the table is registered with a
-        /// store or created as a layer.
-        /// </summary>
-        internal DescendantGate? CompactionGate
-        {
-            get => compactionGate;
-            set => compactionGate = value;
-        }
-
-        /// <summary>
-        /// Gets the number of compactions skipped because the gate had live descendants.
-        /// </summary>
-        internal int CompactionsBlocked => compactionsBlocked;
-
-        /// <summary>
-        /// Gets whether the table is frozen (<see cref="Freeze"/>): sealed, compacted where allowed, its rebuild index
-        /// current, and shared read-only by the frozen context's descendants.
+        /// Gets whether the table is frozen (<see cref="Freeze"/>): sealed, compacted where it had stale rows, its
+        /// rebuild index current, and shared read-only by the frozen context's descendants.
         /// </summary>
         internal bool IsShared => isShared;
 
@@ -77,7 +55,7 @@ namespace Eggnog.Relations
         /// <summary>
         /// Creates the own table of <paramref name="layer"/>: an empty table of this table's shape and merge, with one
         /// shard, never parallel and pending queues created on first use, whose merge dispatches to
-        /// <see cref="MergeLayered"/>, gated for compaction by the owner's descendants unless the table is context-private.
+        /// <see cref="MergeLayered"/>.
         /// </summary>
         /// <param name="layer">The layer.</param>
         /// <returns>The own table.</returns>
@@ -86,7 +64,6 @@ namespace Eggnog.Relations
             ArgumentNullException.ThrowIfNull(layer);
             var table = new SortedWritesTable(keyCount, Arity, sortColumn >= 0 ? new ColumnId(sortColumn) : null, RebuildColumns, merge, ParallelHeuristics.Serial, lazyPending: true);
             table.layer = layer;
-            table.compactionGate = layer.Schema.IsContextPrivate ? null : layer.Owner.Owner.Gate;
             return table;
         }
 
@@ -109,7 +86,8 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Merges the staged writes of a child context's layer: removals, then inserts, then a gated compaction.
+        /// Merges the staged writes of a child context's layer: removals, then inserts, then a compaction if tombstones
+        /// call for one (<see cref="MaybeRehash"/>).
         /// </summary>
         /// <param name="state">The merge state.</param>
         /// <param name="owner">The layer.</param>
@@ -123,10 +101,10 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Freezes the table with its context: compacts it if its gate allows (<see cref="ForceRehash"/>), brings its
-        /// rebuild index up to date when it has rebuild columns (a table without them, such as a nullary relation or a
-        /// value-only table, has none: an index needs a key column), marks it shared and seals its pending state, so
-        /// staging into it throws. A second call does nothing.
+        /// Freezes the table with its context: compacts it if it holds a tombstone (<see cref="ForceRehash"/>), brings
+        /// its rebuild index up to date when it has rebuild columns (a table without them, such as a nullary relation
+        /// or a value-only table, has none: an index needs a key column), marks it shared and seals its pending state,
+        /// so staging into it throws. A second call does nothing.
         /// </summary>
         /// <exception cref="InvalidOperationException">Writes are staged and not merged.</exception>
         public override void Freeze()

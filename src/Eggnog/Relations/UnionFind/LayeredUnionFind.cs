@@ -11,10 +11,9 @@ namespace Eggnog.Relations
     /// <remarks>
     /// <para>
     /// Immutable: <see cref="Extend"/> returns a new chain. The levels are referenced, not copied, so a chain sees its
-    /// contexts' overlays as they are now; that is correct whenever every level is current with its parent, which reads
-    /// require (a context's reads need it clean; its writes and runs catch up first; a frozen context's parent is
-    /// frozen). Keys that a parent displaced break a lazy "alternating chase", which is why contexts re-key eagerly
-    /// when they catch up with their parents.
+    /// contexts' overlays as they are now; that is correct whenever every level is current with its parent, which holds
+    /// in every context, since only a frozen context has children: a child's chain is the root's find, at most one
+    /// flattened prefix (its parent's, <see cref="Flattened"/>) and its own overlay.
     /// </para>
     /// <para>
     /// Cost of <see cref="Find"/>: the root's <see cref="DisplacedUnionFind.FindNaive"/> (one hop once the root is

@@ -20,8 +20,7 @@ namespace Eggnog.Relations
     /// functions, dependency graph and container environments with the root by reference. Over those environments a
     /// child keeps container layers of its own (<see cref="ContainerLayers"/>), which it and its descendants read
     /// containers through (<see cref="ContainerView"/>): the copies of its ancestors' containers of classes that its
-    /// rebuild claimed and rebuilt, where its own unions displaced an id they hold, or its catch-up claimed, merged or
-    /// adopted after a writable ancestor gained them.
+    /// rebuild claimed and rebuilt, where its own unions displaced an id they hold.
     /// </para>
     /// <para>
     /// Lifecycle. <see cref="CreateChild"/> makes a child of a frozen context, with a thread domain of its own
@@ -31,16 +30,14 @@ namespace Eggnog.Relations
     /// <see cref="ThreadAffinityGuard.InCallback"/>), reads are allowed, but writes to a context of the same domain,
     /// rebuilds with work to do, <see cref="CreateChild"/>, <see cref="Freeze"/> and <see cref="Dispose"/> are refused
     /// before they change anything. <see cref="Dispose"/> drops a child once it has no live children; the root is never
-    /// disposed. A chain may be any depth, as egglog's stack of pushes may. Every ancestor's <see cref="Gate"/> counts
-    /// its live descendants.
+    /// disposed. A chain may be any depth, as egglog's stack of pushes may.
     /// </para>
     /// <para>
     /// Union-find. The root's union-find is egglog's <see cref="DisplacedTable"/>; a child's is an
     /// <see cref="OverlayDisplacedTable"/>: a <see cref="UnionFindOverlay"/> of the classes it merged over its parent's
     /// canonical ids, and a <see cref="DisplacedJournal"/> of the ids that stopped being canonical in it.
-    /// <c>find_C = overlay_C ∘ find_P</c> (<see cref="UnionFind"/>). When the parent's union-find grows, the child
-    /// re-keys its overlay eagerly at its next write or rebuild (<see cref="CatchUpUnionFind"/>), through one cursor
-    /// into the parent's displaced ids.
+    /// <c>find_C = overlay_C ∘ find_P</c> (<see cref="UnionFind"/>). The parent is frozen, so <c>find_P</c> never
+    /// changes while the child lives.
     /// </para>
     /// <para>
     /// Tables. A child stores only what it writes, in lazily created layers (<see cref="Tables"/>), and hides the
@@ -50,11 +47,10 @@ namespace Eggnog.Relations
     /// </para>
     /// <para>
     /// Rebuild. <see cref="Rebuild"/> is the one rebuild loop of every level: egglog's passes at the root; in a child,
-    /// catch-up with its ancestors (union-find re-key, ancestor appends, the ancestors' dirty container ids and new
-    /// containers of classes) in the first pass, then per pass its container pass over its container layers, the
-    /// rewrite of its own rows, the hide-and-copy of ancestor rows naming its own losers (losers only) or a container
-    /// its pass changed in place, and the merge. Before the root is shared, at its freeze, it settles the rows written
-    /// since its last rebuild (<see cref="Settle"/>).
+    /// per pass its container pass over its container layers, the rewrite of its own rows, the hide-and-copy of
+    /// ancestor rows naming its own losers (losers only) or a container its pass changed in place, and the merge.
+    /// Before the root is shared, at its freeze, it settles the rows written since its last rebuild
+    /// (<see cref="Settle"/>).
     /// </para>
     /// </remarks>
     internal sealed partial class Context : IDisposable
@@ -65,7 +61,6 @@ namespace Eggnog.Relations
         readonly Context[] ancestors;
         readonly ContextOptions options;
         readonly Database database;
-        readonly DescendantGate gate = new();
         readonly List<Context> children = new();
         readonly IdBlockAllocator? idBlocks;
         readonly uint createdAt;
@@ -99,7 +94,8 @@ namespace Eggnog.Relations
         readonly DisplacedJournal? journal;
 
         /// <summary>
-        /// The parent's displaced count when the child was created: the first parent displacement it catches up with.
+        /// The parent's displaced count when the child was created, which stays its count for the child's whole life:
+        /// the parent is frozen.
         /// </summary>
         readonly int parentDisplacedAtCreation;
 
@@ -121,24 +117,15 @@ namespace Eggnog.Relations
         FlattenedUnionFind? flattened;
 
         /// <summary>
-        /// How far into the parent's displaced ids the child has caught up; a child is uf-current when this equals the
-        /// parent's <see cref="DisplacedCount"/>.
-        /// </summary>
-        int unionFindCursor;
-
-        /// <summary>
         /// The displaced count at the end of the last rebuild: rows past it are the next pass's delta, and a context is
         /// clean only when nothing lies past it.
         /// </summary>
         int journalMark;
 
-        long importedDisplacements;
-        long rekeyedMembers;
-
         /// <summary>
-        /// The thread domain; reassigned (on the domain's own thread) when an ancestor freezes, so read volatile.
+        /// The context's own thread domain, fixed at creation.
         /// </summary>
-        ThreadAffinityGuard domain;
+        readonly ThreadAffinityGuard domain;
 
         uint semiNaiveFloor;
 
@@ -146,13 +133,6 @@ namespace Eggnog.Relations
         /// The number of passes the last <see cref="Rebuild"/> ran (<see cref="LastRebuildPasses"/>). Domain thread only.
         /// </summary>
         int lastRebuildPasses;
-
-        /// <summary>
-        /// Whether the last <see cref="Rebuild"/> ended at its clean test, finding the context clean: what a child's
-        /// rebuild, which rebuilds this context first, reads instead of testing this context's chain again. Domain
-        /// thread only.
-        /// </summary>
-        bool foundClean;
 
         /// <summary>
         /// The largest epoch the context captured (<see cref="BeginEpoch"/>) or ran rules at (<see cref="UseEpoch"/>):
@@ -186,8 +166,6 @@ namespace Eggnog.Relations
             // Set later by Freeze.
             frozen = false;
             database.AttachRoot(this, store.IdCounter, store.ClockCounter);
-            database.RetractionGuard = store.Schema.RootGuard;
-            store.Schema.RootGuard.AttachRoot(this);
         }
 
         /// <summary>
@@ -205,9 +183,9 @@ namespace Eggnog.Relations
             Array.Copy(parent.ancestors, ancestors, parent.ancestors.Length);
             ancestors[parent.ancestors.Length] = this;
 
-            // A child of a frozen context runs serially (siblings may run concurrently); a child of a context
-            // that is not frozen never runs concurrently with it, so it inherits its heuristics.
-            var parallelism = options.Parallelism ?? (parent.IsFrozen ? ParallelHeuristics.Serial : parent.database.Parallelism);
+            // A child runs serially unless its options say otherwise: the children of a frozen context may run
+            // concurrently, one host thread each.
+            var parallelism = options.Parallelism ?? ParallelHeuristics.Serial;
             idBlocks = new IdBlockAllocator(store.Counters, store.IdCounter);
 
             // The parent is frozen, and so current with its own parent: its find is exact, and the child starts with an
@@ -218,14 +196,13 @@ namespace Eggnog.Relations
             overlayTable = new OverlayDisplacedTable(parentFinder, overlay, journal, parent.UnionFindTable);
             finder = overlayTable.Finder;
             finderForChildren = finder;
-            unionFindCursor = parent.DisplacedCount;
-            parentDisplacedAtCreation = unionFindCursor;
+            parentDisplacedAtCreation = parent.DisplacedCount;
             displacedInParentView = parent.DisplacedInViewCount;
             database = new Database(store.Root.Database, this, overlayTable, idBlocks, parallelism);
-            domain = parent.IsFrozen ? new ThreadAffinityGuard() : parent.Domain;
+            domain = new ThreadAffinityGuard();
 
-            // No layer yet. Every ancestor is frozen, as the parent is, so the child starts settled over all of them,
-            // from their final state.
+            // No layer yet. Every ancestor is frozen, as the parent is, so the child reads each of them in its final
+            // state.
             tables = new ContextTables(store.Schema, this);
             database.AttachLayers(tables);
 
@@ -233,8 +210,8 @@ namespace Eggnog.Relations
             // its container pass fills its own.
             containerLayers = new ContainerLayers(this, parent.containerLayers, idBlocks, parallelism);
 
-            // Read after every cursor is initialized (the union-find cursor and the row cursors above), so anything the
-            // parent wrote at an earlier epoch is already part of the child's starting view.
+            // Read after the child's structures are set up, so anything the parent wrote at an earlier epoch is part of
+            // the child's starting view.
             createdAt = store.ReadClock();
             semiNaiveFloor = createdAt;
         }
@@ -270,7 +247,7 @@ namespace Eggnog.Relations
         public Database Database => database;
 
         /// <summary>
-        /// Gets the child's layering: its layers, hidden sets, views and cursors; <c>null</c> at the root.
+        /// Gets the child's layering: its layers, hidden sets and views; <c>null</c> at the root.
         /// </summary>
         public ContextTables? Tables => tables;
 
@@ -282,22 +259,9 @@ namespace Eggnog.Relations
         public ContainerLayers? ContainerLayers => containerLayers;
 
         /// <summary>
-        /// Gets the context's container log, from which its live descendants learn of the containers of classes that
-        /// appear at its level (<see cref="Relations.ContainerLog"/>): the store's at the root
-        /// (<see cref="Store.ContainerLog"/>), the container layers' in a child (<see cref="ContainerLayers.Log"/>).
+        /// Gets the context's thread domain: its own, fixed at creation.
         /// </summary>
-        internal ContainerLog ContainerLog => containerLayers?.Log ?? store.ContainerLog;
-
-        /// <summary>
-        /// Gets the gate counting the context's live descendants.
-        /// </summary>
-        public DescendantGate Gate => gate;
-
-        /// <summary>
-        /// Gets the context's thread domain: shared with its parent unless the parent was frozen when this context was
-        /// created (or froze since).
-        /// </summary>
-        public ThreadAffinityGuard Domain => Volatile.Read(ref domain);
+        public ThreadAffinityGuard Domain => domain;
 
         /// <summary>
         /// Gets the clock reading taken when the context was created; 0 for the root. Every row this context or a
@@ -340,17 +304,6 @@ namespace Eggnog.Relations
         public bool IsFrozen => frozen;
 
         /// <summary>
-        /// Gets the number of the context's tables that its <see cref="Freeze"/> left uncompacted because live
-        /// descendants held their row ids; they keep their tombstones for good. 0 until the freeze completes, and for a
-        /// context frozen without live descendants.
-        /// </summary>
-        /// <remarks>
-        /// The database publishes the count before the rest of the freeze ends, so it is read only once the frozen
-        /// flag, written last, is set.
-        /// </remarks>
-        public int CompactionsBlockedAtFreeze => frozen ? database.CompactionsBlockedAtFreeze : 0;
-
-        /// <summary>
         /// Gets whether the context has been disposed.
         /// </summary>
         public bool IsDisposed => disposed;
@@ -362,89 +315,57 @@ namespace Eggnog.Relations
         public bool IsFaulted => faulted;
 
         /// <summary>
-        /// Gets whether the context may be read: not disposed or faulted, and either frozen or caught up with
-        /// everything — nothing merged since its last rebuild is left unrebuilt, and, in a child, no write is staged
-        /// and unmerged, its union-find is current with its parent's, and its parent is clean too. The walk up the chain
-        /// stops at the first frozen ancestor, so the cost is O(ancestors that are not frozen) levels.
+        /// Gets whether the context may be read: not disposed or faulted, and either frozen or up to date — nothing
+        /// merged since its last rebuild is left unrebuilt, and, in a child, no write is staged and unmerged. Only this
+        /// level is tested: a child's parent is frozen, and a frozen context with a live child is neither disposed nor
+        /// faulted.
         /// </summary>
         /// <remarks>
         /// At the root, writes staged and not merged do not make it unclean: they are invisible until merged, as in
         /// egglog. A child is not clean while its container pass has not consumed its journal
-        /// (<see cref="ContainerLayers.ContainerMark"/>), which a rebuild cut short by the clock can leave behind, or
-        /// while an ancestor that is not settled changed since it last caught up
-        /// (<see cref="ContextTables.NeedsCatchUp"/>), which includes, while the child has a displacement or a
-        /// container layer, an eq-sort container in the ancestor's container log that the pre-loop scan of its rebuild
-        /// has not read (<see cref="Relations.ContainerLog"/>, <see cref="ContainerLayers.ScanAdds"/>); nor while the
-        /// scan keeps such containers for the rebuild's catch-up, which claims, adopts or merges them
-        /// (<see cref="ContainerLayers.HasPending"/>).
+        /// (<see cref="ContainerLayers.ContainerMark"/>), which a rebuild cut short by the clock can leave behind.
         /// </remarks>
-        public bool IsClean => IsCleanBelow(parentClean: false);
-
-        /// <summary>
-        /// Gets <see cref="IsClean"/>, taking the parent as clean when <paramref name="parentClean"/> is set, which only
-        /// a caller that has just seen the parent clean, with nothing changed since, passes.
-        /// </summary>
-        bool IsCleanBelow(bool parentClean)
+        public bool IsClean
         {
-            // A loop up the chain rather than a recursion through the parent, so a chain of any depth needs no stack.
-            for (var c = this; ; c = c.parent!)
+            get
             {
-                if (c.disposed || c.faulted)
+                if (disposed || faulted)
                     return false;
 
-                if (c.frozen)
+                if (frozen)
                     return true;
 
-                if (c.parent is null)
-                    return c.journalMark == c.DisplacedCount;
+                if (parent is null)
+                    return journalMark == DisplacedCount;
 
-                var here = c.journalMark == c.journal!.Count
-                    && c.containerLayers!.ContainerMark == c.journalMark
-                    && c.containerLayers.HasPending == false
-                    && c.database.Catalog.Notifications.IsEmpty
-                    && c.unionFindCursor == c.parent.DisplacedCount
-                    && c.tables!.NeedsCatchUp == false;
-                if (here == false)
-                    return false;
-
-                // Only the first level's parent may be taken as clean.
-                if (parentClean)
-                    return true;
+                return journalMark == journal!.Count
+                    && containerLayers!.ContainerMark == journalMark
+                    && database.Catalog.Notifications.IsEmpty;
             }
         }
 
         /// <summary>
         /// Gets whether the context's views show what it sees now: <see cref="IsClean"/> without its term for writes
-        /// staged and not merged, at every level of the chain. Staged writes are invisible until merged (as at a root),
-        /// so they never make a view stale; a pending own rebuild (of its rows or its container layers), or an ancestor
-        /// change not caught up with (an eq-sort container the pre-loop scan of its rebuild has not read, or keeps for
-        /// the catch-up, included), do. What rule building, planning and a rule run in a child require
-        /// (<see cref="ThrowIfViewNotCurrent"/>). O(unfrozen ancestors).
+        /// staged and not merged. Staged writes are invisible until merged (as at a root), so they never make a view
+        /// stale; a pending own rebuild (of its rows or its container layers) does. What rule building, planning and a
+        /// rule run in a child require (<see cref="ThrowIfViewNotCurrent"/>). Only this level is tested, as in
+        /// <see cref="IsClean"/>.
         /// </summary>
         internal bool IsViewCurrent
         {
             get
             {
-                // A loop up the chain, as in IsCleanBelow.
-                for (var c = this; ; c = c.parent!)
-                {
-                    if (c.disposed || c.faulted)
-                        return false;
+                if (disposed || faulted)
+                    return false;
 
-                    if (c.frozen)
-                        return true;
+                if (frozen)
+                    return true;
 
-                    if (c.parent is null)
-                        return c.journalMark == c.DisplacedCount;
+                if (parent is null)
+                    return journalMark == DisplacedCount;
 
-                    var here = c.journalMark == c.journal!.Count
-                        && c.containerLayers!.ContainerMark == c.journalMark
-                        && c.containerLayers.HasPending == false
-                        && c.unionFindCursor == c.parent.DisplacedCount
-                        && c.tables!.NeedsCatchUp == false;
-                    if (here == false)
-                        return false;
-                }
+                return journalMark == journal!.Count
+                    && containerLayers!.ContainerMark == journalMark;
             }
         }
 
@@ -553,7 +474,7 @@ namespace Eggnog.Relations
         [MethodImpl(MethodImplOptions.NoInlining)]
         static void ThrowNotClean()
         {
-            throw new InvalidOperationException("The context has pending changes, or an ancestor has changed since it was rebuilt; call Rebuild() first.");
+            throw new InvalidOperationException("The context has pending changes; call Rebuild() first.");
         }
 
         [DoesNotReturn]

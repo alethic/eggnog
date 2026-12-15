@@ -701,8 +701,8 @@ Extractors over a frozen scope may run concurrently, one per thread.
 - `Scope.Dispose()` never throws. It makes the scope unusable at once (`ObjectDisposedException` on new calls); its
   calls already in progress complete, and its class values stay usable in its live descendants (section 2.2). Its
   engine state and local rules are released when it has no live children (transient query children included) and no
-  call is in progress in its domain on another thread; whichever thread removes the last obstacle releases it.
-  Disposing the root does nothing. So a frozen schema can be retired while queries beneath it finish.
+  call of it is in progress; whichever thread removes the last obstacle releases it. Disposing the root does nothing. So
+  a frozen schema can be retired while queries beneath it finish.
 - A `RuleEvaluationException` from a run or a write leaves the scope usable, as egglog's failed run or command leaves
   its e-graph (`(fail (run 1))` goes on). There is no rollback. A failure stops the iteration's join, as egglog's panic
   triggers an early stop (`egglog-bridge/src/lib.rs:1459`, `1508`): the batches of matches already formed still run, each
@@ -726,7 +726,7 @@ Extractors over a frozen scope may run concurrently, one per thread.
 
   | State | Left behind after the scope is released |
   |---|---|
-  | Its rows, layers, union-find overlay, journal and cursors | nothing |
+  | Its rows, layers, union-find overlay and journal | nothing |
   | Its local rules, their engine rules, variants and call-site external functions | nothing; freed rule and external-function ids are reused |
   | The worklists of its local rules' scheduled forms (section 2.6) | the tables, since an engine table is never freed: each waits for another scheduled rule of the same columns, but one a failed step may have left rows in stays unused |
   | Values it interned: constants, primitive and merge results | all of them, in the graph's pools (section 2.2) |
@@ -946,7 +946,7 @@ disposed, as egglog's push and pop leave interned values behind; a container ove
 takes its id from the shared counter, not from the child's blocks, so it is never local to the child. A container of
 classes a child interns is the exception: it goes into the child's own container layers ("Interning in a child"
 below). A disposed
-child frees its own layers, overlay, journal and cursors once it has no live children; nothing else.
+child frees its own layers, overlay and journal once it has no live children; nothing else.
 
 **Ids and time.** The store has one id counter and one clock. The root mints ids directly; a child mints from blocks
 reserved on the shared counter (`IdBlockAllocator`), so ids are unique store-wide and "is this id local to the child"
@@ -965,8 +965,8 @@ rebuilds:
 
 - host writes mint while they are planned, and a flush that runs out before its merge drops its staged host writes;
 - a run reads the clock before its iteration, and a rebuild before each pass; a rebuild that runs out after its first
-  pass first ends the passes that ran, as its loop ends (cursors committed, hidden sets sealed, views dropped), so the
-  context is clean if they left nothing to do, and a later rebuild goes on from the journal mark otherwise;
+  pass keeps what the passes that ran did (each pass's merge seals its hidden sets and drops the views it made stale),
+  so the context is clean if they left nothing to do, and a later rebuild goes on from the journal mark otherwise;
 - a rule search that runs out of ids discards everything it staged, in the layers it created and the ones it found;
 - a child's constructor reads the clock before it is published.
 
@@ -1078,10 +1078,10 @@ domain is refused rather than made to wait. Children of frozen contexts run side
 drives it from (section 3.9). A chain may be any depth, as egglog's stack of pushes may: a `LayeredSubset` keeps a
 64-bit mask of its nonempty layers below 64 and finds deeper ones by their per-layer entries, and a frame's dense
 refinement of a layer past 255, which its entry's layer byte does not hold, is a node the frame owns. Every walk over
-the levels of a chain (a rebuild, a clean test, a view build, a release) is a loop rather than a recursion, so depth
-costs no stack. A child's clean test stops at its parent, which is frozen, and a level's view is built in O(d) plus the
-levels that hide rows of the table. Building a chain of n levels costs O(n²) in all, the per-ancestor gate entries of
-each new child, where egglog's push copies the e-graph.
+the levels of a chain (a rebuild's hide-and-copy step, a view build, a release) is a loop rather than a recursion, so
+depth costs no stack. A child's clean test reads only its own level, since its parent is frozen, and a level's view is
+built in O(d) plus the unions of the hidden sets. Building a chain of n levels costs O(n²) in all, the ancestor array
+each new child copies, where egglog's push copies the e-graph.
 
 **Compaction.** A table compacts on egglog's trigger (more tombstones than half its physical rows, and more than 16),
 and at freeze whenever it has a tombstone. Compaction renumbers rows and starts a new generation, while every live
@@ -1243,8 +1243,7 @@ counts and thread counts.
 
 `EGraphContext.CheckInvariants` checks a context after every step of the context differentials: overlay keys canonical
 in the parent, a child's equalities including its parent's, every hidden row with a reason, no child-local id in an
-ancestor, cursors valid, lookups agreeing along every path. Debug builds also assert the engine's internal invariants
-(`Debug.Assert`).
+ancestor, lookups agreeing along every path. Debug builds also assert the engine's internal invariants (`Debug.Assert`).
 
 ### 5.5 Allocation probes and counters
 

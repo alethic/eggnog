@@ -9,8 +9,8 @@ namespace Eggnog
 
         // egglog's delete: a top-level delete (Scope.Delete), and a primitive's remove in a host write. A key's terms are
         // evaluated as egglog's top-level action evaluates them (a missing constructor term is made, a function read must
-        // find a value), and a row that does not exist plans nothing. A scope deletes only when the engine's retraction
-        // guard lets it (no live descendant, no writable parent), which the batch checks before it plans anything.
+        // find a value), and a row that does not exist plans nothing. Below the root a scope deletes no row of a
+        // function whose merge is not a lattice, which the batch checks before it plans anything.
         //
         // egglog's flush applies a command's removals before its inserts, and its lookups see no staged removal. The
         // batch flushes once, its removals before its inserts too, so it plans a deletion at the write point of its
@@ -309,13 +309,10 @@ namespace Eggnog
         /// <summary>
         /// Checks that the scope may delete rows of <paramref name="table"/>.
         /// </summary>
-        /// <exception cref="InvalidOperationException">The scope has live descendants or a writable parent, or the table
-        /// is a function with a merge that is not a lattice and the scope is not the root.</exception>
+        /// <exception cref="InvalidOperationException">The table is a function with a merge that is not a lattice and
+        /// the scope is not the root.</exception>
         void CheckDeletable(TableHandle table)
         {
-            if (engine.RetractionRefusal is { } why)
-                throw new InvalidOperationException($"Scope '{scope.Path}' may not delete rows of '{table.Name}': {why}.");
-
             if (table is FunctionHandle { Merge: { } merge } && scope.IsRoot == false)
                 throw new InvalidOperationException(
                     $"'{table.Name}' has the merge '{merge.Name}', which is not a lattice, so only the root may write it, and a deletion below the root hides the row in a layer of the scope.");

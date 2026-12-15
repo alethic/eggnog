@@ -10,8 +10,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Adds to <paramref name="violations"/> every violation of the tables invariants of the clean context: unique
-        /// keys, canonical ids, hidden content, sealing, generations, cursors and stamps over what the context holds
-        /// and hides, no local id of the context in an ancestor layer, and every own layer adopted with nothing staged.
+        /// keys, canonical ids, hidden content, sealing and stamps over what the context holds and hides, no local id
+        /// of the context in an ancestor layer, and every own layer adopted with nothing staged.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -25,10 +25,9 @@ namespace Eggnog.Relations
         /// <item><description>adoption: every own layer is adopted and has no staged write;</description></item>
         /// <item><description>stamps: each own layer's timestamp column is nondecreasing and every live own row carries
         /// a timestamp of at least <see cref="Context.CreatedAt"/>;</description></item>
-        /// <item><description>canonical ids: every id cell of every live own row is canonical in the context; no
-        /// visible ancestor row names one of the context's own displacements (through the ancestors' rebuild indexes);
-        /// and every visible row an ancestor appended since the context's creation is canonical in
-        /// it;</description></item>
+        /// <item><description>canonical ids: every id cell of every live own row is canonical in the context, and no
+        /// visible ancestor row names one of the context's own displacements (through the ancestors' rebuild
+        /// indexes);</description></item>
         /// <item><description>unique keys: no ancestor row with the key of a live own row is visible (an ancestor's own
         /// rows are unique in its view, and the context's view of them only shrinks);</description></item>
         /// <item><description>hidden content: every hidden row is invisible to the parent, or the context retracted
@@ -37,22 +36,17 @@ namespace Eggnog.Relations
         /// function (<see cref="CarrierHolds"/>);</description></item>
         /// <item><description>keys below a hide: no row with a hidden row's key is visible below its layer, which the
         /// point lookups rely on;</description></item>
-        /// <item><description>generations and cursors: every hidden set is of its layer's generation, every cursor
-        /// equals its ancestor's layer versions and change stamp and lies within its ancestor's container log, and the
-        /// settled ancestors are frozen;</description></item>
         /// <item><description>local ids: no ancestor layer's rebuild index lists an id of the context's
         /// blocks.</description></item>
         /// </list>
         /// <para>
         /// Each violation starts with the name of its check, as listed (<c>sealing:</c>, <c>adoption:</c>,
         /// <c>stamps:</c>, <c>canonical ids:</c>, <c>unique keys:</c>, <c>hidden content:</c>,
-        /// <c>keys below a hide:</c>, <c>generations:</c>, <c>cursors:</c>, <c>local ids:</c>); a settled ancestor that
-        /// is not frozen is a <c>cursors:</c> violation.
+        /// <c>keys below a hide:</c>, <c>local ids:</c>).
         /// </para>
         /// <para>
-        /// Cost: O(own rows × depth + hidden rows × depth + own displacements × depth + rows appended by ancestors since
-        /// the context's creation + reserved local ids × tables × depth) probes; the rebuild indexes of ancestors that are
-        /// not frozen are refreshed (they share the context's thread domain and are idle).
+        /// Cost: O(own rows × depth + hidden rows × depth + own displacements × depth + reserved local ids × tables ×
+        /// depth) probes, through the rebuild indexes the ancestors' freezes built.
         /// </para>
         /// </remarks>
         /// <param name="violations">Receives one line per violation.</param>
@@ -67,13 +61,12 @@ namespace Eggnog.Relations
                     CheckLayer(violations, layer);
 
             CheckAncestorRows(violations);
-            CheckCursors(violations);
             CheckLocalIdsAbsent(violations);
         }
 
         /// <summary>
         /// The checks of one own layer: adoption, stamps, canonical ids and unique keys over its rows, and sealing,
-        /// generations, keys below a hide and hidden content over its hides.
+        /// keys below a hide and hidden content over its hides.
         /// </summary>
         void CheckLayer(List<string> violations, TableLayer layer)
         {
@@ -129,7 +122,7 @@ namespace Eggnog.Relations
                 }
             }
 
-            // Hides: sealing and generations, then each hidden row.
+            // Hides: sealing, then each hidden row.
             List<int>? hidden = null;
             for (var j = 0; j < depth; j++)
             {
@@ -144,9 +137,6 @@ namespace Eggnog.Relations
 
                 if (set.IsSealed == false)
                     Context.Report(violations, $"sealing: the hidden set of table {table} over depth {j} is not sealed");
-
-                if (set.Generation != ancestor.Version.Major)
-                    Context.Report(violations, $"generations: the hidden set of table {table} over depth {j} is of generation {set.Generation}, the layer of {ancestor.Version.Major}");
 
                 (hidden ??= new List<int>()).Clear();
                 set.CopyTo(hidden);
@@ -240,14 +230,12 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Canonical ids in ancestor rows: no visible ancestor row names an own displacement of the context, and every
-        /// visible row an ancestor appended since the context's creation is canonical in it.
+        /// Canonical ids in ancestor rows: no visible ancestor row names an own displacement of the context.
         /// </summary>
         void CheckAncestorRows(List<string> violations)
         {
             var journal = owner.Journal!;
             var blocks = owner.IdBlocks!;
-            var find = owner.UnionFind;
             foreach (var table in schema.FunctionTables)
             {
                 if (schema[table] is not { IsContextPrivate: false } s || s.RebuildColumns.Length == 0)
@@ -256,82 +244,20 @@ namespace Eggnog.Relations
                 var floor = ClearedFloor(table);
                 for (var j = floor; j < depth; j++)
                 {
-                    if (AncestorLayer(j, table) is not { } layer)
+                    if (AncestorLayer(j, table) is not { Count: > 0 } layer)
                         continue;
 
                     // Own displacements, through the layer's rebuild index.
                     var index = layer.SharedRebuildIndex()!.Data;
                     foreach (var id in journal.Ids)
                     {
-                        if (blocks.Contains(id) || owner.IsOwnDisplacement(id) == false || index.TryGetSubset(id, out var rows) == false)
+                        if (blocks.Contains(id) || index.TryGetSubset(id, out var rows) == false)
                             continue;
 
                         foreach (var r in rows)
                             if (layer.Rows.IsStale(r) == false && HiddenBetween(table, j, r) == false)
                                 Context.Report(violations, $"canonical ids: row {r} of table {table} at depth {j} is visible and names {id}, which the context displaced");
                     }
-
-                    // Rows appended since the context's creation.
-                    if (j < settledAtCreation || creationRows[j] is not { } atCreation)
-                        continue;
-
-                    var start = (uint)table.Index < (uint)atCreation.Length && atCreation[table.Index].Major == layer.Version.Major ? atCreation[table.Index].Minor : 0;
-                    for (var r = start; r < layer.Rows.Count; r++)
-                    {
-                        if (layer.Rows.IsStale(r) || HiddenBetween(table, j, r))
-                            continue;
-
-                        var cells = layer.Rows.GetRow(r);
-                        foreach (var column in s.RebuildColumns)
-                        {
-                            var id = cells[column.Rep];
-                            if (find.Find(id) != id)
-                                Context.Report(violations, $"canonical ids: row {r} of table {table} at depth {j}, appended after the context was created, is visible and names {id}, which is {find.Find(id)} here");
-                        }
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// Cursors and generations: the settled ancestors are frozen, and every cursor equals its ancestor's layer
-        /// versions and change stamp, as after every rebuild, and is at most the counts of its ancestor's container
-        /// log. Its Added position may lag: new entries do not make a context with no displacement and no container
-        /// layer unclean (<see cref="NeedsCatchUp"/>), so it consumes them only at its next rebuild.
-        /// </summary>
-        void CheckCursors(List<string> violations)
-        {
-            for (var a = 0; a < settled; a++)
-                if (chain[a].IsFrozen == false)
-                    Context.Report(violations, $"cursors: the ancestor at depth {a} is settled but not frozen");
-
-            for (var a = settled; a < depth; a++)
-            {
-                if (cursors[a] is not { } cursor)
-                {
-                    Context.Report(violations, $"cursors: the unsettled ancestor at depth {a} has no cursor");
-                    continue;
-                }
-
-                if (cursor.Stamp != chain[a].Database.ChangeStamp)
-                    Context.Report(violations, $"cursors: the cursor into depth {a} is at stamp {cursor.Stamp}, the ancestor at {chain[a].Database.ChangeStamp}");
-
-                // The ancestor's container log is active while the context lives, so it was never cleared under it.
-                var log = chain[a].ContainerLog;
-                if (cursor.Added > log.AddedCount || cursor.Dirty > log.DirtyCount)
-                    Context.Report(violations, $"cursors: the cursor into the container log at depth {a} is at {cursor.Added} Added entries and {cursor.Dirty} Dirty ids, the log holds {log.AddedCount} and {log.DirtyCount}");
-
-                foreach (var table in schema.FunctionTables)
-                {
-                    if (schema[table] is not { IsContextPrivate: false })
-                        continue;
-
-                    var expected = AncestorLayer(a, table)?.Version ?? default;
-                    var seen = cursor.RowsOrDefault(table);
-                    if (seen.Major != expected.Major)
-                        Context.Report(violations, $"generations: the cursor into table {table} at depth {a} is of generation {seen.Major}, the layer of {expected.Major}");
-                    else if (seen.Minor != expected.Minor)
-                        Context.Report(violations, $"cursors: the cursor into table {table} at depth {a} is at row {seen.Minor}, the layer has {expected.Minor}");
                 }
             }
         }
@@ -353,7 +279,7 @@ namespace Eggnog.Relations
 
                 for (var j = 0; j < depth; j++)
                 {
-                    if (AncestorLayer(j, table) is not { } layer)
+                    if (AncestorLayer(j, table) is not { Count: > 0 } layer)
                         continue;
 
                     var index = layer.SharedRebuildIndex()!.Data;

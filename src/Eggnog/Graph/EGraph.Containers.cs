@@ -72,13 +72,13 @@ namespace Eggnog
         /// <c>(push)</c> as well (tests/container-rebuild.egg): that changes a definition, the set of container types
         /// and whether one holds ids, not the root's state, so, as <see cref="ValueContainers{TContainer}"/>, it takes no
         /// domain of a frozen root, whose children may run on other threads meanwhile. The engine publishes the new
-        /// environment copy-on-write, and the flag of one that comes to hold ids with a volatile write after giving it the
-        /// root's container log (<see cref="Relations.ContainerValues.RegisterType{TContainer}"/>), so a child's
-        /// container pass and catch-up, which look the types up on each pass, see the type whole, as one that holds ids
-        /// or not, and its layers make the type's layer on first use whatever the type's id. An environment registered
-        /// or made to hold ids while the root is frozen holds no container of classes itself, since a frozen root interns
-        /// none: its containers so far, interned from any scope, hold values only, and the containers of classes its
-        /// children make live in their own container layers.
+        /// environment copy-on-write, and the flag of one that comes to hold ids with a volatile write
+        /// (<see cref="Relations.ContainerValues.RegisterType{TContainer}"/>), so a child's container pass, which looks
+        /// the types up on each pass, sees the type whole, as one that holds ids or not, and its layers make the type's
+        /// layer on first use whatever the type's id. An environment registered or made to hold ids while the root is
+        /// frozen holds no container of classes itself, since a frozen root interns none: its containers so far,
+        /// interned from any scope, hold values only, and the containers of classes its children make live in their own
+        /// container layers.
         /// </remarks>
         /// <typeparam name="TContainer">The container type.</typeparam>
         /// <returns>The environment.</returns>

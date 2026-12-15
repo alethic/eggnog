@@ -273,7 +273,7 @@ namespace Eggnog.Relations
         /// <summary>
         /// Makes the table read-only for good, because its context is freezing: the one freeze hook of every table
         /// kind. Implementations finish the work a frozen reader must not pay for (the root's union-find compresses
-        /// every path; a sorted-writes table compacts where its gate allows and brings its rebuild index up to date)
+        /// every path; a sorted-writes table compacts if it holds a tombstone and brings its rebuild index up to date)
         /// and seal their pending state, so that staging into the table throws and it never merges again. A second call
         /// does nothing. Requires exclusive access.
         /// </summary>

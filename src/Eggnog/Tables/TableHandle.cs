@@ -80,13 +80,6 @@ namespace Eggnog
         public override string ToString() => Name;
 
         /// <summary>
-        /// Gets whether this is a scheduler's worklist (<see cref="ScheduledRule"/>): a context-private relation of the
-        /// matches chosen for one step, which its action rule deletes as it fires them. Never listed in
-        /// <see cref="EGraph.Tables"/>; its deletions are bookkeeping, not a rule's deletion.
-        /// </summary>
-        internal bool IsWorklist { get; set; }
-
-        /// <summary>
         /// Gets the key columns' types, as an array.
         /// </summary>
         internal ColumnType[] KeyArray

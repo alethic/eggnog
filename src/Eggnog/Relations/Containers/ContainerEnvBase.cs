@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace Eggnog.Relations
 {
@@ -45,16 +44,6 @@ namespace Eggnog.Relations
         /// may come to hold ids (<see cref="MarkHoldsIds"/>) while other threads intern or look containers up.
         /// </summary>
         public bool HoldsIds => holdsIds;
-
-        /// <summary>
-        /// Gets the container log of the level this environment belongs to, which it records every container of classes
-        /// that appears in it into while the log is active (<see cref="ContainerLog"/>): the root's for the environments
-        /// of the root's <see cref="ContainerValues"/> that hold e-class ids, a child's for its layers' own environments;
-        /// <c>null</c> otherwise (and for an environment made outside either). Set by <see cref="ContainerLog.Attach"/>
-        /// before the environment is published or holds ids, so a thread that reads <see cref="HoldsIds"/> set, or finds
-        /// the environment, reads the log.
-        /// </summary>
-        public ContainerLog? Log { get; internal set; }
 
         /// <summary>
         /// Gets the environment's id in its <see cref="ContainerValues"/>.
@@ -146,67 +135,13 @@ namespace Eggnog.Relations
         internal abstract void RebuildLayer(ContainerLayers layers, ReadOnlySpan<uint> delta, ReadOnlySpan<uint> ownLosers, ContainerRebuildSummary summary);
 
         /// <summary>
-        /// Classifies <paramref name="entry"/>, an Added entry of the container log of the ancestor at depth
-        /// <paramref name="depth"/> of the child context whose layers are <paramref name="layers"/>, this being the
-        /// root's environment of the entry's type: <see cref="ContainerLayers.ClassifyAdded{TContainer}"/>, reached
-        /// through the type-erased environment, as a rebuild reaches each type. Changes nothing. Domain thread of the
-        /// child only.
+        /// Makes the environment one that holds e-class ids: for a container type registered over base values first and
+        /// later over an eq sort, as egglog keeps both in one environment, telling them apart by <c>do_rebuild</c>
+        /// (<see cref="IContainerValue{TSelf}.HoldsIds"/>). Its containers so far hold no ids, so no child holds a
+        /// displacement of theirs. Called by <see cref="ContainerValues.RegisterType{TContainer}"/> under its lock;
+        /// other threads may read <see cref="HoldsIds"/> meanwhile, and the volatile write of the flag publishes it.
         /// </summary>
-        /// <param name="layers">The child's container layers.</param>
-        /// <param name="depth">The ancestor's depth.</param>
-        /// <param name="entry">The entry.</param>
-        /// <param name="rebuilder">The child's union-find canonicalizer.</param>
-        /// <returns>The entry's class.</returns>
-        internal abstract ContainerCatchUpClass ClassifyAdded(ContainerLayers layers, int depth, ContainerLogEntry entry, Rebuilder rebuilder);
-
-        /// <summary>
-        /// Settles <paramref name="entry"/>, an Added entry of the ancestor at depth <paramref name="depth"/> whose
-        /// content the child's layer of its type holds under another id, this being the root's environment of the
-        /// entry's type: <see cref="ContainerLayers.SettleCollision{TContainer}"/>, type-erased. Domain thread of the
-        /// child only, in the first pass of its rebuild.
-        /// </summary>
-        /// <param name="layers">The child's container layers.</param>
-        /// <param name="depth">The ancestor's depth.</param>
-        /// <param name="entry">The entry.</param>
-        /// <param name="state">The state the merge stages its union in.</param>
-        internal abstract void SettleCollision(ContainerLayers layers, int depth, ContainerLogEntry entry, ExecutionState state);
-
-        /// <summary>
-        /// Moves the Added entries this environment buffered for <see cref="Log"/> to <paramref name="destination"/>,
-        /// each shard's buffer swapped out under that shard's lock. Called by <see cref="ContainerLog.Drain"/> under the
-        /// log's lock.
-        /// </summary>
-        /// <param name="destination">Receives the entries, shard by shard.</param>
-        internal abstract void DrainLogBuffers(List<ContainerLogEntry> destination);
-
-        /// <summary>
-        /// Discards the Added entries this environment buffered for <see cref="Log"/>, each shard's under that shard's
-        /// lock. Called by <see cref="ContainerLog.Clear"/> under the log's lock.
-        /// </summary>
-        internal abstract void DiscardLogBuffers();
-
-        /// <summary>
-        /// Gets the number of Added entries this environment has buffered for <see cref="Log"/> and not drained, counted
-        /// under each shard's lock. For the invariant checker.
-        /// </summary>
-        internal abstract int BufferedLogEntries { get; }
-
-        /// <summary>
-        /// Makes the environment one that holds e-class ids, recording into <paramref name="log"/> from then on: for a
-        /// container type registered over base values first and later over an eq sort, as egglog keeps both in one
-        /// environment, telling them apart by <c>do_rebuild</c> (<see cref="IContainerValue{TSelf}.HoldsIds"/>). Its
-        /// containers so far hold no ids, so no child holds a displacement of theirs, and none is a container of classes
-        /// the log should have recorded. Called by <see cref="ContainerValues.RegisterType{TContainer}"/> under its
-        /// lock; other threads may read <see cref="HoldsIds"/> meanwhile.
-        /// </summary>
-        /// <param name="log">The container log of the <see cref="ContainerValues"/> holding it.</param>
-        internal void MarkHoldsIds(ContainerLog log)
-        {
-            // The log first: the volatile write of the flag publishes it, so a thread that reads the flag set records
-            // into the log.
-            log.Attach(this);
-            holdsIds = true;
-        }
+        internal void MarkHoldsIds() => holdsIds = true;
 
     }
 

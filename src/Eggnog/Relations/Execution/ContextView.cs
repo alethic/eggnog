@@ -22,10 +22,10 @@ namespace Eggnog.Relations
     /// </para>
     /// <para>
     /// In a child the members that read rows require the context's views to be current
-    /// (<see cref="Context.ThrowIfViewNotCurrent"/>): a context whose own rebuild is pending, or whose ancestors changed
-    /// since it caught up, would otherwise plan or snapshot against stale views. Writes staged and not merged do not
-    /// matter, as they are invisible until merged. The union-find has no view in a child, where only action lookups
-    /// reach it: asking for it throws <see cref="NotSupportedException"/>.
+    /// (<see cref="Context.ThrowIfViewNotCurrent"/>): a context whose own rebuild is pending would otherwise plan or
+    /// snapshot against stale views. Writes staged and not merged do not matter, as they are invisible until merged.
+    /// The union-find has no view in a child, where only action lookups reach it: asking for it throws
+    /// <see cref="NotSupportedException"/>.
     /// </para>
     /// <para>
     /// Cold path: planning and rule-set building. Thread-safe for reads while nothing merges; the root's view cache
