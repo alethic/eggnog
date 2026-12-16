@@ -21,8 +21,8 @@ namespace Eggnog.Relations.Tests
     /// </summary>
     /// <remarks>
     /// What lies outside the copy is left out: the change stamp, the restore count, a recorded failure, the rule
-    /// generations, and the contents of the intern tables, which the copy shares, so that a value interned inside a
-    /// level stays interned after its restore.
+    /// generations, and the contents of the intern tables, which the copy shares for the types registered before the
+    /// save, so that a value interned inside a level in one of those types stays interned after its restore.
     /// </remarks>
     sealed class RootState
     {
@@ -115,7 +115,8 @@ namespace Eggnog.Relations.Tests
         /// Captures what an e-graph keeps beside its database: the rule table's slots (rules and their plans by
         /// identity), reservations, free list and counts; the root's rule progress; the schema's entries, and whether
         /// each is over the database's own entry; the functions by identity; the action map; the panic cache; the
-        /// report level; the root's rebuild marks; and whether the e-graph's union-find is the store's.
+        /// report level; the root's journal mark, semi-naive floor and latest epoch; and whether the e-graph's
+        /// union-find is the store's.
         /// </summary>
         /// <param name="egraph">The e-graph.</param>
         /// <returns>The state.</returns>

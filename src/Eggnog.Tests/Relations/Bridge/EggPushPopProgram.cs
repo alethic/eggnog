@@ -35,10 +35,13 @@ namespace Eggnog.Relations.Tests
     /// deterministically, so a replayed command returns what it returned when it first ran, and every id made before a
     /// push that a test holds across its pop (a <see cref="FunctionId"/>, an <see cref="EGraphRuleId"/>, an
     /// <see cref="ExternalFunctionId"/>, the <see cref="Value"/> of a class or a container) names the same thing in the
-    /// fresh e-graph. The delegates a command takes (a rule's body, a primitive) run again at each replay, in the fresh
-    /// e-graph and not in <see cref="EGraph"/>, so they reach an e-graph only through their arguments, take from this
-    /// program only its sorts and values (<see cref="Unit"/>, <see cref="Int"/>, <see cref="Str"/>), which name the
-    /// same in both e-graphs, and capture nothing that changes after the command, such as a <c>for</c> loop's variable.
+    /// fresh e-graph. Replays also rely on these programs' runs after a restore meeting their matches as runs with no
+    /// save do: a command after an earlier pop that met one of the layout differences of a restored root (decisions
+    /// row 24) could fail the check without a defect. The delegates a command takes (a rule's body, a primitive) run
+    /// again at each replay, in the fresh e-graph and not in <see cref="EGraph"/>, so they reach an e-graph only
+    /// through their arguments, take from this program only its sorts and values (<see cref="Unit"/>,
+    /// <see cref="Int"/>, <see cref="Str"/>), which name the same in both e-graphs, and capture nothing that changes
+    /// after the command, such as a <c>for</c> loop's variable.
     /// </para>
     /// <para>
     /// A command that throws is not recorded, and what it wrote before it threw is in no log, so the log does not

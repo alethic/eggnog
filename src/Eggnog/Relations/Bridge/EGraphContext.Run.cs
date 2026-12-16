@@ -118,11 +118,12 @@ namespace Eggnog.Relations
         /// <summary>
         /// Brings the root up to date for a save (<see cref="EGraph.SaveRoot"/>): every write staged at the root and
         /// not merged, whether an exception left it or a raw escape that was not flushed staged it, is merged, and a
-        /// union-find that grew since the last rebuild is rebuilt, so the save copies merged, canonical rows only, as
-        /// egglog's push always finds them, every command having flushed. A failure recorded before or during the
-        /// catch-up stays recorded for the next run, unlike the context API's other flushes of host writes, which throw
-        /// it: egglog's push takes no panic (src/lib.rs:704-709), and its next <c>run_rules</c> does
-        /// (egglog-bridge/src/lib.rs:596-598).
+        /// union-find that grew since the last rebuild is rebuilt, so the save copies merged rows only, with no union
+        /// left unrebuilt, as egglog's push finds them after a command that completes; a raw write that names an id
+        /// displaced before the last rebuild leaves its row stale until the next rebuild, as anywhere at the root
+        /// (<see cref="Context.CheckInvariants"/>). A failure recorded before or during the catch-up stays recorded for
+        /// the next run, unlike the context API's other flushes of host writes, which throw it: egglog's push takes no
+        /// panic (src/lib.rs:704-709), and its next <c>run_rules</c> does (egglog-bridge/src/lib.rs:596-598).
         /// </summary>
         /// <remarks>
         /// <para>
@@ -135,9 +136,11 @@ namespace Eggnog.Relations
         /// (egglog-bridge/src/lib.rs:946-959). With nothing pending it costs three tests and no epoch.
         /// </para>
         /// <para>
-        /// A merge that throws propagates, and the root is as a failed flush or rebuild leaves it. Called inside the
-        /// root's domain, on a root that is not frozen, before the save takes the e-graph's definition locks, so the
-        /// merge functions it runs hold the domain alone, as in any flush.
+        /// A merge that throws propagates, and the root is as a failed flush or rebuild leaves it. A host write that a
+        /// merge function stages here stays staged, since none of the catch-up's flushes replays it, and the save then
+        /// refuses the root (<see cref="EGraph.SaveRoot"/>). Called inside the root's domain, on a root that is not
+        /// frozen, before the save takes the e-graph's definition locks, so the merge functions it runs hold the domain
+        /// alone, as in any flush.
         /// </para>
         /// </remarks>
         /// <exception cref="OverflowException">The clock or the ids ran out.</exception>

@@ -308,7 +308,9 @@ namespace Eggnog.Relations.Tests
 
         /// <summary>
         /// Writes staged and not merged are refused, whether the table is notified or staged into without a
-        /// notification; once they are merged, the save goes through.
+        /// notification, and so is a table notified with nothing staged, which the copy would carry notified: a
+        /// notification by the check of the notified tables, a write staged without one by the check of each table.
+        /// Once they are merged, the save goes through.
         /// </summary>
         [Fact]
         public void ASaveRefusesStagedWrites()
@@ -318,16 +320,22 @@ namespace Eggnog.Relations.Tests
             var db = root.Database;
             var a = root.NewId();
             var b = root.NewId();
+            const string Notified = "Writes are staged and not merged; merge them before saving the root.";
 
             DatabaseTestUtil.Stage(db, f, DatabaseTestUtil.R(a, b, store.ReadClock()));
-            Assert.Contains("staged", Assert.Throws<InvalidOperationException>(() => store.SaveRoot()).Message);
+            Assert.Equal(Notified, Assert.Throws<InvalidOperationException>(() => store.SaveRoot()).Message);
+            db.MergeAll();
+
+            db.Catalog.Notifications.Notify(f);
+            Assert.False(db.GetTable(f).HasPendingWrites);
+            Assert.Equal(Notified, Assert.Throws<InvalidOperationException>(() => store.SaveRoot()).Message);
             db.MergeAll();
 
             var buffer = db.GetTable(f).NewBuffer();
             buffer.StageInsert(DatabaseTestUtil.R(b, a, store.ReadClock()));
             buffer.Flush();
             Assert.True(db.Catalog.Notifications.IsEmpty);
-            Assert.Contains("staged", Assert.Throws<InvalidOperationException>(() => store.SaveRoot()).Message);
+            Assert.Equal($"Table {f} has staged writes that are not merged; merge them before saving the root.", Assert.Throws<InvalidOperationException>(() => store.SaveRoot()).Message);
             db.MergeTable(f);
             Assert.Equal(0, store.OpenLevels);
 

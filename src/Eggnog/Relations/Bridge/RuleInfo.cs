@@ -80,7 +80,7 @@ namespace Eggnog.Relations
         public int Generation { get; }
 
         /// <summary>
-        /// Gets the timestamp of the rule's last successful run in the e-graph's root context, zero if it never ran
+        /// Gets the timestamp of the rule's last committed run in the e-graph's root context, zero if it never ran
         /// there: egglog's <c>last_run_at</c>, read from the root's <see cref="RuleProgress"/>. A view kept for the
         /// root's egglog-compatible API; each context keeps its own progress.
         /// </summary>

@@ -30,9 +30,8 @@ namespace Eggnog.Relations
     /// <see cref="LookupId"/>, <see cref="TableSize"/>, <see cref="ForEach(FunctionId, FunctionRowCallback)"/>,
     /// <see cref="WithExecutionState{TResult}"/>, <see cref="FreshId"/>, <see cref="ClearTable"/>, <see cref="Rebuild"/>)
     /// runs on <see cref="Root"/> with egglog's semantics: rows are written as given and read as committed, and a panic a
-    /// flush records is reported by the next run. It departs from egglog in two ways: a rule's semi-naive progress is
-    /// not committed after a run that recorded a failure, and every Id constant of a rule runs in its canonical form,
-    /// so a rule whose constant lost a union keeps matching its class.
+    /// flush records is reported by the next run. Unlike in egglog, every Id constant of a rule runs in its canonical
+    /// form, so a rule whose constant lost a union keeps matching its class.
     /// </para>
     /// <para>
     /// Timestamps. Every row written in a run, a flush or a rebuild pass is stamped with the clock's value when it

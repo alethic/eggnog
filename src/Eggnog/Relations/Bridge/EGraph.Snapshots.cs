@@ -22,9 +22,12 @@ namespace Eggnog.Relations
         /// <para>
         /// The root catches up first (<see cref="EGraphContext.CatchUpForSave"/>): every write staged at the root and
         /// not merged is merged, and a union-find that grew since the last rebuild is rebuilt, so the copy holds
-        /// merged, canonical rows only, as egglog's push always finds them. A failure recorded and not taken stays for
-        /// the next run, as egglog's push takes no panic. A merge of the catch-up that throws propagates, and nothing
-        /// is saved. The level opens last (<see cref="Relations.Store.CommitSave"/>), so a save that throws opens none.
+        /// merged rows only, with no union left unrebuilt, as egglog's push finds them after a command that completes;
+        /// a raw write that names an id displaced before the last rebuild leaves its row stale until the next rebuild,
+        /// as anywhere at the root. A failure recorded and not taken stays for the next run, as egglog's push takes no
+        /// panic. A merge of the catch-up that throws propagates, and nothing is saved; nor is anything saved when a
+        /// merge function stages a host write during the catch-up, which the save refuses, leaving the write staged.
+        /// The level opens last (<see cref="Relations.Store.CommitSave"/>), so a save that throws opens none.
         /// With nothing pending, a save takes no epoch: the clock is where it was.
         /// </para>
         /// <para>
@@ -43,10 +46,11 @@ namespace Eggnog.Relations
         /// the copy is in it or not by chance); reads that take no domain, such as an extractor made through the root
         /// API; and a buffer (<see cref="Database.NewBuffer"/>) or an execution state of the root database held open
         /// across the call. A rule builder made before the save does not build after the level's restore
-        /// (<see cref="EGraphRuleBuilder.Build"/>). <see cref="GetCanonInUf"/> may read beside a save or a restore and
-        /// sees the root before or after it. DEBUG builds compare <see cref="DescribeRootCounts"/> before and after the
-        /// copy, so a registration made on another thread during the save shows, and check the root's invariants after
-        /// the catch-up.
+        /// (<see cref="EGraphRuleBuilder.Build"/>). <see cref="GetCanonInUf"/> may read beside a restore, and beside a
+        /// save with nothing to catch up, and sees the root before or after it; beside a catch-up it reads the
+        /// union-find that the catch-up's merges change, as beside any flush. DEBUG builds compare
+        /// <see cref="DescribeRootCounts"/> before and after the copy, so a registration made on another thread during
+        /// the save shows, and check the root's invariants after the catch-up.
         /// </para>
         /// <para>
         /// O(database size), the copy's cost.
@@ -55,8 +59,10 @@ namespace Eggnog.Relations
         /// <returns>The snapshot, for the restore that closes the level it opened.</returns>
         /// <exception cref="InvalidOperationException">The root is frozen; the call comes from inside an operation of
         /// the root's thread domain (a write batch's or raw escape's action, a visitor, a rule's action or external, a
-        /// merge); the domain is held by another thread; or a container type was registered on another thread during
-        /// the copy.</exception>
+        /// merge); the domain is held by another thread; a merge function the catch-up ran staged a host write at the
+        /// root; or a container type registered on another thread during the copy landed after the copy took the
+        /// container values (in DEBUG builds, any change during the copy to what <see cref="DescribeRootCounts"/>
+        /// counts).</exception>
         /// <exception cref="OverflowException">The clock or the ids ran out during the catch-up; nothing is
         /// saved.</exception>
         internal RootSnapshot SaveRoot()
@@ -70,8 +76,12 @@ namespace Eggnog.Relations
             // written.
             Store.ThrowIfRootFrozen(context);
 
-            // The catch-up runs merge functions, so it runs before the locks, as every flush runs without them.
+            // The catch-up runs merge functions, so it runs before the locks, as every flush runs without them. A host
+            // write one of them staged stays staged, and the save refuses it.
             root.CatchUpForSave();
+            if (root.IsClean == false)
+                throw new InvalidOperationException("A merge function staged a write at the root during the save's catch-up; flush the root and save again.");
+
             lock (definitionGate)
             {
                 lock (store.DefinitionLock)
@@ -94,7 +104,6 @@ namespace Eggnog.Relations
                         savedMessages = panicFuncMessages.Clone();
                     }
 
-                    Debug.Assert(root.IsClean, "the catch-up left no host writes");
                     var snapshot = new RootSnapshot(this, storage, Volatile.Read(ref functions), Volatile.Read(ref functionTables), savedRules, unplanned.ToArray(), savedPanics,
                         savedMessages, actionRegistry.Snapshot, ReportLevel, root.SaveProgress(), counts);
                     CheckRootCounts(counts, "while the root was saved");
@@ -120,8 +129,9 @@ namespace Eggnog.Relations
         /// What lies outside the copy stays: the change stamp (<see cref="EGraphContext.Version"/>) never goes back,
         /// and moves once if it moved since the save; <see cref="Relations.Store.RestoreCount"/> rises, so every
         /// extractor that watches the root is stale (<see cref="ExtractionWatch"/>); a failure recorded and not taken
-        /// stays for the next run, as egglog's copies share their panic channel; base values interned in the level keep
-        /// their values, since the intern tables are shared, as egglog's are; rule generations keep rising
+        /// stays for the next run, as egglog's copies share their panic channel; base values interned in the level, in
+        /// types registered before the save, keep their values, since the copy shares those types' intern tables, as
+        /// egglog's copies share theirs; rule generations keep rising
         /// (<see cref="RuleTable"/>); and context-local slots and values stay. The action map is put back, where
         /// egglog's copies share one registry (<see cref="ActionRegistry"/>).
         /// </para>

@@ -107,6 +107,14 @@ namespace Eggnog.Relations.Tests
         public long RebuildingAfterPops { get; set; }
 
         /// <summary>
+        /// Gets or sets the iterations after a pop in which a table of the semi-naive bridge's restored root rebuilt
+        /// incrementally where its last rebuild before had not: its
+        /// <see cref="SortedWritesTable.LastRebuildWasIncremental"/> turned true. A pop's copy starts every table's
+        /// flag false, so each counts an incremental rebuild over the restored root.
+        /// </summary>
+        public long IncrementalRebuildsAfterPops { get; set; }
+
+        /// <summary>
         /// Gets or sets the programs whose e-graphs ran with parallel settings: four threads and the parallel rule-set
         /// executor, which they take whatever the size of the database (<see cref="BridgeDiffBridge"/>). Table
         /// operations go parallel only above the engine's thresholds, which only bulk programs reach.
@@ -147,6 +155,7 @@ namespace Eggnog.Relations.Tests
                 PanicsInsideFrames += other.PanicsInsideFrames;
                 ChangedAfterPops += other.ChangedAfterPops;
                 RebuildingAfterPops += other.RebuildingAfterPops;
+                IncrementalRebuildsAfterPops += other.IncrementalRebuildsAfterPops;
                 ParallelPrograms += other.ParallelPrograms;
             }
         }
@@ -183,6 +192,7 @@ namespace Eggnog.Relations.Tests
             Item("panicked-in-frames", PanicsInsideFrames);
             Item("changed-after-pops", ChangedAfterPops);
             Item("rebuilding-after-pops", RebuildingAfterPops);
+            Item("incremental-after-pops", IncrementalRebuildsAfterPops);
             Item("parallel", ParallelPrograms);
             return b.ToString().TrimEnd();
         }

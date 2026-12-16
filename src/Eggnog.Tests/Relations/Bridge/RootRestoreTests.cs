@@ -17,8 +17,9 @@ namespace Eggnog.Relations.Tests
     /// clone of its database taken at the save, and the e-graph's state beside it equals its state then
     /// (<see cref="RootState"/>); every holder sees the restored state; what lies outside the copy is not put back: the
     /// change stamp never goes back and the restore count rises, and a failure not taken and the intern tables stay,
-    /// as egglog's shared panic channel and intern tables do; a save first merges what was staged and not merged; and
-    /// every refusal comes before anything changes.
+    /// as egglog's shared panic channel and intern tables do; a save first merges what was staged and not merged, and
+    /// refuses a host write that a merge function stages meanwhile; and every other refusal comes before anything
+    /// changes.
     /// </summary>
     public class RootRestoreTests
     {
@@ -214,6 +215,15 @@ namespace Eggnog.Relations.Tests
         static void SetField(EGraph egraph, string name, object value)
         {
             typeof(EGraph).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(egraph, value);
+        }
+
+        /// <summary>
+        /// The part of <see cref="EGraph.DescribeRootCounts"/> that counts <paramref name="label"/>: the one that
+        /// starts with it.
+        /// </summary>
+        static string CountOf(EGraph egraph, string label)
+        {
+            return Assert.Single(egraph.DescribeRootCounts().Split(", "), part => part.StartsWith(label + " ", StringComparison.Ordinal));
         }
 
         /// <summary>
@@ -599,6 +609,35 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
+        /// A root whose clock has run out saves and restores: with nothing pending neither call takes an epoch, and the
+        /// invariant checks that run with them read the raw counter, not the clock. The restore puts back the root of
+        /// the save, its clock included.
+        /// </summary>
+        [Fact]
+        public void ARootWhoseClockRanOutSavesAndRestores()
+        {
+            var g = new ContextGraph();
+            var e = g.EGraph;
+            Populate(g);
+            var store = e.Store;
+            store.Counters.IncrementBy(store.ClockCounter, Value.StaleRep - store.Counters.Read(store.ClockCounter));
+            Assert.True(store.ClockExhausted);
+
+            var snapshot = e.SaveRoot();
+            var database = RootState.OfDatabase(e.Database.Clone());
+            var bridge = RootState.OfBridge(e);
+            g.Root.CheckInvariants();
+            var id = e.FreshId();
+
+            e.RestoreRoot(snapshot);
+            RootState.AssertEqual(database, RootState.OfDatabase(e.Database));
+            RootState.AssertEqual(bridge, RootState.OfBridge(e));
+            g.Root.CheckInvariants();
+            Assert.True(store.ClockExhausted);
+            Assert.Equal(id, e.FreshId());
+        }
+
+        /// <summary>
         /// A rule run that threw after its first action batch (200 matches, a gate that throws after 150) leaves its
         /// tables notified with nothing staged: the save drains the notifications and takes no epoch, and the rule runs
         /// whole after the restore.
@@ -850,6 +889,65 @@ namespace Eggnog.Relations.Tests
             e.RestoreRoot(snapshot);
             e.Root.CheckInvariants();
             Assert.Equal(rows, Show(e, acc));
+        }
+
+        /// <summary>
+        /// A merge function that stages a host write at the root while the save's catch-up merges makes the save throw,
+        /// in every build, with what the catch-up merged kept, the write left staged and no level opened; a flush
+        /// merges the write, and the save then goes through.
+        /// </summary>
+        [Fact]
+        public void AHostWriteStagedByTheCatchUpsMergeFailsTheSave()
+        {
+            var e = NewEGraph();
+            var i64 = IntType(e);
+            var log = e.AddTable(new FunctionConfig
+            {
+                Schema = [i64, i64],
+                Default = DefaultVal.Fail,
+                Merge = MergeFn.AssertEq,
+                Name = "log",
+            });
+
+            var one = Int(e, 1);
+            var staged = false;
+            var pick = Register(e, (_, args) =>
+            {
+                if (staged == false)
+                {
+                    staged = true;
+                    e.Root.StageRow(log, [one, one]);
+                }
+
+                return args[1];
+            });
+
+            var acc = e.AddTable(new FunctionConfig
+            {
+                Schema = [i64, i64],
+                Default = DefaultVal.Fail,
+                Merge = MergeFn.Primitive(pick, MergeFn.Old, MergeFn.New),
+                Name = "acc",
+            });
+
+            var r = e.Root;
+            r.AddValues([(acc, [one, Int(e, 10)])]);
+            r.StageRow(acc, [one, Int(e, 20)]);
+            Refused<InvalidOperationException>(() => e.SaveRoot(), "A merge function staged a write at the root during the save's catch-up");
+            Assert.True(staged);
+            Assert.Equal(0, e.Store.OpenLevels);
+            Assert.False(r.IsClean);
+            Assert.Equal([$"{one.Rep} {Int(e, 20).Rep}"], Show(e, acc));
+            Assert.Empty(Show(e, log));
+
+            r.FlushUpdates();
+            var rows = new[] { $"{one.Rep} {one.Rep}" };
+            Assert.Equal(rows, Show(e, log));
+            var snapshot = e.SaveRoot();
+            Assert.Equal(1, e.Store.OpenLevels);
+            e.RestoreRoot(snapshot);
+            r.CheckInvariants();
+            Assert.Equal(rows, Show(e, log));
         }
 
         /// <summary>
@@ -1319,6 +1417,62 @@ namespace Eggnog.Relations.Tests
 
             Assert.True(checker.Join(TimeSpan.FromSeconds(30)), "the check did not end once the gate was released");
         }
+
+        /// <summary>
+        /// The counts a DEBUG save and restore compare count every piece a level adds to: each addition inside a level
+        /// changes the part of <see cref="EGraph.DescribeRootCounts"/> that counts it (a counter; a table, with its
+        /// action; a rule; an external function; a panic function; a container type, then a container of a known type;
+        /// a base value type), and the restore puts the whole description back.
+        /// </summary>
+        [Fact]
+        public void TheRootCountsCountEveryPieceALevelAddsTo()
+        {
+            var g = new ContextGraph();
+            var e = g.EGraph;
+            var (ids, _) = Populate(g);
+            var before = e.DescribeRootCounts();
+            var snapshot = e.SaveRoot();
+            Assert.Equal(before, e.DescribeRootCounts());
+
+            void Changes(Action addition, params string[] labels)
+            {
+                var parts = labels.Select(label => CountOf(e, label)).ToArray();
+                addition();
+                for (var i = 0; i < labels.Length; i++)
+                    Assert.NotEqual(parts[i], CountOf(e, labels[i]));
+            }
+
+            Changes(() => e.Store.AddCounter(), "counters");
+            Changes(() => g.Relation("extra", ColumnTy.Id), "tables", "actions");
+            Changes(() => g.EdgeToPath(), "rules");
+            Changes(() => Register(e, (_, args) => args[0]), "external functions");
+            Changes(() => e.NewPanic("inside"), "panic functions");
+            Changes(() => e.GetContainerValue(new SetContainer(ids[0].Rep)), "container types");
+            Changes(() => e.GetContainerValue(new VecContainer(ids[2].Rep)), "container types");
+            Changes(() => e.BaseValues.RegisterType<DoubleCodec, double>(), "base value types");
+
+            e.RestoreRoot(snapshot);
+            Assert.Equal(before, e.DescribeRootCounts());
+            g.Root.CheckInvariants();
+        }
+
+#if DEBUG
+        /// <summary>
+        /// A DEBUG restore whose counts differ from those its save recorded throws once it has restored: the recorded
+        /// counts, overwritten by reflection, stand for a piece the restore missed.
+        /// </summary>
+        [Fact]
+        public void ADebugRestoreWhoseCountsDifferFromTheSavesThrows()
+        {
+            var e = NewEGraph();
+            var snapshot = e.SaveRoot();
+            Assert.Equal(e.DescribeRootCounts(), snapshot.Counts);
+            typeof(RootSnapshot).GetField("<Counts>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(snapshot, "tables 0");
+            Refused<InvalidOperationException>(() => e.RestoreRoot(snapshot), $"The root's counts changed across the restore: tables 0; now {e.DescribeRootCounts()}.");
+            Assert.Equal(0, e.Store.OpenLevels);
+            e.Root.CheckInvariants();
+        }
+#endif
 
         /// <summary>
         /// Every refusal of a save or a restore comes before anything changes: a frozen root; a null snapshot, another

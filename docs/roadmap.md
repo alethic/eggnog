@@ -41,12 +41,12 @@ of their parents and brings egglog's own push and pop to the root, which benchma
 - **Proofs.** As in Parked, when upstream's proof API settles in a release.
 
 Kept, not departures to remove: egglog defects the port fixes (decisions rows 6 and 7, and the defect list of
-[`history/egglog-engine-map.md`](history/egglog-engine-map.md)), which change match counts and plans but not results;
-relations as unit-valued functions where egglog makes them constructors over a sort of their own (architecture 2.12,
-item 4), observable only in serialization, which emulates egglog's form; the lasting departures of decisions row 9 for
-containers of classes, a container of function values counting as one of classes at the root too and a query on a frozen
-scope, the frozen root included, interning nothing; and the `BigInt` shift and the `BigRat` `pow` past `int.MaxValue`
-bits, which no .NET `BigInteger` holds.
+[`history/egglog-engine-map.md`](history/egglog-engine-map.md)), which change match counts and plans, and the result
+where egglog's is wrong, as the list gives for each; relations as unit-valued functions where egglog makes them
+constructors over a sort of their own (architecture 2.12, item 4), observable only in serialization, which emulates
+egglog's form; the lasting departures of decisions row 9 for containers of classes, a container of function values
+counting as one of classes at the root too and a query on a frozen scope, the frozen root included, interning nothing;
+and the `BigInt` shift and the `BigRat` `pow` past `int.MaxValue` bits, which no .NET `BigInteger` holds.
 
 ## Engine work
 

@@ -5,9 +5,9 @@ namespace Eggnog.Relations
 
     /// <summary>
     /// What <see cref="Store.SaveRoot"/> keeps of a writable root for <see cref="Store.RestoreRoot"/>, as egglog's push
-    /// keeps a clone of its e-graph (src/lib.rs:704-709): a copy of the root database, the root's rebuild marks, the
-    /// schema's arrays, the container environments and the change stamp, with the store's open levels and restores at
-    /// the save, which its commit checks. Opaque: only its store reads it.
+    /// keeps a clone of its e-graph (src/lib.rs:704-709): a copy of the root database, the root's journal mark,
+    /// semi-naive floor and latest epoch, the schema's arrays, the container environments and the change stamp, with
+    /// the store's open levels and restores at the save, which its commit checks. Opaque: only its store reads it.
     /// </summary>
     /// <remarks>
     /// The snapshot opens a level once it is committed (<see cref="Store.CommitSave"/>), and its restore consumes it:
@@ -22,7 +22,8 @@ namespace Eggnog.Relations
         /// </summary>
         /// <param name="owner">The store whose root the snapshot saves.</param>
         /// <param name="copy">The root database's copy (<see cref="Database.Clone"/>).</param>
-        /// <param name="marks">The root's rebuild marks (<see cref="Context.SaveRootMarks"/>).</param>
+        /// <param name="marks">The root's journal mark, semi-naive floor and latest epoch
+        /// (<see cref="Context.SaveRootMarks"/>).</param>
         /// <param name="schemaById">The schema's entries by table id (<see cref="LayeredSchema.SaveRoot"/>).</param>
         /// <param name="schemaFunctionTables">The schema's function tables, with the entries.</param>
         /// <param name="environments">The container environments read with the copy

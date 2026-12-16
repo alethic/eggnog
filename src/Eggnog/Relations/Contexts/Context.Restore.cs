@@ -8,9 +8,8 @@ namespace Eggnog.Relations
     {
 
         /// <summary>
-        /// Gets the root's rebuild marks for <see cref="Store.SaveRoot"/>: the journal mark, the semi-naive floor and
-        /// the latest epoch, which go back with the clock at the save's restore (<see cref="RestoreRoot"/>). Called
-        /// inside the root's domain.
+        /// Gets the root's journal mark, semi-naive floor and latest epoch for <see cref="Store.SaveRoot"/>, which go
+        /// back with the clock at the save's restore (<see cref="RestoreRoot"/>). Called inside the root's domain.
         /// </summary>
         /// <returns>The marks.</returns>
         internal (int JournalMark, uint SemiNaiveFloor, uint LastEpoch) SaveRootMarks()

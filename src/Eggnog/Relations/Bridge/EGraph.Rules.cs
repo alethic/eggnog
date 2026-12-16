@@ -115,8 +115,8 @@ namespace Eggnog.Relations
         /// a rule listed again runs with <c>T</c>. Every rule matches against the same snapshot; their writes, all stamped
         /// <c>T</c>, merge at the end, and the iteration then advances the timestamp, or rebuilds if the run made an
         /// effective union, with the first rebuild pass at <c>T</c>. Rows written by the run or its rebuild are therefore
-        /// new to the next run. The rules' watermarks become <c>T</c> once the run has merged without a recorded
-        /// failure.
+        /// new to the next run. The rules' watermarks become <c>T</c> once the run has merged, a recorded failure
+        /// included.
         /// </para>
         /// <para>
         /// The report's <see cref="IterationReport.Changed"/> is whether the rules' writes changed the database; what the
@@ -125,7 +125,8 @@ namespace Eggnog.Relations
         /// </para>
         /// <para>
         /// A panic recorded by an action throws <see cref="PanicException"/> after the run's writes merged and the
-        /// iteration's bookkeeping finished, with the rules' watermarks left as they were (egglog advances them).
+        /// iteration's bookkeeping finished, its progress committed, as egglog sets each rule's <c>last_run_at</c>
+        /// before it runs the rule set (egglog-bridge/src/lib.rs:1411-1417).
         /// </para>
         /// <para>
         /// Any other exception thrown while the rules run (an external function throwing, say) undoes the run: the

@@ -95,6 +95,7 @@ namespace Eggnog.Relations.Tests
             output.WriteLine($"{stats} in {clock.Elapsed.TotalSeconds:0.0} s");
             Assert.True(stats.RebuildingIterations > 0, "no bulk iteration rebuilt: " + stats);
             Assert.True(stats.RebuildingAfterPops > 0, "no bulk iteration rebuilt after a pop: " + stats);
+            Assert.True(stats.IncrementalRebuildsAfterPops > 0, "no bulk iteration rebuilt a restored table incrementally after a pop: " + stats);
             Assert.True(stats.ParallelPrograms > 0, "no bulk program ran with parallel settings: " + stats);
             Assert.True(stats.LatticeRows > 20_000 && stats.RelationRows > 20_000 && stats.SubsumedRows > 20_000, "the bulk writes stayed below the parallel thresholds: " + stats);
         }

@@ -64,7 +64,9 @@ namespace Eggnog.Relations
         /// </summary>
         void CheckProgress(List<string> violations)
         {
-            var clock = owner.Store.ReadClock();
+            // The raw counter, not ReadClock: the check also runs once the clock has run out.
+            var store = owner.Store;
+            var clock = store.Counters.Read(store.ClockCounter);
             var floor = context.SemiNaiveFloor;
             var rules = new List<RuleInfo>();
             owner.Rules.CopyLive(rules);

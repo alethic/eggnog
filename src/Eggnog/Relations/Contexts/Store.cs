@@ -296,28 +296,29 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Saves the root for <see cref="RestoreRoot"/>, as egglog's push clones its e-graph (src/lib.rs:704-709):
-        /// copies the root database (<see cref="Database.Clone"/>) and keeps the root's rebuild marks, the schema's
-        /// arrays, the container environments and the change stamp with the copy. The snapshot opens no level until it
-        /// is committed (<see cref="CommitSave"/>), so a caller that fails between the two leaves no level open.
+        /// copies the root database (<see cref="Database.Clone"/>) and keeps the root's journal mark, semi-naive floor
+        /// and latest epoch, the schema's arrays, the container environments and the change stamp with the copy. The
+        /// snapshot opens no level until it is committed (<see cref="CommitSave"/>), so a caller that fails between the
+        /// two leaves no level open.
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The root must be writable and clean (<see cref="Context.IsClean"/>), with no write staged, so the copy holds
-        /// merged rows only. The root database's container values and base values are made first if they do not exist,
-        /// so the copy has both.
+        /// The root must be writable and clean (<see cref="Context.IsClean"/>), with no write staged and no table
+        /// notified, so the copy holds merged rows only. The root database's container values and base values are made
+        /// first if they do not exist, so the copy has both.
         /// </para>
         /// <para>
         /// Runs under <see cref="DefinitionLock"/> inside the root's thread domain, re-entrantly, so a caller that
         /// holds both may call it; re-entrancy admits a call from inside an operation of the root's domain too, which
         /// the caller refuses before it enters the domain. The caller keeps out what they do not (see the remarks on
-        /// <see cref="Store"/>); a container type registered on another thread while the copy is taken is refused.
-        /// O(database size).
+        /// <see cref="Store"/>); a container type registered on another thread while the copy is taken is in the copy,
+        /// or is refused when it lands after the copy took the container values. O(database size).
         /// </para>
         /// </remarks>
         /// <returns>The snapshot, uncommitted.</returns>
         /// <exception cref="InvalidOperationException">The root is frozen or not clean; writes are staged and not
-        /// merged; the root's thread domain is held by another thread; or a container type is registered during the
-        /// save.</exception>
+        /// merged, or a table is notified; the root's thread domain is held by another thread; or a container type
+        /// registered on another thread landed after the copy took the container values.</exception>
         internal StoreSnapshot SaveRoot()
         {
             lock (definitionLock)
@@ -418,9 +419,10 @@ namespace Eggnog.Relations
         /// level, as egglog's pop puts back the clone its push kept (src/lib.rs:715-728), but in place: the root
         /// database takes the copy's contents (<see cref="Database.RestoreFrom"/>), so it, its catalog, counters,
         /// container values and base values stay the objects their holders hold; <see cref="RootUnionFind"/> and the
-        /// root's find are pointed at the copy's union-find table; the root's rebuild marks go back; the schema's
-        /// entries are built again over the copy's tables, and its root views are dropped; the change stamp moves once
-        /// if it moved since the save (<see cref="Database.NoteRestore"/>); and <see cref="RestoreCount"/> rises.
+        /// root's find are pointed at the copy's union-find table; the root's journal mark, semi-naive floor and latest
+        /// epoch go back; the schema's entries are built again over the copy's tables, and its root views are dropped;
+        /// the change stamp moves once if it moved since the save (<see cref="Database.NoteRestore"/>); and
+        /// <see cref="RestoreCount"/> rises.
         /// </summary>
         /// <remarks>
         /// <para>

@@ -130,6 +130,7 @@ namespace Eggnog.Relations.Tests
                 var scheduled = program.Schedule[iteration - 1];
                 var where = $"after iteration {iteration}";
                 var unionsBefore = semi.EGraph.UnionCount;
+                var incrementalBefore = poppedBefore ? IncrementalFlags(semi.EGraph.Database) : null;
                 bool? expectedChanged;
                 string? oraclePanic = null;
                 try
@@ -175,6 +176,7 @@ namespace Eggnog.Relations.Tests
                 stats.ChangedAfterPops += changed && poppedBefore ? 1 : 0;
                 stats.RebuildingIterations += semi.EGraph.UnionCount != unionsBefore ? 1 : 0;
                 stats.RebuildingAfterPops += poppedBefore && semi.EGraph.UnionCount != unionsBefore ? 1 : 0;
+                stats.IncrementalRebuildsAfterPops += incrementalBefore is not null && TurnedIncremental(incrementalBefore, IncrementalFlags(semi.EGraph.Database)) ? 1 : 0;
                 stats.Minted += oracle.LastMinted;
                 stats.OracleMatches += oracle.LastMatches;
                 stats.PartialIterations += scheduled.Length < program.Rules.Length ? 1 : 0;
@@ -245,6 +247,34 @@ namespace Eggnog.Relations.Tests
             {
                 return (null, e.Message);
             }
+        }
+
+        /// <summary>
+        /// Whether each table of <paramref name="database"/> took the incremental path at its last rebuild
+        /// (<see cref="SortedWritesTable.LastRebuildWasIncremental"/>), by table id.
+        /// </summary>
+        static bool[] IncrementalFlags(Database database)
+        {
+            var flags = new bool[database.TableCount];
+            for (var i = 0; i < flags.Length; i++)
+                flags[i] = database.TryGetTableInfo(new TableId(i), out var info) && info.Table is SortedWritesTable { LastRebuildWasIncremental: true };
+
+            return flags;
+        }
+
+        /// <summary>
+        /// Whether a table's flag in <paramref name="after"/> is set where <paramref name="before"/>'s is not: a table
+        /// rebuilt incrementally between the two reads.
+        /// </summary>
+        static bool TurnedIncremental(bool[] before, bool[] after)
+        {
+            for (var i = 0; i < after.Length; i++)
+            {
+                if (after[i] && (i >= before.Length || before[i] == false))
+                    return true;
+            }
+
+            return false;
         }
 
         /// <summary>
