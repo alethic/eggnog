@@ -31,7 +31,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Whether the containers hold e-class ids (<see cref="HoldsIds"/>). Volatile: <see cref="MarkHoldsIds"/> sets it
-        /// while other threads may read it.
+        /// while other threads may read it. A restore puts it back under exclusive access
+        /// (<see cref="RestoreHoldsIds"/>).
         /// </summary>
         volatile bool holdsIds;
 
@@ -117,6 +118,17 @@ namespace Eggnog.Relations
         public abstract ContainerEnvBase Clone();
 
         /// <summary>
+        /// Puts the environment back to <paramref name="copy"/>, its clone taken earlier (<see cref="Clone"/>), in
+        /// place: the containers, their ids, the element index and <see cref="HoldsIds"/> become the copy's, and the
+        /// environment object, which the library's column types hold, stays. Called by
+        /// <see cref="ContainerValues.RestoreFrom"/> with the copy's environment of the same id, whose container type
+        /// its caller checked. Requires exclusive access, as <see cref="Clone"/> does. The copy must not be used
+        /// afterwards: the environment takes its storage. O(shards).
+        /// </summary>
+        /// <param name="copy">The clone: an environment of the same container type and id.</param>
+        internal abstract void RestoreFrom(ContainerEnvBase copy);
+
+        /// <summary>
         /// Checks the environment's internal invariants (the hash-cons, the reverse map and the element index agree
         /// exactly) and throws <see cref="InvalidOperationException"/> describing the first violation. For tests and
         /// debugging; O(size), allocates. Requires that nothing changes the environment meanwhile.
@@ -142,6 +154,13 @@ namespace Eggnog.Relations
         /// other threads may read <see cref="HoldsIds"/> meanwhile, and the volatile write of the flag publishes it.
         /// </summary>
         internal void MarkHoldsIds() => holdsIds = true;
+
+        /// <summary>
+        /// Sets <see cref="HoldsIds"/> to a restored copy's value, which takes back a <see cref="MarkHoldsIds"/> made
+        /// since the copy was taken. For <see cref="RestoreFrom"/>, under exclusive access.
+        /// </summary>
+        /// <param name="holdsIds">The copy's value.</param>
+        private protected void RestoreHoldsIds(bool holdsIds) => this.holdsIds = holdsIds;
 
     }
 

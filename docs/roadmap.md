@@ -15,7 +15,8 @@ unless .NET makes it unavoidable, and then it is recorded as such; an addition (
 itself, never an egglog feature, and takes no name or form egglog gives a meaning. The root, and any scope without live
 descendants, behaves as egglog does; restrictions apply only in child scopes, where soundness needs them. Each item
 lands when egglog's own tests of the feature, ported to the C# API, pass; an item that touches the engine's root paths
-also passes the root gate ("Benchmarks and timed gates").
+also passes the root gate ("Benchmarks and timed gates"), except a change of the series that rebuilds scopes as copies
+of their parents and brings egglog's own push and pop to the root, which benchmarks only inform.
 
 - **Table reads in rule heads.** egglog 3.0.0 allows lookups in the heads of `:naive` and `:unsafe-seminaive` rules; here
   heads never read but in a full rule callback, egglog's `rust_rule_full`, or a primitive of full access, a function
@@ -40,12 +41,12 @@ also passes the root gate ("Benchmarks and timed gates").
 - **Proofs.** As in Parked, when upstream's proof API settles in a release.
 
 Kept, not departures to remove: egglog defects the port fixes (decisions rows 6 and 7, and the defect list of
-[`history/egglog-engine-map.md`](history/egglog-engine-map.md)), which change match counts and plans but not results;
-relations as unit-valued functions where egglog makes them constructors over a sort of their own (architecture 2.12,
-item 4), observable only in serialization, which emulates egglog's form; the lasting departures of decisions row 9 for
-containers of classes, a container of function values counting as one of classes at the root too and a query on a frozen
-scope, the frozen root included, interning nothing; and the `BigInt` shift and the `BigRat` `pow` past `int.MaxValue`
-bits, which no .NET `BigInteger` holds.
+[`history/egglog-engine-map.md`](history/egglog-engine-map.md)), which change match counts and plans, and the result
+where egglog's is wrong, as the list gives for each; relations as unit-valued functions where egglog makes them
+constructors over a sort of their own (architecture 2.12, item 4), observable only in serialization, which emulates
+egglog's form; the lasting departures of decisions row 9 for containers of classes, a container of function values
+counting as one of classes at the root too and a query on a frozen scope, the frozen root included, interning nothing;
+and the `BigInt` shift and the `BigRat` `pow` past `int.MaxValue` bits, which no .NET `BigInteger` holds.
 
 ## Engine work
 
@@ -114,12 +115,18 @@ owner schedules, and the benchmark README lays out what each night times and wha
 differ by more than 1%, or whose spread is unknown, is dropped; a case is decided if at least two rounds remain and all
 of them fall on the same side of the gate; otherwise it is inconclusive, up to four rounds, then reported and ungated.
 
+The series of changes that rebuilds scopes as copies of their parents, as egglog's push copies its e-graph, and brings
+egglog's own push and pop to the root, each for fidelity with egglog, is gated by no benchmark: timings and the figures
+below inform it, and none of its changes waits on one. A change made for speed, such as the campaign candidates, keeps
+its own landing test. Outside that series the gates below stand as they are: another change that touches the engine's
+root paths, such as an egglog 3.0.0 item, still passes the root gate.
+
 - **Root gates.** A change to the engine's root paths is gated as a candidate: the candidate on `main` against `main`,
   within 2%, on the root benchmark set (benchmark README, "The root benchmark set") or on the narrower set its own item
   names. The two campaign candidates (`campaign/basicmath-port` and `campaign/write-alloc`), and any other change to the
-  root paths, land only after their gate. The root set against `3a6e0b7`, from before colored contexts, is the
-  cumulative comparison only. It gates no candidate: `main` is already slower than `3a6e0b7` on `BasicMath` ("The root
-  `BasicMath` regression"), so every candidate would fail it.
+  root paths outside the series above, land only after their gate. The root set against `3a6e0b7`, from before colored
+  contexts, is the cumulative comparison only. It gates no candidate: `main` is already slower than `3a6e0b7` on
+  `BasicMath` ("The root `BasicMath` regression"), so every candidate would fail it.
 - **The cumulative comparison.** One comparison of `3a6e0b7` against `main` replaces the per-stage gates of the
   colored-contexts work, and it also times the bound check on root id mints. It records where `main` stands. A
   confirmed failure becomes a roadmap item; it is bisected over the engine-changing commits only if the owner

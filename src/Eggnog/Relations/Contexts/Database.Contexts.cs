@@ -133,8 +133,9 @@ namespace Eggnog.Relations
         internal int ClockCounterRep => clockRep;
 
         /// <summary>
-        /// Gets the change stamp: moved by merges that add or remove rows, by clears that empty a table and by hides;
-        /// no-ops and redundant unions leave it alone. <see cref="Context.Version"/> reads it.
+        /// Gets the change stamp: moved by merges that add or remove rows, by clears that empty a table, by hides, and
+        /// once by a restore after any of those (<see cref="NoteRestore"/>); no-ops and redundant unions leave it
+        /// alone. <see cref="Context.Version"/> reads it.
         /// </summary>
         internal long ChangeStamp => Interlocked.Read(ref changeStamp);
 

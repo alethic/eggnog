@@ -8,9 +8,10 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// Tests for the union-find part of the context invariant checker: a clean context passes, and each deliberate
-    /// corruption of a context's union-find structures, made behind the engine's back through reflection or internal
-    /// members, is reported with the invariant it breaks.
+    /// Tests for the union-find and holders parts of the context invariant checker: a clean context passes, and each
+    /// deliberate corruption of a context's union-find structures, or of what holds the root's union-find, tables and
+    /// schema entries, made behind the engine's back through reflection or internal members, is reported with the
+    /// invariant it breaks.
     /// </summary>
     public class UnionFindInvariantCheckerTests
     {
@@ -54,6 +55,19 @@ namespace Eggnog.Relations.Tests
             root.CheckInvariants();
             child.CheckInvariants();
             return (store, root, child, ids);
+        }
+
+        /// <summary>
+        /// A clean writable root over a store with one declared function, <c>f(id) -&gt; id</c>, and a clone of that
+        /// function's table, for the corruptions of the holder checks.
+        /// </summary>
+        static (Store Store, Context Root, TableId F, SortedWritesTable Clone) WritableRoot()
+        {
+            var store = new Store();
+            var f = store.AddTable(StoreTests.Function(store), [], [store.UnionFindTable], "f");
+            var root = store.Root;
+            root.CheckInvariants();
+            return (store, root, f, (SortedWritesTable)root.Database.Clone().GetTable(f));
         }
 
         /// <summary>
@@ -196,6 +210,115 @@ namespace Eggnog.Relations.Tests
             child.CheckInvariants();
             SetField(child, "flattened", null);
             AssertViolation(child, "frozen prefix:");
+        }
+
+        /// <summary>
+        /// A store whose union-find is not the root database's table 0 is reported. The stale table is a clone with the
+        /// same unions, so the root stays clean and only the holders are wrong.
+        /// </summary>
+        [Fact]
+        public void AStaleRootUnionFindIsReported()
+        {
+            var store = new Store();
+            var root = store.Root;
+            var ids = Enumerable.Range(0, 4).Select(_ => root.NewId()).ToArray();
+            root.Union(ids[1], ids[0]);
+            root.Union(ids[3], ids[2]);
+            root.Rebuild();
+            root.CheckInvariants();
+            var stale = (DisplacedTable)store.RootUnionFind.Clone();
+            typeof(Store).GetProperty(nameof(Store.RootUnionFind))!.SetValue(store, stale);
+            Assert.True(root.IsClean);
+            AssertViolation(root, $"holders: the store's union-find is not the root database's table {store.UnionFindTable}");
+        }
+
+        /// <summary>
+        /// A schema entry over another table entry than the root database's is reported.
+        /// </summary>
+        [Fact]
+        public void ASchemaEntryOverAnotherTableEntryIsReported()
+        {
+            var store = new Store();
+            var f = store.AddTable(StoreTests.Function(store), [], [store.UnionFindTable], "f");
+            var root = store.Root;
+            root.CheckInvariants();
+            var other = root.Database.Clone().GetTableInfo(f);
+            Field<LayeredTableSchema?[]>(store.Schema, "byId")[f.Index] = new LayeredTableSchema(f, other, false, 0);
+            AssertViolation(root, $"holders: the schema's entry for table {f} is not over the root database's entry");
+        }
+
+        /// <summary>
+        /// A root database whose table 0 is not a union-find table is reported.
+        /// </summary>
+        [Fact]
+        public void ATableZeroThatIsNotAUnionFindTableIsReported()
+        {
+            var (store, root, _, clone) = WritableRoot();
+            var tables = Field<DenseIdMap<TableId, TableInfo>>(root.Database, "tables");
+            tables.Insert(store.UnionFindTable, new TableInfo("f", clone, ParallelHeuristics.Serial));
+            AssertViolation(root, $"holders: the root database's table {store.UnionFindTable} is not a union-find table");
+        }
+
+        /// <summary>
+        /// A root whose find is over another union-find than the root database's is reported. The root's find, and the
+        /// find it gives its children, are both set to one over a clone of table 0, so only that holder is wrong.
+        /// </summary>
+        [Fact]
+        public void ARootFindOverAnotherUnionFindIsReported()
+        {
+            var (store, root, _, _) = WritableRoot();
+            var find = new LayeredUnionFind(((DisplacedTable)store.RootUnionFind.Clone()).UnionFind);
+            SetField(root, "finder", find);
+            SetField(root, "finderForChildren", find);
+            AssertViolation(root, "holders: the root's find is not over the root database's union-find");
+        }
+
+        /// <summary>
+        /// A writable root that would give its children another find than its own is reported: the find for children is
+        /// set to another find over the same union-find.
+        /// </summary>
+        [Fact]
+        public void AWritableRootGivingItsChildrenAnotherFindIsReported()
+        {
+            var (store, root, _, _) = WritableRoot();
+            SetField(root, "finderForChildren", new LayeredUnionFind(store.RootUnionFind.UnionFind));
+            AssertViolation(root, "holders: the writable root would give its children another find than its own");
+        }
+
+        /// <summary>
+        /// A catalog with a table id the root database's table map lacks is reported.
+        /// </summary>
+        [Fact]
+        public void ACatalogWithATableTheTableMapLacksIsReported()
+        {
+            var (_, root, _, clone) = WritableRoot();
+            var count = root.Database.TableCount;
+            root.Database.Catalog.Add(clone);
+            AssertViolation(root, $"holders: the catalog has {count + 1} table ids, the root database's table map {count}");
+        }
+
+        /// <summary>
+        /// A table of the root database's table map that is not the catalog's table of its id is reported.
+        /// </summary>
+        [Fact]
+        public void ATableMapEntryThatIsNotTheCatalogsIsReported()
+        {
+            var (_, root, f, clone) = WritableRoot();
+            root.Database.Catalog.Set(f, clone);
+            AssertViolation(root, $"holders: table {f} of the root database's table map is not the catalog's");
+        }
+
+        /// <summary>
+        /// A schema entry over the root database's entry that holds another table than that entry's is reported.
+        /// </summary>
+        [Fact]
+        public void ASchemaEntryHoldingAnotherTableIsReported()
+        {
+            var (store, root, f, clone) = WritableRoot();
+            var entry = store.Schema[f]!;
+            Assert.Same(root.Database.GetTableInfo(f), entry.RootInfo);
+            SetField(entry, "<Root>k__BackingField", clone);
+            AssertViolation(root, $"holders: the schema's entry for table {f} holds another table than the root database's entry");
         }
 
     }

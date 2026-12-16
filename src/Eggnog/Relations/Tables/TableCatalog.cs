@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -27,15 +28,16 @@ namespace Eggnog.Relations
     /// Reads (<see cref="this[TableId]"/>, <see cref="TryGetTable"/>, <see cref="GetForStaging"/>) are safe from many
     /// threads while nobody adds or replaces a table, and read the table map with a volatile load, so a map
     /// <see cref="Publish"/> replaces whole is seen whole, also by a rule task staging while another task creates a
-    /// layer. <see cref="Add"/> and <see cref="Set"/> change the map in place and need exclusive access.
+    /// layer. <see cref="Add"/> and <see cref="Set"/> change the map in place and need exclusive access, as
+    /// <see cref="RestoreFrom"/> does.
     /// </para>
     /// </remarks>
     internal sealed class TableCatalog
     {
 
         /// <summary>
-        /// The tables by id. Changed in place by <see cref="Add"/> and <see cref="Set"/> under exclusive access; read
-        /// with a volatile load.
+        /// The tables by id. Changed in place by <see cref="Add"/> and <see cref="Set"/> under exclusive access, and
+        /// replaced whole by <see cref="Publish"/> and <see cref="RestoreFrom"/>; read with a volatile load.
         /// </summary>
         DenseIdMap<TableId, Table> tables = new();
 
@@ -116,6 +118,29 @@ namespace Eggnog.Relations
             var next = Volatile.Read(ref tables).Clone();
             next.Insert(id, table);
             Volatile.Write(ref tables, next);
+        }
+
+        /// <summary>
+        /// Puts the catalog back to <paramref name="copy"/>, the catalog of a clone of its database taken earlier
+        /// (<see cref="Database.Clone"/>), in place: drains <see cref="Notifications"/>, publishes the copy's table map
+        /// with a volatile write, as <see cref="Publish"/> publishes, then notifies the tables the copy's list holds.
+        /// The drain goes first because it allocates, before it clears anything, so a restore that runs out of memory
+        /// there has changed nothing; with a copy that has nothing notified, as a database's restore takes, nothing
+        /// after it allocates. The catalog and its list stay, since <see cref="DatabaseView"/> finds a database's view
+        /// by its catalog. Requires exclusive access, as a clone does. The copy must not be used afterwards: the
+        /// catalog takes its map, and its list is drained. O(tables notified).
+        /// </summary>
+        /// <param name="copy">The copy's catalog: a root's or bare catalog, as this one is.</param>
+        internal void RestoreFrom(TableCatalog copy)
+        {
+            ArgumentNullException.ThrowIfNull(copy);
+            Debug.Assert(Resolver is null && copy.Resolver is null, "only a root's or bare catalog is restored");
+
+            var notified = copy.Notifications.Reset();
+            Notifications.Reset();
+            Volatile.Write(ref tables, copy.tables);
+            foreach (var table in notified)
+                Notifications.Notify(table);
         }
 
         /// <summary>

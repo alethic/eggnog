@@ -34,9 +34,10 @@ namespace Eggnog.Relations.Tests
         /// </summary>
         /// <param name="ruleIndexes">The rules to run, by index in the program.</param>
         /// <returns>Whether the iteration changed anything, or <c>null</c> when it exceeded the program's
-        /// <see cref="BridgeDiffProgram.MatchBudget"/>, which leaves the oracle unusable.</returns>
+        /// <see cref="BridgeDiffProgram.MatchBudget"/>, which leaves the oracle unusable until a <see cref="Pop"/> puts
+        /// back an e-graph saved before the step.</returns>
         /// <exception cref="BridgeDiffPanicException">A match panicked, as the bridge would; the oracle is unusable
-        /// afterwards.</exception>
+        /// afterwards, until a <see cref="Pop"/> puts back an e-graph saved before the step.</exception>
         public bool? Step(int[] ruleIndexes)
         {
             snapshot = new List<(uint[], bool)>[tables.Length];

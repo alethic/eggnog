@@ -17,7 +17,9 @@ namespace Eggnog.Relations.Tests
     /// (<see cref="BridgeDiffGenerator"/>) run on the bridge with semi-naive rules, on the bridge with naive rules, and
     /// on a naive oracle that re-matches every rule against the whole closed e-graph each iteration
     /// (<see cref="BridgeDiffOracle"/>), compared modulo renaming of ids after the seeds and after every iteration
-    /// (<see cref="BridgeDiffRunner"/>).
+    /// (<see cref="BridgeDiffRunner"/>). One program in four saves the root before some of its iterations and restores
+    /// it after them, egglog's push and pop (<see cref="BridgeDiffFrame"/>), and the restored e-graphs are compared
+    /// too.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -76,12 +78,14 @@ namespace Eggnog.Relations.Tests
             Assert.True(stats.Panicked > 0 && stats.Panicked * 20 < stats.Programs, "no program panicked, or too many did: " + stats);
             Assert.True(stats.SemiNaiveMatches < stats.NaiveMatches, "semi-naive evaluation matched as much as naive evaluation: " + stats);
             Assert.True(stats.OverBudget * 50 < stats.Programs, "too many programs over the oracle's budget: " + stats);
+            Assert.True(stats.ChangedInsideFrames > 0, "no iteration inside a frame changed anything: " + stats);
+            Assert.True(stats.ChangedAfterPops > 0, "no iteration after a pop changed anything: " + stats);
         }
 
         /// <summary>
         /// Runs 16 bulk programs (by default), whose tables cross the engine's size thresholds, and checks that they
-        /// reach the incremental rebuild and write a lattice value, a relation row and a subsumption for whole bulk
-        /// loads, which the parallel ones insert, merging conflicting rows, in parallel.
+        /// reach the incremental rebuild, after a pop too, and write a lattice value, a relation row and a subsumption
+        /// for whole bulk loads, which the parallel ones insert, merging conflicting rows, in parallel.
         /// </summary>
         [Fact]
         public void BulkProgramsAgree()
@@ -90,6 +94,8 @@ namespace Eggnog.Relations.Tests
             var stats = RunSeeds(1_000_000, Count("EGGNOG_BRIDGE_DIFF_BULK_SEEDS", 16), bulk: true);
             output.WriteLine($"{stats} in {clock.Elapsed.TotalSeconds:0.0} s");
             Assert.True(stats.RebuildingIterations > 0, "no bulk iteration rebuilt: " + stats);
+            Assert.True(stats.RebuildingAfterPops > 0, "no bulk iteration rebuilt after a pop: " + stats);
+            Assert.True(stats.IncrementalRebuildsAfterPops > 0, "no bulk iteration rebuilt a restored table incrementally after a pop: " + stats);
             Assert.True(stats.ParallelPrograms > 0, "no bulk program ran with parallel settings: " + stats);
             Assert.True(stats.LatticeRows > 20_000 && stats.RelationRows > 20_000 && stats.SubsumedRows > 20_000, "the bulk writes stayed below the parallel thresholds: " + stats);
         }

@@ -84,8 +84,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Creates the view of a root or bare database: one layer per table, the database's own entry, hiding
-        /// nothing; each table's view is built once and cached (a table's entry is the same object for the database's
-        /// life).
+        /// nothing; each table's view is built once and cached (a table's entry is the same object for the view's life:
+        /// <see cref="Database.RestoreFrom"/>, which replaces the entries, drops the view).
         /// </summary>
         /// <param name="root">The database.</param>
         /// <returns>The view.</returns>

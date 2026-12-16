@@ -38,6 +38,12 @@ namespace Eggnog.Relations.Tests
     /// rows and later ones re-confirm them without change; up to two random rules follow. The first iteration runs
     /// every rule, and programs run two to five iterations.
     /// </para>
+    /// <para>
+    /// One program in four, bulk or not, has frames (<see cref="BridgeDiffFrame"/>): the root saved before an iteration
+    /// and restored after the same or a later one, egglog's push and pop, nested up to three deep and sometimes one
+    /// after another, never over a seed phase. They are drawn after everything else, so the rest of a program does not
+    /// depend on them.
+    /// </para>
     /// </remarks>
     static class BridgeDiffGenerator
     {
@@ -116,7 +122,44 @@ namespace Eggnog.Relations.Tests
             }
 
             var parallel = bulk ? random.Next(2) == 0 : random.Next(8) == 0;
-            return new BridgeDiffProgram(seed, sortCount, functions, seeds, rules.ToArray(), schedule, iterations, bulk ? BulkRowCap : RowCap, bulk ? BulkMatchBudget : MatchBudget, parallel);
+
+            // One program in four saves and restores the root around some of its iterations, egglog's push and pop. The
+            // frames are drawn last, so the rest of a program is the same whether it has frames or not.
+            var frames = random.Next(4) == 0 ? GenerateFrames(random, iterations, seeds) : [];
+            return new BridgeDiffProgram(seed, sortCount, functions, seeds, rules.ToArray(), schedule, iterations, bulk ? BulkRowCap : RowCap, bulk ? BulkMatchBudget : MatchBudget, parallel)
+            {
+                Frames = frames,
+            };
+        }
+
+        /// <summary>
+        /// Generates the frames of a program: one over random iterations, and within it and after it, by chance, more
+        /// (<see cref="AddFrames"/>), in the order their pushes run.
+        /// </summary>
+        static BridgeDiffFrame[] GenerateFrames(Random random, int iterations, BridgeDiffSeed[] seeds)
+        {
+            var frames = new List<BridgeDiffFrame>();
+            AddFrames(random, seeds, frames, 1, iterations, 3);
+            return frames.ToArray();
+        }
+
+        /// <summary>
+        /// Adds a frame within iterations <paramref name="first"/> to <paramref name="last"/>, ending before the first
+        /// seed phase after its first iteration, since no seed may run inside a frame (<see cref="BridgeDiffFrame"/>);
+        /// then, one time in two while <paramref name="depth"/> allows, frames nested inside it, and one time in three
+        /// frames after it.
+        /// </summary>
+        static void AddFrames(Random random, BridgeDiffSeed[] seeds, List<BridgeDiffFrame> frames, int first, int last, int depth)
+        {
+            var push = first + random.Next(last - first + 1);
+            var end = seeds.Where(s => s.Phase > push).Select(s => s.Phase - 1).Append(last).Min();
+            var pop = push + random.Next(end - push + 1);
+            frames.Add(new BridgeDiffFrame(push, pop));
+            if (depth > 1 && random.Next(2) == 0)
+                AddFrames(random, seeds, frames, push, pop, depth - 1);
+
+            if (pop < last && random.Next(3) == 0)
+                AddFrames(random, seeds, frames, pop + 1, last, depth);
         }
 
         /// <summary>

@@ -21,6 +21,12 @@ namespace Eggnog.Relations
     /// It also holds the root's side of layering: the root's single-layer view of every table (<see cref="RootView"/>,
     /// which children whose ancestors never touched a table share).
     /// </para>
+    /// <para>
+    /// The root's save and restore (<see cref="Store.SaveRoot"/>, <see cref="Store.RestoreRoot"/>) keep the arrays of
+    /// the save (<see cref="SaveRoot"/>) and put entries built again over the restored tables in their place
+    /// (<see cref="RebuildRoot"/>, <see cref="InstallRoot"/>), with an empty root-view array. Nothing reads the schema
+    /// during a restore, which holds the root exclusively.
+    /// </para>
     /// </remarks>
     internal sealed class LayeredSchema
     {
@@ -42,6 +48,8 @@ namespace Eggnog.Relations
         /// <summary>
         /// The root's view of each table by index, built on first use and published with a compare-exchange; replaced
         /// with frozen views by <see cref="FreezeRoot"/>. Grown copy-on-write, geometrically, by <see cref="Register"/>.
+        /// The root's restore puts an empty array in its place (<see cref="InstallRoot"/>). At least as long as
+        /// <see cref="byId"/>.
         /// </summary>
         TableView?[] rootViews;
 
@@ -240,6 +248,59 @@ namespace Eggnog.Relations
         {
             lock (sync)
                 Volatile.Write(ref rootViews[id.Index], BuildRootView(Require(id), true));
+        }
+
+        /// <summary>
+        /// Gets the schema's arrays for <see cref="Store.SaveRoot"/>: the entries by id and the registered ids. Both
+        /// are replaced whole and never changed in place, so the references keep the save's tables.
+        /// </summary>
+        /// <returns>The entries by id and the registered ids.</returns>
+        internal (LayeredTableSchema?[] ById, TableId[] FunctionTables) SaveRoot()
+        {
+            lock (sync)
+                return (byId, functionTables);
+        }
+
+        /// <summary>
+        /// Builds the schema's entries again over <paramref name="copy"/>'s tables for a restore
+        /// (<see cref="Store.RestoreRoot"/>): for each entry of <paramref name="saved"/>, one with its id,
+        /// context-privacy and stratum over the copy's <see cref="TableInfo"/> of that id, which the root database
+        /// takes at the restore; and an empty root-view array as long as the entries. Allocates only, so a restore
+        /// makes it before its first write. O(tables).
+        /// </summary>
+        /// <param name="saved">The entries by id <see cref="SaveRoot"/> returned.</param>
+        /// <param name="copy">The copy of the root database taken with the entries, which holds their tables.</param>
+        /// <returns>The entries by id and the root-view array, for <see cref="InstallRoot"/>.</returns>
+        internal static (LayeredTableSchema?[] ById, TableView?[] RootViews) RebuildRoot(LayeredTableSchema?[] saved, Database copy)
+        {
+            ArgumentNullException.ThrowIfNull(saved);
+            ArgumentNullException.ThrowIfNull(copy);
+
+            var rebuilt = new LayeredTableSchema?[saved.Length];
+            for (var i = 0; i < saved.Length; i++)
+                if (saved[i] is { } entry)
+                    rebuilt[i] = new LayeredTableSchema(entry.Id, copy.GetTableInfo(entry.Id), entry.IsContextPrivate, entry.Stratum);
+
+            return (rebuilt, new TableView?[rebuilt.Length]);
+        }
+
+        /// <summary>
+        /// Installs the arrays of a restore (<see cref="Store.RestoreRoot"/>): the entries <see cref="RebuildRoot"/>
+        /// built, the registered ids of the save, and the empty root-view array. Publishes the entries before the ids,
+        /// as <see cref="Register"/> does, and the root views after them, so a reader that finds the new root-view
+        /// array finds the new entries. Stores only.
+        /// </summary>
+        /// <param name="byId">The entries by id over the restored tables.</param>
+        /// <param name="functionTables">The registered ids <see cref="SaveRoot"/> returned.</param>
+        /// <param name="views">The root-view array.</param>
+        internal void InstallRoot(LayeredTableSchema?[] byId, TableId[] functionTables, TableView?[] views)
+        {
+            lock (sync)
+            {
+                Volatile.Write(ref this.byId, byId);
+                Volatile.Write(ref this.functionTables, functionTables);
+                Volatile.Write(ref rootViews, views);
+            }
         }
 
         /// <summary>

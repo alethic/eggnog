@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Numerics;
 using System.Threading;
 
@@ -21,7 +22,8 @@ namespace Eggnog.Relations
         /// A map rather than an array indexed by rule id, so a context pays for the rules it ran, not for every rule
         /// the e-graph defines (the rule layer defines one rule per query, and a child that ran a high-index rule would
         /// otherwise allocate a slot per lower index). Written on the domain thread only, both arrays replaced together
-        /// when they grow; read by descendants, which read it frozen (immutable since the freeze).
+        /// when they grow or the root's restore (<see cref="EGraph.RestoreRoot"/>) puts saved ones back
+        /// (<see cref="RestoreProgress"/>); read by descendants, which read it frozen (immutable since the freeze).
         /// </remarks>
         int[] progressKeys = Array.Empty<int>();
 
@@ -216,6 +218,35 @@ namespace Eggnog.Relations
 
             progressValues = values;
             Volatile.Write(ref progressKeys, keys);
+        }
+
+        /// <summary>
+        /// Copies the context's progress map, for the root's save (<see cref="EGraph.SaveRoot"/>), whose restore
+        /// (<see cref="EGraph.RestoreRoot"/>) puts the copies back (<see cref="RestoreProgress"/>): egglog's clone
+        /// carries each rule's <c>last_run_at</c> in its copy of the rule (egglog-bridge/src/lib.rs:966-972). Domain
+        /// thread only. O(capacity).
+        /// </summary>
+        /// <returns>Copies of the keys and the values, and the number of rules the map holds.</returns>
+        internal (int[] Keys, RuleProgress[] Values, int Count) SaveProgress() =>
+            (progressKeys.AsSpan().ToArray(), progressValues.AsSpan().ToArray(), progressCount);
+
+        /// <summary>
+        /// Installs a progress map <see cref="SaveProgress"/> copied, for the root's restore
+        /// (<see cref="EGraph.RestoreRoot"/>): each rule's progress is as it was at the save, and a rule that first ran
+        /// since has none. The arrays become the map's own, not copied again, so the caller hands them over: a restore
+        /// uses its save once. Published as <see cref="GrowProgress"/> publishes, keys last. Domain thread only, on a
+        /// context that is not frozen. O(1).
+        /// </summary>
+        /// <param name="saved">What <see cref="SaveProgress"/> returned.</param>
+        internal void RestoreProgress((int[] Keys, RuleProgress[] Values, int Count) saved)
+        {
+            ArgumentNullException.ThrowIfNull(saved.Keys, nameof(saved));
+            ArgumentNullException.ThrowIfNull(saved.Values, nameof(saved));
+            Debug.Assert(saved.Keys.Length == saved.Values.Length && 2 * saved.Count <= saved.Keys.Length, "a saved progress map is parallel and at most half full");
+            Debug.Assert(context.IsFrozen == false, "descendants read a frozen context's progress");
+            progressCount = saved.Count;
+            progressValues = saved.Values;
+            Volatile.Write(ref progressKeys, saved.Keys);
         }
 
         /// <summary>

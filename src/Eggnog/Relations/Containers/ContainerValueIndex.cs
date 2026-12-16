@@ -30,8 +30,9 @@ namespace Eggnog.Relations
     /// </para>
     /// <para>
     /// Threading: sharded by the value's hash, each shard a <see cref="RawHashTable{TEntry}"/> behind its own lock, so
-    /// concurrent interning and parallel rebuild tasks contend only within a shard. Every member is thread-safe.
-    /// Costs: expected O(1) per call, plus the size of the multiset for <see cref="CollectContaining"/>.
+    /// concurrent interning and parallel rebuild tasks contend only within a shard. Every member but
+    /// <see cref="RestoreFrom"/> is thread-safe. Costs: expected O(1) per call, plus the size of the multiset for
+    /// <see cref="CollectContaining"/>.
     /// </para>
     /// </remarks>
     internal sealed class ContainerValueIndex
@@ -293,6 +294,21 @@ namespace Eggnog.Relations
             }
 
             return new ContainerValueIndex(shardData, copy);
+        }
+
+        /// <summary>
+        /// Puts the index back to <paramref name="copy"/>, its clone taken earlier (<see cref="Clone"/>), shard by
+        /// shard: each shard of the copy replaces this index's shard of the same number, and the index object, which
+        /// its environment holds, stays. Requires exclusive access: no thread may use the index meanwhile. The copy
+        /// must not be used afterwards: the index takes its shards. O(shards).
+        /// </summary>
+        /// <param name="copy">The clone, of the same shard layout.</param>
+        internal void RestoreFrom(ContainerValueIndex copy)
+        {
+            ArgumentNullException.ThrowIfNull(copy);
+            Debug.Assert(copy.shards.Length == shards.Length, "an index is restored from its own clone");
+            for (var i = 0; i < shards.Length; i++)
+                shards[i] = copy.shards[i];
         }
 
         /// <summary>

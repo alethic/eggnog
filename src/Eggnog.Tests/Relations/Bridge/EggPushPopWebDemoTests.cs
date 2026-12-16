@@ -17,8 +17,8 @@ namespace Eggnog.Relations.Tests
     /// bridge does not have; <c>bdd.egg</c>, <c>push-pop.egg</c>, <c>array.egg</c> and <c>cyk.egg</c> do not (strings
     /// are interned base values, <see cref="StringCodec"/>). Their expected values are their own <c>check</c> and
     /// <c>(fail (check ...))</c> commands, which egglog's test suite runs. The commands of <c>bdd.egg</c>'s push run
-    /// in a child of the frozen root, as egglog runs them in the e-graph its push copied, and are also compared with
-    /// the same commands run at a fresh root.
+    /// at the root its push saved, as egglog runs them in the e-graph its push copied, and, in a second test, in a
+    /// child of the frozen root; both are also compared with the same commands run at a root that never pushes.
     /// <para>
     /// Not translated. <c>lambda.egg</c> and <c>typeinfer.egg</c> hold <c>Set</c> containers of e-classes and call
     /// egglog's set primitives on them (<c>set-union</c>, <c>set-insert</c>, <c>set-contains</c> and others) in rules
@@ -39,13 +39,27 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// <c>ext/egglog/tests/web-demo/bdd.egg</c>: binary decision diagrams over <c>ITE</c>, with rewrites for
         /// <c>bddand</c>, <c>bddor</c>, <c>bddnot</c> and <c>bddxor</c>; one push that builds thirteen formulas, runs
-        /// 30 iterations and checks their normal forms, then a pop that restores the root. The push runs in a child of
-        /// the frozen root.
+        /// 30 iterations and checks their normal forms, then a pop that restores the root.
         /// </summary>
         [Fact]
         public void Bdd()
         {
-            var inChild = RunBdd(push: true);
+            var pushed = RunBdd(push: true);
+            var atRoot = RunBdd(push: false);
+
+            // A push changes nothing of what the commands after it do, as egglog's push only copies the e-graph: the
+            // push's sizes and iteration count equal those of a root that runs the same commands with no push.
+            Assert.Equal(atRoot, pushed);
+        }
+
+        /// <summary>
+        /// <see cref="Bdd"/> with the commands of its push run in a child of the frozen root, which the pop disposes,
+        /// instead of at the root its push saved.
+        /// </summary>
+        [Fact]
+        public void BddInAChildOfTheFrozenRoot()
+        {
+            var inChild = RunBdd(push: true, inChild: true);
             var atRoot = RunBdd(push: false);
 
             // A child behaves as a copy of its parent, as egglog's push copies the e-graph: the push's sizes and
@@ -434,11 +448,12 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Runs <c>bdd.egg</c>, its push in a child of the frozen root or, without the push, at the root, asserts its
-        /// checks, and returns the iterations its <c>(run 30)</c> took followed by the sizes of <c>ITE</c>,
-        /// <c>bddand</c>, <c>bddor</c>, <c>bddnot</c> and <c>bddxor</c> before the pop.
+        /// Runs <c>bdd.egg</c>, its push at the root the push saves, or in a child of the frozen root when
+        /// <paramref name="inChild"/> is set, or, without the push, at the root; asserts its checks, and returns the
+        /// iterations its <c>(run 30)</c> took followed by the sizes of <c>ITE</c>, <c>bddand</c>, <c>bddor</c>,
+        /// <c>bddnot</c> and <c>bddxor</c> before the pop.
         /// </summary>
-        static int[] RunBdd(bool push)
+        static int[] RunBdd(bool push, bool inChild = false)
         {
             var p = new EggPushPopProgram();
 
@@ -571,13 +586,19 @@ namespace Eggnog.Relations.Tests
             var all = rules.ToArray();
             var functions = new[] { ite, and, or, not, xor };
 
-            // (push): the root freezes, and the push's commands run in a child of it, as egglog runs them in the
-            // e-graph its push copied; without the push they run at the root.
+            // (push): the root is saved, and the push's commands run at it, as egglog runs them in the e-graph its push
+            // copied; or the root freezes, and they run in a child of it. Without the push they run at the root. They
+            // are calls on the context rather than the program's commands, so that they run alike in a child; the log
+            // that the pop's oracle replays ends at the push either way.
             var context = p.Current;
-            if (push)
+            if (push && inChild)
             {
                 context.Freeze();
                 context = context.CreateChild();
+            }
+            else if (push)
+            {
+                p.Push();
             }
 
             Value Ite(long n, Value a, Value b) => context.AddTerm(ite, [p.Int(n), a, b]);
@@ -638,13 +659,20 @@ namespace Eggnog.Relations.Tests
             if (push == false)
                 return result;
 
-            // (pop): the child goes, and the frozen root holds the two nullary constants and nothing else.
-            context.Dispose();
+            // (pop): the root is restored, or the child goes, and the root holds the two nullary constants and nothing
+            // else.
+            if (inChild)
+                context.Dispose();
+            else
+                p.Pop();
+
+            Assert.Equal(0, p.Depth);
             Assert.Equal(1, p.Size(trueConst));
             Assert.Equal(1, p.Size(falseConst));
             foreach (var function in functions)
                 Assert.Equal(0, p.Size(function));
 
+            Assert.Null(p.TryTerm(ite, p.Int(0), t, f));
             p.Current.CheckInvariants();
             return result;
         }

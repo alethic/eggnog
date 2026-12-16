@@ -68,6 +68,35 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(1, counters.Count);
         }
 
+        [Fact]
+        public void RestoringPutsTheClonesValuesBackInPlace()
+        {
+            var counters = new CounterSet();
+            var a = counters.Add();
+            var b = counters.Add();
+            counters.Increment(a);
+            var clone = counters.Clone();
+
+            // After the clone: both counters advance, and a counter is added.
+            counters.Increment(a);
+            counters.IncrementBy(b, 5);
+            var added = counters.Add();
+            counters.Increment(added);
+
+            counters.RestoreFrom(clone);
+            Assert.Equal(2, counters.Count);
+            Assert.Equal(1, counters.Read(a));
+            Assert.Equal(0, counters.Read(b));
+
+            // The counter added since is unknown again, and the values minted since are minted again.
+            Assert.Throws<KeyNotFoundException>(() => counters.Read(added));
+            Assert.Throws<KeyNotFoundException>(() => counters.Increment(added));
+            Assert.Equal(1, counters.Increment(a));
+            Assert.Equal(0, counters.IncrementBy(b, 5));
+            Assert.Equal(added, counters.Add());
+            Assert.Equal(0, counters.Read(added));
+        }
+
     }
 
 }

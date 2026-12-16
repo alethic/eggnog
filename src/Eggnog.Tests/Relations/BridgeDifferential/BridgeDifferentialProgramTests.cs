@@ -10,8 +10,9 @@ namespace Eggnog.Relations.Tests
     /// <summary>
     /// Hand-written programs run through the bridge differential harness (<see cref="BridgeDiffRunner"/>): egglog test
     /// programs and the bridge's own tests, rewritten as <see cref="BridgeDiffProgram"/>s so that the semi-naive
-    /// bridge, the naive bridge and the oracle must agree on them, and their known answers checked on top. Also checks
-    /// that the harness is not vacuous: the comparison accepts a renaming and rejects real differences.
+    /// bridge, the naive bridge and the oracle must agree on them, and their known answers checked on top; and programs
+    /// with frames (<see cref="BridgeDiffFrame"/>), which save and restore the root around some of their iterations.
+    /// Also checks that the harness is not vacuous: the comparison accepts a renaming and rejects real differences.
     /// </summary>
     public class BridgeDifferentialProgramTests
     {
@@ -391,6 +392,148 @@ namespace Eggnog.Relations.Tests
             var stats = new BridgeDiffStats();
             BridgeDiffRunner.Run(program, stats);
             Assert.Equal(1, stats.Saturated);
+        }
+
+        /// <summary>
+        /// A frame over two iterations of <see cref="Chain"/>, each of which mints a leaf and unions it into the first
+        /// leaf's class: the pop takes back both ids and both unions, as egglog's pop does, and the iterations after it
+        /// mint the same ids again and saturate.
+        /// </summary>
+        [Fact]
+        public void AFrameTakesBackTheIdsAndUnionsItsRulesMade()
+        {
+            // The frame ends the run: what is left is the e-graph after the first iteration.
+            var stats = new BridgeDiffStats();
+            var view = BridgeDiffRunner.Run(Chain(3) with { Frames = [new(2, 3)] }, stats);
+            Assert.Equal((1L, 1L, 2L, 3L), (stats.Pushes, stats.Pops, stats.ChangedInsideFrames, stats.Minted));
+            Assert.Equal(2, view.IdCount);
+            Assert.Equal(view.Find(0), view.Find(1));
+
+            // Iterations after the pop mint the leaves again, from the next id after the first iteration's.
+            stats = new BridgeDiffStats();
+            view = BridgeDiffRunner.Run(Chain(12) with { Frames = [new(2, 3)] }, stats);
+            Assert.Equal((1L, 8L, 7L), (stats.Saturated, stats.Iterations, stats.Minted));
+            Assert.Equal(6, view.IdCount);
+            Assert.All(Enumerable.Range(0, 6), id => Assert.Equal(view.Find(0), view.Find((uint)id)));
+        }
+
+        /// <summary>
+        /// Frames nested three deep over <see cref="Chain"/>: the two inner ones pop after the same iteration, each
+        /// back to its own save, and every pop is compared with the oracle's.
+        /// </summary>
+        [Fact]
+        public void NestedFramesPopEachToItsOwnSave()
+        {
+            var stats = new BridgeDiffStats();
+            var view = BridgeDiffRunner.Run(Chain(12) with { Frames = [new(1, 4), new(2, 3), new(3, 3)] }, stats);
+            Assert.Equal((3L, 3L, 4L), (stats.Pushes, stats.Pops, stats.ChangedInsideFrames));
+            Assert.Equal((1L, 10L), (stats.Saturated, stats.Iterations));
+            Assert.Equal(6, view.IdCount);
+        }
+
+        /// <summary>
+        /// A panic inside a frame: what the panicking iteration merged in the bridges, which a run with no frame keeps,
+        /// is taken back by the pop that ends the run, and the oracle, which applied nothing, agrees again.
+        /// </summary>
+        [Fact]
+        public void APanicInsideAFrameIsTakenBackByItsPop()
+        {
+            // The third iteration mints (Num 3) and panics on (f (Num 2)).
+            var stats = new BridgeDiffStats();
+            var view = BridgeDiffRunner.Run(Chain(12, probe: true), stats);
+            Assert.Equal((1L, 0L), (stats.Panicked, stats.PanicsInsideFrames));
+            Assert.Equal(4, view.IdCount);
+
+            stats = new BridgeDiffStats();
+            view = BridgeDiffRunner.Run(Chain(12, probe: true) with { Frames = [new(3, 5)] }, stats);
+            Assert.Equal((1L, 1L, 1L), (stats.Panicked, stats.PanicsInsideFrames, stats.Pops));
+            Assert.Equal(3, view.IdCount);
+        }
+
+        /// <summary>
+        /// Rules that saturate inside a frame: the run goes on to the frame's pop, and after it the rules run again on
+        /// the restored e-graph until they saturate there.
+        /// </summary>
+        [Fact]
+        public void AFrameOpenAtSaturationRunsOnToItsPopAndPast()
+        {
+            var stats = new BridgeDiffStats();
+            var view = BridgeDiffRunner.Run(Chain(20) with { Frames = [new(1, 8)] }, stats);
+            Assert.Equal((5L, 1L, 5L, 5L), (stats.ChangedInsideFrames, stats.Pops, stats.ChangedAfterPops, stats.RebuildingAfterPops));
+            Assert.Equal((1L, 14L, 10L), (stats.Saturated, stats.Iterations, stats.Minted));
+            Assert.Equal(6, view.IdCount);
+        }
+
+        /// <summary>
+        /// A program with frames lists <c>(push)</c> before each frame's first iteration and <c>(pop)</c> after its
+        /// last, splitting the run there, as <see cref="BridgeDifferentialTests.Replay"/> prints it; a generated
+        /// program lists a push and a pop for each of its frames.
+        /// </summary>
+        [Fact]
+        public void AProgramListsItsFramesAsPushesAndPops()
+        {
+            int[][] schedule = [[0, 1], [0, 1], [0, 1], [0], [0, 1], [0, 1]];
+            var program = Chain(6, probe: true) with { Schedule = schedule, Frames = [new(3, 3), new(2, 3), new(5, 6)] };
+            var run = program.ToString().Split(Environment.NewLine)[^2];
+            Assert.Equal("(run 1) (push) (run 1) (push) (run 1) (pop) (pop) (run-schedule (run (chain))) (push) (run 2) (pop) ; at most 10000 rows, 100000 matches per iteration", run);
+            Assert.Equal("(run 6) ; at most 10000 rows, 100000 matches per iteration", Chain(6).ToString().Split(Environment.NewLine)[^2]);
+
+            var generated = Enumerable.Range(1, 100).Select(seed => BridgeDiffGenerator.Generate(seed)).Where(p => p.Frames.Length > 0).ToList();
+            Assert.NotEmpty(generated);
+            Assert.All(generated, p =>
+            {
+                var text = p.ToString();
+                Assert.True(p.HasValidFrames(), text);
+                Assert.Equal(p.Frames.Length, text.Split("(push)").Length - 1);
+                Assert.Equal(p.Frames.Length, text.Split("(pop)").Length - 1);
+            });
+        }
+
+        /// <summary>
+        /// Frames that leave the iterations, hold a seed phase or overlap without nesting are refused before anything
+        /// runs (<see cref="BridgeDiffProgram.HasValidFrames"/>); a frame may push right after a seed phase.
+        /// </summary>
+        [Fact]
+        public void InvalidFramesAreRefused()
+        {
+            BridgeDiffFrame[][] invalid = [[new(0, 1)], [new(3, 2)], [new(5, 7)], [new(1, 3), new(2, 4)]];
+            foreach (var frames in invalid)
+                Assert.Throws<ArgumentException>(() => BridgeDiffRunner.Run(Chain(6) with { Frames = frames }, new BridgeDiffStats()));
+
+            var late = Chain(6) with { Seeds = [Term(0, Int(0)), new BridgeDiffSeed(BridgeDiffSeedKind.Term, 0, [Int(9)], 3)] };
+            Assert.Throws<ArgumentException>(() => BridgeDiffRunner.Run(late with { Frames = [new(2, 3)] }, new BridgeDiffStats()));
+            Assert.True((late with { Frames = [new(3, 4), new(1, 2), new(1, 1)] }).HasValidFrames());
+        }
+
+        /// <summary>
+        /// A chain of integer leaves over one seed, <c>(Num 0)</c>, run for <paramref name="iterations"/> iterations:
+        /// <c>(rule ((= x (Num k)) (&lt; k 5)) ((union x (Num (+ k 1)))))</c>, so that iterations one to five each mint
+        /// the next leaf and union it into the first leaf's class, and the sixth changes nothing. With
+        /// <paramref name="probe"/>, also <c>(rule ((= x (Num 2))) ((let y (f x))))</c>, a read of an id function that
+        /// holds nothing, which panics in the third iteration, the first whose matches see <c>(Num 2)</c>.
+        /// </summary>
+        static BridgeDiffProgram Chain(int iterations, bool probe = false)
+        {
+            BridgeDiffFunction[] functions =
+            [
+                new("Num", BridgeDiffFunctionKind.Constructor, [I64], A, false),
+                new("f", BridgeDiffFunctionKind.IdFunction, [A], A, false),
+            ];
+            var chain = new BridgeDiffRule("chain", [I64, A, BridgeDiffSort.Unit, I64, A],
+                [new BridgeDiffAtom(0, [V(0, I64), V(1)], false)],
+                [new BridgeDiffPrim(BridgeDiffPrimitive.Less, V(0, I64), Int(5), V(2, BridgeDiffSort.Unit))],
+                [
+                    new BridgeDiffAction(BridgeDiffActionKind.Call, -1, BridgeDiffPrimitive.Add, [V(0, I64), Int(1)], 3),
+                    new BridgeDiffAction(BridgeDiffActionKind.Lookup, 0, default, [V(3, I64)], 4),
+                    new BridgeDiffAction(BridgeDiffActionKind.Union, -1, default, [V(1), V(4)], -1),
+                ],
+                PlanStrategy.Gj, false);
+            var read = new BridgeDiffRule("probe", [A, A],
+                [new BridgeDiffAtom(0, [Int(2), V(0)], false)],
+                [],
+                [new BridgeDiffAction(BridgeDiffActionKind.Lookup, 1, default, [V(0)], 1)],
+                PlanStrategy.Gj, false);
+            return Program(functions, [Term(0, Int(0))], probe ? [chain, read] : [chain], iterations);
         }
 
         static BridgeDiffEntry V(int index, int sort = A) => BridgeDiffEntry.Variable(index, sort);

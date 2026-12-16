@@ -24,16 +24,18 @@ namespace Eggnog.Relations
         /// <remarks>
         /// <para>
         /// Composition: the union-find part (<see cref="CheckUnionFindInvariants"/>: the union-find's classes, journal,
-        /// journal mark and local ids, and the frozen prefix), then, in a child, the tables part
-        /// (<see cref="ContextTables.CheckInvariants"/>: what the context holds and hides, and local ids in ancestor
-        /// layers) and the container-layers part (<see cref="ContainerLayers.CheckInvariants"/>: each layer's own
-        /// environment, the ids it may own, a frozen layer unchanged, and the context's view of containers canonical
-        /// with each content once), and at every level the executor part (<see cref="ExecutorInvariants.Check"/>:
-        /// views, frozen catalogs, sort order, stamps and keys as the executor reads them). The root's rows are checked
-        /// canonical where the root settles, at its <see cref="Freeze"/>, in DEBUG builds
-        /// (<see cref="CheckRootSettled"/>): elsewhere a raw root write may leave a stale row until the next rebuild,
-        /// as in egglog. Cost: linear in the context's overlay and journal, its ancestors' overlays, journals and root
-        /// rows (checked for the context's local ids), the root's id range at the root, and the tables part's cost.
+        /// journal mark and local ids, and the frozen prefix), then, at the root, the holders part
+        /// (<see cref="CheckRootHolders"/>: what holds the root's union-find, tables and schema entries names the root
+        /// database's own), in a child, the tables part (<see cref="ContextTables.CheckInvariants"/>: what the context
+        /// holds and hides, and local ids in ancestor layers) and the container-layers part
+        /// (<see cref="ContainerLayers.CheckInvariants"/>: each layer's own environment, the ids it may own, a frozen
+        /// layer unchanged, and the context's view of containers canonical with each content once), and at every level
+        /// the executor part (<see cref="ExecutorInvariants.Check"/>: views, frozen catalogs, sort order, stamps and
+        /// keys as the executor reads them). The root's rows are checked canonical where the root settles, at its
+        /// <see cref="Freeze"/>, in DEBUG builds (<see cref="CheckRootSettled"/>): elsewhere a raw root write may leave
+        /// a stale row until the next rebuild, as in egglog. Cost: linear in the context's overlay and journal, its
+        /// ancestors' overlays, journals and root rows (checked for the context's local ids), the root's id range and
+        /// tables at the root, and the tables part's cost.
         /// </para>
         /// <para>
         /// A context that is not frozen is checked inside its thread domain, so nothing it reads changes under the
@@ -58,17 +60,75 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Adds every violation <see cref="CheckInvariants"/> reports to <paramref name="violations"/>, without
-        /// throwing: the union-find part, the tables part, the container-layers part and the executor part. The bridge
-        /// composes its own checker from it (<c>EGraphContext.CheckInvariants</c>). The caller holds the domain of a
-        /// context that is not frozen, and the context is clean.
+        /// throwing: the union-find part, the holders part, the tables part, the container-layers part and the executor
+        /// part. The bridge composes its own checker from it (<c>EGraphContext.CheckInvariants</c>). The caller holds
+        /// the domain of a context that is not frozen, and the context is clean.
         /// </summary>
         /// <param name="violations">Receives one line per violation.</param>
         internal void CollectInvariantViolations(List<string> violations)
         {
             CheckUnionFindInvariants(violations);
+            if (parent is null)
+                CheckRootHolders(violations);
+
             tables?.CheckInvariants(violations);
             containerLayers?.CheckInvariants(violations);
             ExecutorInvariants.Check(this, violations);
+        }
+
+        /// <summary>
+        /// Adds to <paramref name="violations"/> every holder of the root's union-find, tables or schema entries that
+        /// does not name the root database's own, each starting with <c>holders:</c>. The root database's table 0 is a
+        /// union-find table, <see cref="Store.RootUnionFind"/> is that table, and the root's find is over its
+        /// union-find; at a writable root, the root gives the children it creates its own find; each table of the
+        /// database's table map is the catalog's; and each registered schema entry is over the database's entry of its
+        /// id and that entry's table. All hold by construction, and the root's restore points every holder at the
+        /// restored tables (<see cref="Store.RestoreRoot"/>). O(tables).
+        /// </summary>
+        /// <param name="violations">Receives one line per violation.</param>
+        void CheckRootHolders(List<string> violations)
+        {
+            var unionFindId = store.UnionFindTable;
+            if (database.TryGetTableInfo(unionFindId, out var unionFindInfo) == false || unionFindInfo.Table is not DisplacedTable unionFind)
+            {
+                Report(violations, $"holders: the root database's table {unionFindId} is not a union-find table");
+            }
+            else
+            {
+                if (ReferenceEquals(store.RootUnionFind, unionFind) == false)
+                    Report(violations, $"holders: the store's union-find is not the root database's table {unionFindId}");
+
+                if (ReferenceEquals(finder.Root, unionFind.UnionFind) == false)
+                    Report(violations, "holders: the root's find is not over the root database's union-find");
+            }
+
+            if (frozen == false && ReferenceEquals(FinderForChildren, finder) == false)
+                Report(violations, "holders: the writable root would give its children another find than its own");
+
+            var catalog = database.Catalog;
+            var count = database.TableCount;
+            if (catalog.Count != count)
+                Report(violations, $"holders: the catalog has {catalog.Count} table ids, the root database's table map {count}");
+
+            for (var i = 0; i < count; i++)
+            {
+                var id = new TableId(i);
+                if (database.TryGetTableInfo(id, out var info) && (catalog.TryGetTable(id, out var table) == false || ReferenceEquals(table, info.Table) == false))
+                    Report(violations, $"holders: table {id} of the root database's table map is not the catalog's");
+            }
+
+            var schema = store.Schema;
+            for (var i = 0; i < schema.TableCount; i++)
+            {
+                var id = new TableId(i);
+                if (schema[id] is not { } entry)
+                    continue;
+
+                if (database.TryGetTableInfo(id, out var info) == false || ReferenceEquals(entry.RootInfo, info) == false)
+                    Report(violations, $"holders: the schema's entry for table {id} is not over the root database's entry");
+                else if (ReferenceEquals(entry.Root, info.Table) == false)
+                    Report(violations, $"holders: the schema's entry for table {id} holds another table than the root database's entry");
+            }
         }
 
         /// <summary>

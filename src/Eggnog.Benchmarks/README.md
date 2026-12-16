@@ -7,8 +7,9 @@ library through its public API (`Library/`, namespace `Eggnog.Benchmarks.Library
   and the union-find (`Relations/Writes/`, `Relations/UnionFind/`), and ports of egglog-bridge's example programs
   `math` and `ac` (`Relations/Bridge/`), which the app can also run the way their Rust `main`s do (see
   [The egglog-bridge examples](#the-egglog-bridge-examples));
-- the root engine's hot paths (`Relations/Root/`): scans, index builds, the executor, actions and rebuilds, the
-  baseline that changes to those paths are compared against (see [The root benchmark set](#the-root-benchmark-set));
+- the root engine's hot paths (`Relations/Root/`): scans, index builds, the executor, actions and rebuilds, the baseline
+  that changes to those paths are compared against, with one exemption (see
+  [The root benchmark set](#the-root-benchmark-set));
 - what a colored context costs (`Relations/Contexts/`): per child as the root grows, per union and per structure,
   beside what a deep copy of the root costs (see [The context benchmarks](#the-context-benchmarks));
 - the library against the egglog command line, on a port of egglog's `math-microbenchmark.egg`, and the library's own
@@ -246,7 +247,10 @@ The classes in `Relations/Root/`, together with `WritesBenchmarks` and the `Rela
 benchmark set: they measure the engine paths that every program takes at the root, and a change to those paths is
 compared against a baseline of the whole set, or of the narrower set its roadmap item names (roadmap, "Root gates"),
 recorded on the same idle machine before the change, with a 2% gate (see [Comparing two builds](#comparing-two-builds)).
-Which classes exercise which paths:
+The exemption is the series of changes that rebuilds scopes as copies of their parents, as egglog's push copies its
+e-graph, and brings egglog's own push and pop to the root, each for fidelity with egglog: the set informs those changes
+and gates none of them. A change made for speed, such as the campaign candidates, keeps its own landing test, and every
+other change to those paths keeps the gate (roadmap, "Benchmarks and timed gates"). Which classes exercise which paths:
 
 | Path | Classes |
 |---|---|
@@ -659,10 +663,10 @@ workstation collector.
 
 ## Comparing two builds
 
-A change to the root's paths is gated by comparing the root benchmark set on the build with the change against a
-baseline build, on the same idle machine; the bridge programs are compared the same way across the builds before and
-after the store-backed root. This is the procedure, and the app's `--compare` mode applies its rules to the exported
-reports.
+A change to the root's paths, unless [The root benchmark set](#the-root-benchmark-set) exempts it, is gated by comparing
+the root benchmark set on the build with the change against a baseline build, on the same idle machine; the bridge
+programs are compared the same way across the builds before and after the store-backed root. This is the procedure, and
+the app's `--compare` mode applies its rules to the exported reports.
 
 ### The builds
 
