@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 using Xunit;
 
@@ -13,34 +14,46 @@ namespace Eggnog.Relations.Tests
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Every command runs at the root of one writable e-graph, <see cref="EGraph"/>, and is recorded, in order, in the
-    /// program's log: a definition (<see cref="Constructor"/>, <see cref="Relation"/>, <see cref="Function"/>,
-    /// <see cref="Primitive"/>, <see cref="ContainerType{TContainer}"/>, <see cref="Rule"/>), a write
-    /// (<see cref="Term"/>, <see cref="Container{TContainer}"/>, <see cref="Set"/>, <see cref="Fact"/>,
-    /// <see cref="Union"/>, <see cref="VecUnion"/>) or one iteration of a <see cref="Run"/>. Reads are not commands
-    /// and are not recorded. <c>(push)</c> (<see cref="Push"/>) marks the log's length, and commands go on at the same
-    /// root, as egglog's go on in the e-graph its push copied. <c>(pop)</c> (<see cref="Pop"/>) drops the commands
-    /// after the innermost mark, builds a fresh e-graph, replays the log into it, and commands go on there: it is the
-    /// e-graph egglog's pop restores, the copy its push saved (src/lib.rs:704-728). Ids rewind with it, so the first id
-    /// minted after the pop is the first one minted in the push, and what the push defined (functions, relations,
-    /// rules, primitives, container types) is gone, as it is from egglog's copy.
+    /// Every command runs at the root of one writable e-graph, <see cref="EGraph"/>, for the program's life, and is
+    /// recorded, in order, in the program's log: a definition (<see cref="Constructor"/>, <see cref="Relation"/>,
+    /// <see cref="Function"/>, <see cref="Primitive"/>, <see cref="ContainerType{TContainer}"/>, <see cref="Rule"/>), a
+    /// write (<see cref="Term"/>, <see cref="Container{TContainer}"/>, <see cref="Set"/>, <see cref="Fact"/>,
+    /// <see cref="Union"/>, <see cref="VecUnion"/>) or one iteration of a <see cref="Run"/>. Reads are not commands and
+    /// are not recorded. <c>(push)</c> (<see cref="Push"/>) saves the root (<see cref="EGraph.SaveRoot"/>) and marks
+    /// the log's length, and commands go on at the same root, as egglog's go on in the e-graph its push copied.
+    /// <c>(pop)</c> (<see cref="Pop"/>) restores the root to the innermost save (<see cref="EGraph.RestoreRoot"/>), as
+    /// egglog's pop puts back the copy its push saved (src/lib.rs:704-728), and drops the commands recorded after the
+    /// mark. Ids rewind with it, so the first id minted after the pop is the first one minted in the push, and what the
+    /// push defined (functions, relations, rules, primitives, container types) is gone, as it is from egglog's copy; a
+    /// value, id or handle taken before the push names after the pop what it named before.
     /// </para>
     /// <para>
-    /// The replay relies on the e-graph being serial (<see cref="ParallelHeuristics.Serial"/>): a serial e-graph runs
+    /// Each pop is checked against an oracle: the log, replayed into a fresh e-graph. The replay asserts, command by
+    /// command, that each command returns what it returned when it first ran; the pop then asserts that the restored
+    /// root has exactly the replay's functions, rows, union count, id counter and clock (<see cref="Describe"/>).
+    /// Replays rely on serial e-graphs (<see cref="ParallelHeuristics.Serial"/>): a serial e-graph runs
     /// deterministically, so a replayed command returns what it returned when it first ran, and every id made before a
     /// push that a test holds across its pop (a <see cref="FunctionId"/>, an <see cref="EGraphRuleId"/>, an
     /// <see cref="ExternalFunctionId"/>, the <see cref="Value"/> of a class or a container) names the same thing in the
-    /// fresh e-graph. The replay asserts it, command by command. The delegates a command takes (a rule's body, a
-    /// primitive) run again at each replay, so they reach the e-graph only through their arguments or this program, and
-    /// capture nothing that changes after the command, such as a <c>for</c> loop's variable. <see cref="EGraph"/> and
-    /// <see cref="Current"/> change at a pop, so a test reads them through the program. A command that throws leaves
-    /// the program unable to pop, since what it wrote before it threw is in no log.
+    /// fresh e-graph. The delegates a command takes (a rule's body, a primitive) run again at each replay, in the fresh
+    /// e-graph and not in <see cref="EGraph"/>, so they reach an e-graph only through their arguments, take from this
+    /// program only its sorts and values (<see cref="Unit"/>, <see cref="Int"/>, <see cref="Str"/>), which name the
+    /// same in both e-graphs, and capture nothing that changes after the command, such as a <c>for</c> loop's variable.
+    /// </para>
+    /// <para>
+    /// A command that throws is not recorded, and what it wrote before it threw is in no log, so the log does not
+    /// rebuild the root: the program is tainted, and each push keeps the taint with its mark. A pop restores the root
+    /// all the same, as egglog pops after an error, and puts the taint back to its push's, since the restore takes back
+    /// what the level's commands wrote: a failure inside a level taints the program only until the level's pop. The
+    /// oracle of a pop runs only when the program was not tainted at its push, and the root's invariants are checked
+    /// before the restore only when the program is not tainted, since a merge that threw can leave the root unclean.
     /// </para>
     /// <para>
     /// Interned base values are not rewound: egglog's copies share their intern tables
-    /// (<see cref="BaseValues.Clone"/>), so a string interned in a push keeps its value after the pop. Each e-graph
-    /// registers egglog's i64, unit and String sorts, in that order, and a fresh one interns the values the discarded
-    /// one interned, in their order, before the replay.
+    /// (<see cref="BaseValues.Clone"/>), as the root shares them with its save, so a string interned in a push keeps
+    /// its value after the pop. <see cref="Int"/> and <see cref="Str"/> intern in <see cref="EGraph"/>. Each e-graph
+    /// registers egglog's i64, unit and String sorts, in that order, and the oracle's fresh one interns the values
+    /// <see cref="EGraph"/> interned, in their order, before the replay, so a value names the same in both.
     /// </para>
     /// <para>
     /// Commands map as follows. A top-level term is <see cref="EGraphContext.AddTerm"/>; a top-level <c>set</c> or fact
@@ -60,8 +73,13 @@ namespace Eggnog.Relations.Tests
     sealed class EggPushPopProgram
     {
 
-        readonly List<Action> log = new();
-        readonly List<int> marks = new();
+        readonly List<Action<EGraph>> log = new();
+
+        /// <summary>
+        /// The open levels, innermost last: each push's save of the root, the log's length at the push, and the taint
+        /// at the push.
+        /// </summary>
+        readonly List<(RootSnapshot Snapshot, int Mark, bool Tainted)> levels = new();
 
         /// <summary>
         /// Whether a command is running, first or in a replay: a command that ran another would record it twice.
@@ -69,9 +87,10 @@ namespace Eggnog.Relations.Tests
         bool running;
 
         /// <summary>
-        /// Whether a command threw, so that the log no longer rebuilds the e-graph.
+        /// Whether a command threw, so that the log does not rebuild the root: set by a command that throws, kept by
+        /// each push with its mark, and put back by its pop.
         /// </summary>
-        bool failed;
+        bool tainted;
 
         /// <summary>
         /// Initializes an empty program over a serial e-graph: golden tests run serially, since serial runs are
@@ -88,9 +107,9 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Gets the e-graph commands run in: a fresh one after each pop.
+        /// Gets the e-graph commands run in, the same for the program's life: a pop restores its root in place.
         /// </summary>
-        public EGraph EGraph { get; private set; }
+        public EGraph EGraph { get; }
 
         public ColumnTy I64 { get; }
 
@@ -108,49 +127,40 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// Gets the number of pushes not yet popped.
         /// </summary>
-        public int Depth => marks.Count;
+        public int Depth => levels.Count;
 
         /// <summary>
-        /// <c>(push)</c>: marks the log, and commands go on at the same root.
+        /// <c>(push)</c>: saves the root and marks the log, and commands go on at the same root.
         /// </summary>
         public void Push()
         {
             Assert.False(running, "a command pushed");
-            marks.Add(log.Count);
+            levels.Add((EGraph.SaveRoot(), log.Count, tainted));
         }
 
         /// <summary>
-        /// <c>(pop)</c>: checks the e-graph's invariants, drops the commands recorded since the innermost mark, and
-        /// replays the rest into a fresh e-graph, which becomes <see cref="EGraph"/>.
+        /// <c>(pop)</c>: restores the root to the innermost push's save, drops the commands recorded since its mark,
+        /// puts the taint back to the push's, and checks the restored root against the replay of the log
+        /// (<see cref="CompareWithReplay"/>) unless the program was tainted at the push. The root's invariants are
+        /// checked after the restore, and before it unless the program is tainted.
         /// </summary>
         public void Pop()
         {
-            Assert.True(marks.Count > 0, "pop without push");
+            Assert.True(levels.Count > 0, "pop without push");
             Assert.False(running, "a command popped");
-            Assert.False(failed, "a command threw, so the log does not rebuild the e-graph it left");
-            Current.CheckInvariants();
-            var mark = marks[^1];
-            marks.RemoveAt(marks.Count - 1);
-            log.RemoveRange(mark, log.Count - mark);
 
-            var previous = EGraph;
-            EGraph = new EGraph(ParallelHeuristics.Serial);
-            Assert.Equal((I64, UnitType, StringType), RegisterSorts(EGraph, previous));
-            running = true;
-            try
-            {
-                foreach (var command in log)
-                    command();
-            }
-            catch
-            {
-                failed = true;
-                throw;
-            }
-            finally
-            {
-                running = false;
-            }
+            // The checker refuses a root that is not clean, as a merge that threw before its rebuild can leave it.
+            if (tainted == false)
+                Current.CheckInvariants();
+
+            var (snapshot, mark, taintedAtPush) = levels[^1];
+            EGraph.RestoreRoot(snapshot);
+            levels.RemoveAt(levels.Count - 1);
+            Current.CheckInvariants();
+            log.RemoveRange(mark, log.Count - mark);
+            tainted = taintedAtPush;
+            if (tainted == false)
+                CompareWithReplay();
         }
 
         /// <summary>
@@ -186,12 +196,15 @@ namespace Eggnog.Relations.Tests
         /// <c>(function name (keys...) Out ...)</c>, declared as <paramref name="config"/> says; each replay declares
         /// it from the same instance.
         /// </summary>
-        public FunctionId Function(FunctionConfig config) => Record(() => EGraph.AddTable(config));
+        public FunctionId Function(FunctionConfig config) => Record(egraph => egraph.AddTable(config));
 
         /// <summary>
         /// Registers an external function from a lambda over raw cells that returns <c>null</c> to produce nothing.
         /// </summary>
-        public ExternalFunctionId Primitive(Func<ExecutionState, uint[], uint?> body) => Record(() => BridgeTestUtil.Register(EGraph, body));
+        public ExternalFunctionId Primitive(Func<ExecutionState, uint[], uint?> body)
+        {
+            return Record(egraph => BridgeTestUtil.Register(egraph, body));
+        }
 
         /// <summary>
         /// Registers the container type <typeparamref name="TContainer"/> as one whose containers hold e-class ids: a
@@ -200,7 +213,7 @@ namespace Eggnog.Relations.Tests
         public ContainerTypeId ContainerType<TContainer>()
             where TContainer : struct, IContainerValue<TContainer>
         {
-            return Record(() => EGraph.RegisterContainerType<TContainer>());
+            return Record(egraph => egraph.RegisterContainerType<TContainer>());
         }
 
         /// <summary>
@@ -210,7 +223,7 @@ namespace Eggnog.Relations.Tests
         public Value Container<TContainer>(TContainer container)
             where TContainer : struct, IContainerValue<TContainer>
         {
-            return Record(() => EGraph.GetContainerValue(container));
+            return Record(egraph => egraph.GetContainerValue(container));
         }
 
         /// <summary>
@@ -220,9 +233,9 @@ namespace Eggnog.Relations.Tests
         /// </summary>
         public EGraphRuleId Rule(string name, Action<EGraphRuleBuilder> body)
         {
-            return Record(() =>
+            return Record(egraph =>
             {
-                var rb = EGraph.NewRule(name, true);
+                var rb = egraph.NewRule(name, true);
                 body(rb);
                 return rb.Build();
             });
@@ -245,7 +258,7 @@ namespace Eggnog.Relations.Tests
         public Value Term(FunctionId function, params Value[] keys)
         {
             Value[] key = [.. keys];
-            return Record(() => Current.AddTerm(function, key));
+            return Record(egraph => egraph.Root.AddTerm(function, key));
         }
 
         /// <summary>
@@ -255,10 +268,10 @@ namespace Eggnog.Relations.Tests
         public void Set(FunctionId function, params Value[] row)
         {
             Value[] cells = [.. row];
-            Record(() =>
+            Record(egraph =>
             {
-                Current.StageRow(function, cells);
-                Current.FlushUpdates();
+                egraph.Root.StageRow(function, cells);
+                egraph.Root.FlushUpdates();
             });
         }
 
@@ -272,10 +285,10 @@ namespace Eggnog.Relations.Tests
         /// </summary>
         public void Union(Value a, Value b)
         {
-            Record(() =>
+            Record(egraph =>
             {
-                Current.StageUnion(a, b);
-                Current.FlushUpdates();
+                egraph.Root.StageUnion(a, b);
+                egraph.Root.FlushUpdates();
             });
         }
 
@@ -289,10 +302,10 @@ namespace Eggnog.Relations.Tests
         /// <c>None</c>; nothing is unioned then.</returns>
         public bool VecUnion(Value x, Value y)
         {
-            return Record(() =>
+            return Record(egraph =>
             {
-                var union = EGraph.ActionRegistry.UnionAction;
-                var found = Current.WithExecutionState(state =>
+                var union = egraph.ActionRegistry.UnionAction;
+                var found = egraph.Root.WithExecutionState(state =>
                 {
                     if (state.Containers.TryGetContainer<VecContainer>(x.Rep, out var left) == false
                         || state.Containers.TryGetContainer<VecContainer>(y.Rep, out var right) == false
@@ -304,7 +317,7 @@ namespace Eggnog.Relations.Tests
 
                     return true;
                 });
-                Current.FlushUpdates();
+                egraph.Root.FlushUpdates();
                 return found;
             });
         }
@@ -348,7 +361,7 @@ namespace Eggnog.Relations.Tests
                 if (until is not null && until())
                     break;
 
-                var changed = Record(() => Current.RunRules(ruleset).Changed);
+                var changed = Record(egraph => egraph.Root.RunRules(ruleset).Changed);
                 iterations++;
                 if (changed == false)
                     break;
@@ -363,31 +376,32 @@ namespace Eggnog.Relations.Tests
         public int Size(FunctionId function) => Current.TableSize(function);
 
         /// <summary>
-        /// Runs <paramref name="command"/> and records it, so that each replay runs it again and asserts that it
-        /// returns what it returned now.
+        /// Runs <paramref name="command"/> in <see cref="EGraph"/> and records it, so that each replay runs it again in
+        /// the replay's e-graph and asserts that it returns what it returned now.
         /// </summary>
-        T Record<T>(Func<T> command)
+        T Record<T>(Func<EGraph, T> command)
         {
-            var result = Execute(command);
-            log.Add(() => Assert.Equal(result, command()));
+            var result = Execute(() => command(EGraph));
+            log.Add(egraph => Assert.Equal(result, command(egraph)));
             return result;
         }
 
         /// <summary>
-        /// Runs <paramref name="command"/> and records it, so that each replay runs it again.
+        /// Runs <paramref name="command"/> in <see cref="EGraph"/> and records it, so that each replay runs it again in
+        /// the replay's e-graph.
         /// </summary>
-        void Record(Action command)
+        void Record(Action<EGraph> command)
         {
             Execute(() =>
             {
-                command();
+                command(EGraph);
                 return true;
             });
             log.Add(command);
         }
 
         /// <summary>
-        /// Runs a command for the first time.
+        /// Runs a command for the first time; one that throws taints the program.
         /// </summary>
         T Execute<T>(Func<T> command)
         {
@@ -399,7 +413,7 @@ namespace Eggnog.Relations.Tests
             }
             catch
             {
-                failed = true;
+                tainted = true;
                 throw;
             }
             finally
@@ -409,10 +423,55 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// Registers egglog's i64, unit and String sorts in <paramref name="egraph"/>, in that order, and interns there
-        /// the values <paramref name="previous"/> interned of each, in their order; returns the three column types.
+        /// The oracle of a pop: replays the log into a fresh serial e-graph, which asserts command by command that each
+        /// returns what it returned when it first ran, and asserts that the root of <see cref="EGraph"/> is what the
+        /// replay built (<see cref="Describe"/>).
         /// </summary>
-        static (ColumnTy, ColumnTy, ColumnTy) RegisterSorts(EGraph egraph, EGraph? previous)
+        void CompareWithReplay()
+        {
+            var replay = new EGraph(ParallelHeuristics.Serial);
+            Assert.Equal((I64, UnitType, StringType), RegisterSorts(replay, EGraph));
+            running = true;
+            try
+            {
+                foreach (var command in log)
+                    command(replay);
+            }
+            finally
+            {
+                running = false;
+            }
+
+            replay.Root.CheckInvariants();
+            Assert.Equal(Describe(replay), Describe(EGraph));
+        }
+
+        /// <summary>
+        /// Describes what the oracle compares: the functions with each one's size, the union count, the id counter and
+        /// the clock, then every row of every function, timestamps included (<see cref="EGraph.DumpDebugInfo"/>).
+        /// </summary>
+        static string Describe(EGraph egraph)
+        {
+            var text = new StringWriter();
+            text.WriteLine($"functions {egraph.FunctionCount}");
+            for (var f = 0; f < egraph.FunctionCount; f++)
+            {
+                var function = new FunctionId(f);
+                text.WriteLine($"{function} {egraph.GetFunctionName(function)}: {egraph.TableSize(function)} rows");
+            }
+
+            text.WriteLine($"unions {egraph.UnionCount}");
+            text.WriteLine($"next id {egraph.Database.ReadCounter(egraph.IdCounter)}");
+            text.WriteLine($"clock {egraph.NextTimestamp}");
+            egraph.DumpDebugInfo(text);
+            return text.ToString();
+        }
+
+        /// <summary>
+        /// Registers egglog's i64, unit and String sorts in <paramref name="egraph"/>, in that order, and interns there
+        /// the values <paramref name="from"/> interned of each, in their order; returns the three column types.
+        /// </summary>
+        static (ColumnTy, ColumnTy, ColumnTy) RegisterSorts(EGraph egraph, EGraph? from)
         {
             var sorts = (
                 ColumnTy.Base(egraph.BaseValues.RegisterType<Int64Codec, long>()),
@@ -420,10 +479,10 @@ namespace Eggnog.Relations.Tests
                 ColumnTy.Base(egraph.BaseValues.RegisterType<StringCodec, string>()));
 
             // Unit values never intern.
-            if (previous is not null)
+            if (from is not null)
             {
-                InternAgain<Int64Codec, long>(previous, egraph);
-                InternAgain<StringCodec, string>(previous, egraph);
+                InternAgain<Int64Codec, long>(from, egraph);
+                InternAgain<StringCodec, string>(from, egraph);
             }
 
             return sorts;

@@ -7,8 +7,9 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// egglog's push/pop programs, translated by hand: a push marks the program's command log and a pop replays the log
-    /// up to the mark into a fresh e-graph (see <see cref="EggPushPopProgram"/> for the command mapping).
+    /// egglog's push/pop programs, translated by hand: a push saves the root and a pop restores it, as egglog's push
+    /// saves a copy of the e-graph and its pop puts the copy back, and each pop is checked against a replay of the
+    /// program's command log into a fresh e-graph (see <see cref="EggPushPopProgram"/> for the command mapping).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -16,7 +17,8 @@ namespace Eggnog.Relations.Tests
     /// <c>ext/egglog</c> at commit <c>5e655cae</c> with <c>cargo +1.91.0 build --release --bin egglog</c>. Each test
     /// names the file and the command. The instrumented copies add <c>(print-size)</c> around pushes and pops, and
     /// iteration counts are the <c>Finished ruleset</c> lines that <c>RUST_LOG=debug</c> prints once per iteration.
-    /// Ids are not compared, only sizes, iteration counts and checks.
+    /// Ids are not compared with egglog's, only sizes, iteration counts and checks; the replay at each pop compares the
+    /// restored root with the replayed one exactly, ids included.
     /// </para>
     /// <para>
     /// Of the eq-container half of <c>vec.egg</c>, the block that rebuilds vectors in a push and the one that unions
