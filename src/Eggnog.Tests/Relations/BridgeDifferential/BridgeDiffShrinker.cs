@@ -7,15 +7,18 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// Shrinks a failing bridge differential program: drops rules, seeds, rule parts and iterations, halves bulk loads,
-    /// and simplifies the schedule and plan settings, keeping each change after which the program still fails with the
-    /// same kind of exception, until nothing more helps or the budget (runs and time) is spent.
+    /// Shrinks a failing bridge differential program: drops rules, frames, seeds, rule parts and iterations, narrows
+    /// frames, halves bulk loads, and simplifies the schedule and plan settings, keeping each change after which the
+    /// program still fails with the same kind of exception, until nothing more helps or the budget (runs and time) is
+    /// spent.
     /// </summary>
     /// <remarks>
     /// Only well-formed programs are tried: a seed is dropped only when no later seed names its class (later references
-    /// are renumbered), and a rule part only when the rule stays well-formed
-    /// (<see cref="BridgeDiffRule.IsWellFormed"/>). Id constants keep their numbers, so dropping a term seed may make
-    /// one name another term or none; the failure decides whether that is kept.
+    /// are renumbered), a rule part only when the rule stays well-formed (<see cref="BridgeDiffRule.IsWellFormed"/>),
+    /// and a frame is narrowed only when the frames stay valid (<see cref="BridgeDiffProgram.HasValidFrames"/>); fewer
+    /// iterations drop the frames that would push after the last and end the others by it. Id constants keep their
+    /// numbers, so dropping a term seed may make one name another term or none; the failure decides whether that is
+    /// kept.
     /// </remarks>
     static class BridgeDiffShrinker
     {
@@ -57,12 +60,28 @@ namespace Eggnog.Relations.Tests
                 if (program.Schedule.Any(s => s.Length < program.Rules.Length) && Spent() == false)
                     progress |= Try(program with { Schedule = program.Schedule.Select(_ => Enumerable.Range(0, program.Rules.Length).ToArray()).ToArray() });
 
+                for (var i = program.Frames.Length - 1; i >= 0 && Spent() == false; i--)
+                    progress |= Try(program with { Frames = Without(program.Frames, i) });
+
                 for (var i = program.Seeds.Length - 1; i >= 0 && Spent() == false; i--)
                     if (DropSeed(program, i) is { } candidate)
                         progress |= Try(candidate);
 
-                while (program.Iterations > 1 && Spent() == false && Try(program with { Iterations = program.Iterations - 1 }))
+                while (program.Iterations > 1 && Spent() == false && Try(WithIterations(program, program.Iterations - 1)))
                     progress = true;
+
+                for (var i = 0; i < program.Frames.Length && Spent() == false; i++)
+                {
+                    foreach (var narrower in Narrow(program.Frames[i]))
+                    {
+                        var candidate = program with { Frames = program.Frames.Select((f, j) => j == i ? narrower : f).ToArray() };
+                        if (Spent() == false && candidate.HasValidFrames() && Try(candidate))
+                        {
+                            progress = true;
+                            break;
+                        }
+                    }
+                }
 
                 for (var i = 0; i < program.Seeds.Length && Spent() == false; i++)
                 {
@@ -179,6 +198,28 @@ namespace Eggnog.Relations.Tests
 
             if (rule.Strategy != PlanStrategy.Gj)
                 yield return rule with { Strategy = PlanStrategy.Gj };
+        }
+
+        /// <summary>
+        /// Lowers the program's iterations to <paramref name="iterations"/>: the frames that would push after the last
+        /// iteration are dropped, and the others end by it, which keeps them valid.
+        /// </summary>
+        static BridgeDiffProgram WithIterations(BridgeDiffProgram program, int iterations) => program with
+        {
+            Iterations = iterations,
+            Frames = program.Frames.Where(f => f.PushBefore <= iterations).Select(f => f.PopAfter <= iterations ? f : f with { PopAfter = iterations }).ToArray(),
+        };
+
+        /// <summary>
+        /// Lists a frame narrowed by one iteration at either end, where it spans more than one.
+        /// </summary>
+        static IEnumerable<BridgeDiffFrame> Narrow(BridgeDiffFrame frame)
+        {
+            if (frame.PushBefore < frame.PopAfter)
+            {
+                yield return frame with { PushBefore = frame.PushBefore + 1 };
+                yield return frame with { PopAfter = frame.PopAfter - 1 };
+            }
         }
 
         /// <summary>

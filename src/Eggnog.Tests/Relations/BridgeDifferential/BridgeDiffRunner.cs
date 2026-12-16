@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace Eggnog.Relations.Tests
@@ -5,8 +7,8 @@ namespace Eggnog.Relations.Tests
 
     /// <summary>
     /// Runs a bridge differential program three ways in lockstep, each iteration running the rules its schedule lists,
-    /// and compares them after the seeds and after every iteration: the bridge with semi-naive rules, the bridge with
-    /// naive rules, and the naive oracle (<see cref="BridgeDiffOracle"/>).
+    /// and compares them after the seeds, after every iteration and after every pop of a frame: the bridge with
+    /// semi-naive rules, the bridge with naive rules, and the naive oracle (<see cref="BridgeDiffOracle"/>).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -24,6 +26,15 @@ namespace Eggnog.Relations.Tests
     /// every class derived from the seeds. The run stops there, as the oracle applies nothing of a panicking iteration.
     /// </para>
     /// <para>
+    /// Frames (<see cref="BridgeDiffProgram.Frames"/>): each evaluation saves its e-graph after the seeds that run
+    /// before a frame's first iteration, before the row cap is tested, and restores it after the frame's last
+    /// iteration has been compared; the restored views are compared at once, and in every iteration after. Saturation
+    /// inside a frame does not stop the run, since the frame's pop takes back what its iterations changed: the run goes
+    /// on to the pop, and the iteration after the pop tests saturation again. Any other stop pops every frame still
+    /// open, innermost first, comparing after each: a panic's pops take back what the panicking iteration merged in
+    /// the bridges, and the pops make an oracle that panicked or ran out of its match budget usable again.
+    /// </para>
+    /// <para>
     /// With <see cref="BridgeDiffProgram.Parallel"/>, both e-graphs run with parallel settings
     /// (<see cref="BridgeDiffBridge"/>). A disagreement throws <see cref="BridgeDiffMismatchException"/>; anything else
     /// the bridge throws (a validation error) propagates as it is.
@@ -38,9 +49,14 @@ namespace Eggnog.Relations.Tests
         /// <param name="program">The program.</param>
         /// <param name="stats">Receives what the program exercised.</param>
         /// <returns>The semi-naive e-graph's last view, which the others agree with.</returns>
+        /// <exception cref="ArgumentException">The program's frames are not valid
+        /// (<see cref="BridgeDiffProgram.HasValidFrames"/>).</exception>
         /// <exception cref="BridgeDiffMismatchException">The evaluations disagree.</exception>
         public static BridgeDiffView Run(BridgeDiffProgram program, BridgeDiffStats stats)
         {
+            if (program.HasValidFrames() == false)
+                throw new ArgumentException("The program's frames are not valid: each must lie within its iterations, hold no seed phase, and nest in or stay apart from every other.", nameof(program));
+
             var semi = new BridgeDiffBridge(program, semiNaive: true, program.Parallel);
             var naive = new BridgeDiffBridge(program, semiNaive: false, program.Parallel);
             var oracle = new BridgeDiffOracle(program, semi.Unit);
@@ -67,6 +83,22 @@ namespace Eggnog.Relations.Tests
                 oracle.RunSeeds(phase);
             }
 
+            // The frames push in order and pop innermost first; the open ones are stacked, the innermost on top. Once
+            // one has popped, the iterations run on from a restored root.
+            var frames = program.FramesInPushOrder.ToArray();
+            var pushed = 0;
+            var open = new Stack<BridgeDiffFrame>();
+            var poppedBefore = false;
+            void Pop(string where)
+            {
+                open.Pop();
+                semi.Pop();
+                naive.Pop();
+                oracle.Pop();
+                stats.Pops++;
+                Check(where);
+            }
+
             RunSeeds(0);
             Check("after the seeds");
             semi.BuildRules();
@@ -78,6 +110,15 @@ namespace Eggnog.Relations.Tests
                 {
                     RunSeeds(iteration);
                     Check($"after the seeds before iteration {iteration}");
+                }
+
+                for (; pushed < frames.Length && frames[pushed].PushBefore == iteration; pushed++)
+                {
+                    semi.Push();
+                    naive.Push();
+                    oracle.Push();
+                    open.Push(frames[pushed]);
+                    stats.Pushes++;
                 }
 
                 if (oracle.TotalRows > program.RowCap)
@@ -120,6 +161,7 @@ namespace Eggnog.Relations.Tests
                     BridgeDiffComparer.Compare(program, naiveView, naiveView, "the naive bridge", "itself", where + ", which panicked");
                     stats.Iterations++;
                     stats.Panicked++;
+                    stats.PanicsInsideFrames += open.Count > 0 ? 1 : 0;
                     break;
                 }
 
@@ -129,7 +171,10 @@ namespace Eggnog.Relations.Tests
 
                 stats.Iterations++;
                 stats.ChangedIterations += changed ? 1 : 0;
+                stats.ChangedInsideFrames += changed && open.Count > 0 ? 1 : 0;
+                stats.ChangedAfterPops += changed && poppedBefore ? 1 : 0;
                 stats.RebuildingIterations += semi.EGraph.UnionCount != unionsBefore ? 1 : 0;
+                stats.RebuildingAfterPops += poppedBefore && semi.EGraph.UnionCount != unionsBefore ? 1 : 0;
                 stats.Minted += oracle.LastMinted;
                 stats.OracleMatches += oracle.LastMatches;
                 stats.PartialIterations += scheduled.Length < program.Rules.Length ? 1 : 0;
@@ -139,13 +184,28 @@ namespace Eggnog.Relations.Tests
                     stats.NaiveMatches += naiveReport.RuleSetReport.NumMatches(program.Rules[r].Name);
                 }
 
-                // Saturated: every rule ran and changed nothing, and no seed is left.
-                if (changed == false && scheduled.Length == program.Rules.Length && program.Seeds.All(s => s.Phase <= iteration))
+                var popped = false;
+                while (open.TryPeek(out var frame) && frame.PopAfter == iteration)
+                {
+                    Pop($"after the pop after iteration {iteration} of the frame pushed before iteration {frame.PushBefore}");
+                    popped = true;
+                    poppedBefore = true;
+                }
+
+                // Saturated: every rule ran and changed nothing, no seed is left, and no frame is open or just popped.
+                // A pop puts back the root saved before the frame's iterations, whose saturation the next iteration
+                // tests.
+                if (changed == false && scheduled.Length == program.Rules.Length && program.Seeds.All(s => s.Phase <= iteration) && open.Count == 0 && popped == false)
                 {
                     stats.Saturated++;
                     break;
                 }
             }
+
+            // A run that stopped early (the row cap, the match budget or a panic) pops the frames left open, innermost
+            // first, which also takes back what a panicking iteration merged and makes an oracle usable again.
+            while (open.TryPeek(out var frame))
+                Pop($"after the pop of the frame pushed before iteration {frame.PushBefore}, at the end of the run");
 
             var final = oracle.View();
             stats.MergedIds += final.IdCount - Enumerable.Range(0, final.IdCount).Select(id => final.Find((uint)id)).Distinct().Count();

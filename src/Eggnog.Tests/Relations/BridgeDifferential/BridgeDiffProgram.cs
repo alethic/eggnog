@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 
@@ -28,8 +29,52 @@ namespace Eggnog.Relations.Tests
     {
 
         /// <summary>
+        /// Gets the frames: the iterations around which the root is saved and restored, egglog's push and pop
+        /// (<see cref="BridgeDiffFrame"/>). Valid for the program (<see cref="HasValidFrames"/>), in any order; none by
+        /// default.
+        /// </summary>
+        public BridgeDiffFrame[] Frames { get; init; } = [];
+
+        /// <summary>
+        /// Gets the frames in the order their pushes run: by <see cref="BridgeDiffFrame.PushBefore"/>, and of the
+        /// frames pushed before one iteration, the outer one first. Each pops after its last iteration, and of the
+        /// frames popped after one iteration, the inner one first.
+        /// </summary>
+        public IEnumerable<BridgeDiffFrame> FramesInPushOrder => Frames.OrderBy(f => f.PushBefore).ThenByDescending(f => f.PopAfter);
+
+        /// <summary>
+        /// Gets whether the frames are valid: each within the iterations
+        /// (<c>1 &lt;= PushBefore &lt;= PopAfter &lt;= Iterations</c>), with no seed inside it (none whose phase is in
+        /// <c>PushBefore + 1 .. PopAfter</c>), and any two of them nested or disjoint. Generation and shrinking keep
+        /// them so.
+        /// </summary>
+        /// <returns><c>true</c> if the frames are valid.</returns>
+        public bool HasValidFrames()
+        {
+            for (var i = 0; i < Frames.Length; i++)
+            {
+                var frame = Frames[i];
+                if (frame.PushBefore < 1 || frame.PushBefore > frame.PopAfter || frame.PopAfter > Iterations)
+                    return false;
+
+                if (Seeds.Any(s => s.Phase > frame.PushBefore && s.Phase <= frame.PopAfter))
+                    return false;
+
+                for (var j = 0; j < i; j++)
+                {
+                    var other = Frames[j];
+                    if (frame.Contains(other) == false && other.Contains(frame) == false && frame.IsDisjointFrom(other) == false)
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Lists the program egglog-style: declarations, seeds (with their phases), rules (with their plan settings),
-        /// and the run.
+        /// and the run, with <c>(push)</c> before the first iteration of each frame, which runs after that iteration's
+        /// seeds, and <c>(pop)</c> after its last.
         /// </summary>
         /// <returns>The listing.</returns>
         public override string ToString()
@@ -45,21 +90,54 @@ namespace Eggnog.Relations.Tests
             foreach (var rule in Rules)
                 b.AppendLine(rule.Format(Functions));
 
-            if (Schedule.Take(Iterations).All(s => s.Length == Rules.Length))
+            // The run, split where frames push and pop: each stretch of iterations between is listed as a run.
+            var parts = new List<string>();
+            var frames = FramesInPushOrder.ToArray();
+            var first = 1;
+            for (var iteration = 1; iteration <= Iterations && frames.Length > 0; iteration++)
             {
-                b.Append("(run ").Append(Iterations).Append(')');
-            }
-            else
-            {
-                b.Append("(run-schedule");
-                foreach (var step in Schedule.Take(Iterations))
-                    b.Append(" (run (").AppendJoin(" ", step.Select(r => Rules[r].Name)).Append("))");
+                var pushes = frames.Count(f => f.PushBefore == iteration);
+                if (pushes > 0)
+                {
+                    if (first < iteration)
+                        parts.Add(FormatRun(first, iteration - 1));
 
-                b.Append(')');
+                    parts.AddRange(Enumerable.Repeat("(push)", pushes));
+                    first = iteration;
+                }
+
+                var pops = frames.Count(f => f.PopAfter == iteration);
+                if (pops > 0 || iteration == Iterations)
+                {
+                    parts.Add(FormatRun(first, iteration));
+                    parts.AddRange(Enumerable.Repeat("(pop)", pops));
+                    first = iteration + 1;
+                }
             }
 
+            if (frames.Length == 0)
+                parts.Add(FormatRun(1, Iterations));
+
+            b.AppendJoin(" ", parts);
             b.Append(" ; at most ").Append(RowCap).Append(" rows, ").Append(MatchBudget).AppendLine(" matches per iteration");
             return b.ToString();
+        }
+
+        /// <summary>
+        /// Formats iterations <paramref name="first"/> to <paramref name="last"/> as one run: <c>(run n)</c> when each
+        /// of them runs every rule, else a <c>(run-schedule ...)</c> of the rules each runs.
+        /// </summary>
+        string FormatRun(int first, int last)
+        {
+            var steps = Schedule.Skip(first - 1).Take(last - first + 1).ToArray();
+            if (steps.All(s => s.Length == Rules.Length))
+                return "(run " + (last - first + 1) + ")";
+
+            var b = new StringBuilder("(run-schedule");
+            foreach (var step in steps)
+                b.Append(" (run (").AppendJoin(" ", step.Select(r => Rules[r].Name)).Append("))");
+
+            return b.Append(')').ToString();
         }
 
     }

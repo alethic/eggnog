@@ -33,6 +33,13 @@ namespace Eggnog.Relations.Tests
     /// (<see cref="Database.ParallelRuleSetsOverride"/>), which egglog takes only above 10,000 rows, so that small
     /// programs exercise it too; table operations still go parallel only above the engine's thresholds.
     /// </para>
+    /// <para>
+    /// A frame (<see cref="BridgeDiffFrame"/>) saves the root with <see cref="EGraph.SaveRoot"/> at its push and
+    /// restores it with <see cref="EGraph.RestoreRoot"/> at its pop, egglog's push and pop (egglog/src/lib.rs:704-728).
+    /// The driver keeps the snapshots and saves nothing of its own: the functions, primitives and rules exist before
+    /// the first push, and no seed runs inside a frame, so the driver takes every id it holds outside every frame, and
+    /// each names after a restore what it named before.
+    /// </para>
     /// </remarks>
     sealed class BridgeDiffBridge
     {
@@ -44,6 +51,7 @@ namespace Eggnog.Relations.Tests
         readonly ColumnTy i64;
         readonly ColumnTy unitType;
         readonly uint[] seedIds;
+        readonly Stack<RootSnapshot> snapshots = new();
         EGraphRuleId[] rules = [];
         int nextSeed;
         int initialIds = -1;
@@ -152,6 +160,17 @@ namespace Eggnog.Relations.Tests
         /// <returns>The iteration's report.</returns>
         /// <exception cref="PanicException">A rule panicked: a read of a function without a default missed.</exception>
         public IterationReport Step(int[] ruleIndexes) => EGraph.RunRules(ruleIndexes.Select(r => rules[r]).ToArray());
+
+        /// <summary>
+        /// Saves the root and opens a level (<see cref="EGraph.SaveRoot"/>): egglog's push.
+        /// </summary>
+        public void Push() => snapshots.Push(EGraph.SaveRoot());
+
+        /// <summary>
+        /// Restores the root to the save of the innermost level not yet restored, and closes the level
+        /// (<see cref="EGraph.RestoreRoot"/>): egglog's pop.
+        /// </summary>
+        public void Pop() => EGraph.RestoreRoot(snapshots.Pop());
 
         /// <summary>
         /// Takes the e-graph's view: the canonical id of every id minted, and every function's rows.
