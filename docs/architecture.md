@@ -878,7 +878,8 @@ A rule's left-hand side is a conjunctive query over table atoms. The planner (`Q
    and rebuild rules, as egglog's bridge does.
 
 Planning is deterministic for given statistics. A rule is planned once, on the statistics of the context it first runs
-in, or of the frozen context that pre-plans it.
+in, or of the frozen context that pre-plans it; a rule with no plan at a save of the root is planned again after the
+restore, which forgets the plan built since (section 3.6).
 
 The executor (`JoinRun`, egglog's `free_join/execute.rs`) runs a rule set against one snapshot of the tables. Each
 rule's atoms start as trie nodes over their row sets narrowed by the plan's header constraints (timestamp ranges,
@@ -910,6 +911,28 @@ in a function without a lattice, a failed lookup, or a failing primitive calls a
 failure and stops the run early; the context then throws `PanicException` after merging what it wrote. A rule's progress
 is committed only after a run that recorded no failure.
 
+**Saving and restoring the root.** At a writable root, `EGraph.SaveRoot` is egglog's push, which clones the e-graph, and
+`EGraph.RestoreRoot` is its pop, which puts the clone back (`src/lib.rs:704-728`; decisions row 24). A save opens a
+level, and a restore closes the innermost one. The save first catches the root up (`EGraphContext.CatchUpForSave`):
+writes staged and not merged are merged, and a union-find that grew since the last rebuild is rebuilt, so the copy holds
+merged, canonical rows, as egglog's push finds them; with nothing pending it takes no epoch. It then copies the root
+database (`Store.SaveRoot`, `Database.Clone`) and keeps with the copy the root's journal mark, semi-naive floor and
+latest epoch, the schema's arrays, the container environments and the change stamp, and the bridge's functions, rule
+table (`RuleTable.Clone`), panic cache, action map, report level and rule progress at the root. The restore puts all of
+it back in place. The objects the store, the library and execution states hold stay theirs and take the copy's contents:
+the root database with its catalog, counters, container values and environments and base values
+(`Database.RestoreFrom`), the root context, the rule table and the action registry. The store's union-find
+(`Store.RootUnionFind`), the root's find and the e-graph's are pointed at the copy's table 0, and the schema's entries
+at the copy's tables; the root's views, the parked serial join and the merge scratch, built over the replaced tables,
+are reset; a rule that had no plan at the save forgets a plan built since (`RuleInfo.ForgetPlan`); and host writes
+staged since the save are dropped. The ids and epochs the level minted, and the table, counter, function, rule and
+external-function ids it took, are given out again. What lies outside the copy stays: the change stamp never goes back,
+and moves once if it moved since the save; the store's restore count (`Store.RestoreCount`) rises, so every extractor of
+the root goes stale (section 3.7) and a rule builder made before the restore does not build; rule generations keep
+rising; and a failure recorded and not taken, base values interned inside the level, and context-local slots and values
+stay. A frozen root refuses both. `RestoreListTests` gives each field of the types that hold the root's state across a
+save and a restore its class, with the reason: copied, moved in place, re-pointed, reset, or outside the copy.
+
 ### 3.7 Extraction
 
 `Relations/Extraction` ports egglog's extractor with costs from Knuth's algorithm instead of a Bellman-Ford fixpoint.
@@ -920,7 +943,9 @@ from what it is asked about, finding each class's nodes through the cached index
 and extends its graph as later questions reach further; each answer depends only on the rows below the class asked
 about, so it is a from-scratch extractor's, rooted at the sort asked about as egglog's `extract` command roots its own.
 Over a context, a class's nodes are the rows the context sees, in the order its scan meets them. An `ExtractionWatch`
-records the versions of what the extractor read, so a stale extractor throws instead of answering.
+records the versions of what the extractor read, so a stale extractor throws instead of answering. At a writable root it
+also records the store's restore count (`Store.RestoreCount`), since a restored table repeats the versions it had at the
+save: every restore of the root makes the root's extractors stale (section 3.6).
 
 ### 3.8 Colored contexts
 
@@ -952,9 +977,9 @@ child frees its own layers, overlay and journal once it has no live children; no
 reserved on the shared counter (`IdBlockAllocator`), so ids are unique store-wide and "is this id local to the child"
 is an exact, allocation-free test. A child that mints nothing reserves nothing; its first block is 16 ids, and each
 later one twice the ids reserved so far, up to 4,096. A context captures the clock at the start of each run, rebuild
-pass and write batch, stamps that batch's rows with it, and advances it at the end. Neither counter is reclaimed: a
-query scope that makes one term uses 16 ids, and on the predicate test theory a plain query with its snapshot read
-takes 12 to 21 epochs, depending on its shape.
+pass and write batch, stamps that batch's rows with it, and advances it at the end. Neither counter is reclaimed, except
+by the root's restore (section 3.6): a query scope that makes one term uses 16 ids, and on the predicate test theory a
+plain query with its snapshot read takes 12 to 21 epochs, depending on its shape.
 
 Every id mint applies one bound, `UnionFind.MaxId` (`Array.MaxLength - 1`), the largest id a union-find array can
 hold: the root's own mints (`Store.CheckId`), a child's blocks, a rule's mint at the root (`Database.IncrementCounter`
@@ -1207,7 +1232,7 @@ harnesses shrink it first), and each family's seed count can be raised with an e
 | Level | Programs | Compared against |
 |---|---|---|
 | Database (`Relations/Differential`) | random tables, merges, unions, rebuilds, rule sets, clones, layered semi-naive steps | a reference model of tables, union-find and joins |
-| Bridge (`Relations/BridgeDifferential`) | random bridge programs, egglog test programs rewritten by hand, programs that panic | three ways: semi-naive bridge, naive bridge, and a naive reference oracle |
+| Bridge (`Relations/BridgeDifferential`) | random bridge programs, one in four with push and pop frames (the root saved before an iteration and restored after it or a later one, nested or one after another, through `EGraph.SaveRoot` and `RestoreRoot`), egglog test programs rewritten by hand, programs that panic | three ways: semi-naive bridge, naive bridge, and a naive reference oracle, which saves and restores plain copies of its own e-graph at a frame; also after every pop |
 | Contexts (`Relations/Contexts`) | random storage programs over context trees (writes, unions, retractions, rebuilds, freeze, dispose), every child created under a frozen context, so only leaves are written | a reference context that copies its parent's chain as it was at its creation, as egglog's push copies the e-graph, and replays it and then its own assertions into a naive e-graph; a reference union-find context that copies its parent's ids and unions at its creation |
 | Containers in contexts (`Relations/Contexts`) | random vectors and sets of classes and of containers, with rows naming them, at a root; batches of row writes and unions in a child of the frozen root, and in a grandchild under the child, frozen in turn | a fresh root replaying the batches, the copy egglog's push makes, exactly: every id's class, every container by id and by content, the containers the view holds (each content once), every row; and a naive partition closed under congruence of the containers and of a constructor |
 | Rules in contexts (`Relations/Colors`) | random rule programs over context trees, every child created under a frozen context | an operational reference of rules in contexts, in lockstep; the *context = copy* property (a context's saturated view equals a fresh root that replays the chain's writes); seeded against unseeded watermarks |
@@ -1226,12 +1251,16 @@ counts and thread counts.
 ### 5.3 Conformance programs
 
 - egglog's test and web-demo programs that use `push` and `pop`, translated by hand into bridge programs, must give
-  egglog's answers. A translation runs every command at one writable root and records it in a log: a `push` marks the
-  log, and a `pop` replays the log up to the mark into a fresh e-graph, the copy egglog's `push` saved, so ids rewind
-  and what the push defined is gone, while interned base values stay, as egglog's copies share them. The replay is
-  exact because the e-graph runs serially. `bdd.egg`'s push block runs instead in a child of the frozen root, as
-  egglog runs it in the e-graph its `push` copied, and its `pop` disposes the child; it is also compared with the same
-  commands run at a fresh root. There is no `.egg` reader; the translations are C#.
+  egglog's answers. A translation runs every command at the root of one writable e-graph for the program's life: a
+  `push` saves the root (`EGraph.SaveRoot`) and a `pop` restores it (`EGraph.RestoreRoot`), so ids rewind and what the
+  push defined is gone, while interned base values stay, as egglog's copies share them. Each command is also recorded in
+  a log, and each `pop` is checked against the log up to its `push` replayed into a fresh e-graph, the copy egglog's
+  `push` saved: the replay asserts that each command returns what it first returned, and the restored root must hold
+  exactly the replay's functions, rows, union count, id counter and clock. The replay is exact because the e-graph runs
+  serially. A command that throws is in no log, so it taints the log until the `pop` of the level it ran in, and a `pop`
+  whose `push` found the log tainted skips its check. `bdd.egg`'s push block runs at the root its `push` saved and, in a
+  second test, in a child of the frozen root, which its `pop` disposes; both are compared with the same commands run at
+  a root that never pushes. There is no `.egg` reader; the translations are C#.
 - egglog's programs and probes that use `push` and `pop`, ported by hand to the library, freeze the scope a push copies
   and run the push's commands in a child of it, as egglog runs them in the e-graph its `push` copied. After the `pop`,
   checks of what the `pop` restores read the frozen scope, and a later `push` is another child of it. From the first
@@ -1243,7 +1272,13 @@ counts and thread counts.
 
 `EGraphContext.CheckInvariants` checks a context after every step of the context differentials: overlay keys canonical
 in the parent, a child's equalities including its parent's, every hidden row with a reason, no child-local id in an
-ancestor, lookups agreeing along every path. Debug builds also assert the engine's internal invariants (`Debug.Assert`).
+ancestor, lookups agreeing along every path. At the root it also checks what holds the root's state: the store's
+union-find and the e-graph's are the root database's table 0 and the root's find is over its union-find, every table of
+the database's map is the catalog's, every schema entry is over the database's entry and its table, and the e-graph's
+function tables and action handles are its declared functions' (`Context.CheckRootHolders`,
+`EGraph.CollectHolderViolations`). Debug builds run it at every save of the root, after the catch-up, and after every
+restore, and compare the root's counts around the copy and across the restore (`EGraph.DescribeRootCounts`). They also
+assert the engine's internal invariants (`Debug.Assert`).
 
 ### 5.5 Allocation probes and counters
 
