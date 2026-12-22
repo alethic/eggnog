@@ -57,8 +57,7 @@ namespace Eggnog
         /// </summary>
         public void Dispose()
         {
-            if (Compiled.Dispose())
-                graph.ForgetQuery(this);
+            Compiled.Dispose();
         }
 
         /// <summary>

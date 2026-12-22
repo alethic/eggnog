@@ -268,9 +268,11 @@ namespace Eggnog.Tests.Graph
             Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => inside.Compiled.Acquire()).Message);
             Assert.Equal(0, inside.Compiled.Users);
 
-            // Disposing it frees nothing: its variant went with the level.
+            // Disposing it frees nothing and queues nothing: its variant went with the level.
             inside.Dispose();
             Assert.True(inside.IsDisposed);
+            Assert.False(inside.Compiled.IsFreed);
+            Assert.DoesNotContain(t.Graph.DeferredFrees, entry => ReferenceEquals(entry.Owner, inside.Compiled));
             Assert.Same(variant, inside.Compiled.Variants.Default);
             Assert.True(t.Graph.VariantsByDescription.ContainsKey(variant.Description));
 

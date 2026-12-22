@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Eggnog
@@ -16,6 +17,11 @@ namespace Eggnog
     /// <para>
     /// Thread-safe: a lock-free read of the cached variant, then a double check under a per-rule lock. Lowering registers
     /// engine definitions, which the bridge publishes copy-on-write, so no engine lock is needed.
+    /// </para>
+    /// <para>
+    /// Variants made inside a push level (<see cref="Level"/>) are inert once that level is popped: <see cref="Free"/>
+    /// frees nothing and <see cref="Get"/> throws, since the engine ids they name may have been given out again, to
+    /// other rules. Their owner is refused before it reaches them (<see cref="PoppedHandles"/>).
     /// </para>
     /// </remarks>
     internal sealed class RuleVariants
@@ -81,13 +87,18 @@ namespace Eggnog
 
         /// <summary>
         /// Gets the variant for the mode, lowering it with the written class constants the first time. O(1) once
-        /// lowered: one volatile read.
+        /// lowered: a test of the level, then one volatile read.
         /// </summary>
         /// <param name="graph">The graph.</param>
         /// <param name="semiNaive">Whether the semi-naive variant is wanted; a naive program has none.</param>
         /// <returns>The variant.</returns>
+        /// <exception cref="InvalidOperationException">The variants were made inside a push level that has been
+        /// popped.</exception>
         public LoweredRule Get(EGraph graph, bool semiNaive)
         {
+            if (IsPopped)
+                throw new InvalidOperationException($"The engine variants of '{description}' were made inside a push level that has been popped.");
+
             if (naive)
                 semiNaive = false;
 
@@ -117,11 +128,16 @@ namespace Eggnog
 
         /// <summary>
         /// Frees every variant: <c>FreeRule</c>, then <c>FreeExternalFunction</c> of its owned call sites. The caller
-        /// guarantees that no engine call is using them.
+        /// guarantees that no engine call is using them. Idempotent: the variants are cleared under the lock, so a
+        /// second call frees nothing. Variants made inside a push level that has been popped free nothing: the ids they
+        /// name may be other rules' now.
         /// </summary>
         /// <param name="graph">The graph.</param>
         public void Free(EGraph graph)
         {
+            if (IsPopped)
+                return;
+
             lock (sync)
             {
                 if (semiNaiveVariant is { } semi)
@@ -136,7 +152,14 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Frees one variant.
+        /// Gets whether the variants were made inside a push level that has been popped.
+        /// </summary>
+        bool IsPopped => Level is { IsPopped: true };
+
+        /// <summary>
+        /// Frees one variant: its engine rule, its owned call sites, and its entry of the graph's lowering log
+        /// (<see cref="EGraph.VariantsByDescription"/>), removed by key and value, so that a later variant lowered
+        /// under the same description keeps its entry.
         /// </summary>
         static void FreeVariant(EGraph graph, LoweredRule variant)
         {
@@ -144,7 +167,7 @@ namespace Eggnog
             foreach (var function in variant.Owned)
                 graph.Engine.FreeExternalFunction(function);
 
-            graph.VariantsByDescription.TryRemove(variant.Description, out _);
+            graph.VariantsByDescription.TryRemove(new KeyValuePair<string, LoweredRule>(variant.Description, variant));
         }
 
     }

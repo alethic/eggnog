@@ -132,7 +132,9 @@ namespace Eggnog
         /// Gets the lock of definitions: table, sort, ruleset, query and rule definitions and container type registrations
         /// take it; so do the schedulers' additions and removals, the building of a rule's scheduled form at its first
         /// step and its freeing when the scope of a local rule is released; and so does a scope's freeze around the
-        /// engine freeze, which lists the schedulers' rules it plans under it. Nothing blocks while holding it except
+        /// engine freeze, which lists the schedulers' rules it plans under it. A disposed query's inline free takes it
+        /// only when it is free at once, and otherwise leaves the free to the graph's next drain
+        /// (<see cref="CompiledQuery"/>), so a disposal never waits for it. Nothing blocks while holding it except
         /// engine definitions and a freeze's engine work; guards never block.
         /// </summary>
         internal object DefinitionLock { get; } = new();
@@ -159,8 +161,8 @@ namespace Eggnog
 
         /// <summary>
         /// Gets the number of engine calls that may run user delegates (runs, queries, flushes, freezes) in progress on
-        /// any thread: while it is not zero, a disposed query hands its variants to the graph instead of freeing them.
-        /// One volatile read.
+        /// any thread: while it is not zero, a disposed query leaves its variants to the graph's next drain instead of
+        /// freeing them inline (<see cref="FreeDeferred"/>). One volatile read.
         /// </summary>
         internal int ActiveEngineCalls => Volatile.Read(ref engineCalls);
 

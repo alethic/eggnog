@@ -62,6 +62,13 @@ namespace Eggnog
         internal PushLevel? Level { get; }
 
         /// <summary>
+        /// Gets whether the scheduler was removed (<see cref="Remove"/>), which gave its rules' variants up to the
+        /// graph's deferred frees (<see cref="DeferredFree"/>): the removal's flag alone, which <see cref="IsRemoved"/>
+        /// reads with the push level the scheduler was added in. One volatile read.
+        /// </summary>
+        internal bool WasRemoved => removed;
+
+        /// <summary>
         /// Gets the number of rules it has scheduled forms of, for tests.
         /// </summary>
         internal int ScheduledRuleCount
@@ -126,8 +133,9 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Marks the scheduler removed and frees its rules' variants before the graph's next engine call; their worklists
-        /// go back to the graph. Called under the graph's definition lock.
+        /// Marks the scheduler removed, then gives its rules' variants to the graph's deferred frees, published, which
+        /// its next drain frees while the scheduler stays removed (<see cref="DeferredFree"/>); their worklists go back
+        /// to the graph. Called under the graph's definition lock.
         /// </summary>
         /// <returns>Whether it was not removed before.</returns>
         internal bool Remove()
@@ -144,16 +152,16 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Frees a scheduled rule's variants, now or before the next engine call, and returns its worklist to the graph,
-        /// unless a failed step may have left rows in it (<see cref="ScheduledRule.WorklistMayHoldRows"/>): every other
-        /// step leaves it empty.
+        /// Frees a scheduled rule's variants now, or queues them, owned by the removed scheduler, for the graph's next
+        /// drain (<see cref="EGraph.FreeDeferred"/>), and returns its worklist to the graph, unless a failed step may
+        /// have left rows in it (<see cref="ScheduledRule.WorklistMayHoldRows"/>): every other step leaves it empty.
         /// </summary>
         void Release(ScheduledRule scheduled, bool deferred)
         {
             if (deferred)
             {
-                Graph.DeferFree(scheduled.Query);
-                Graph.DeferFree(scheduled.Action);
+                Graph.DeferFree(new DeferredFree(scheduled.Query, this));
+                Graph.DeferFree(new DeferredFree(scheduled.Action, this));
             }
             else
             {
