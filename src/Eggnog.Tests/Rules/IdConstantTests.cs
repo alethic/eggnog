@@ -188,6 +188,64 @@ namespace Eggnog.Tests.Rules
         }
 
         /// <summary>
+        /// A query that holds one cell twice, once as the frozen root's class and once as a child's value of it, is
+        /// refused at the root for the child's value in either order, while the root's value alone runs there, and runs
+        /// in the child, where both may be used: its operands keep one constant per cell, and its call checks every
+        /// constant as written.
+        /// </summary>
+        [Fact]
+        public void AQueryHoldingACellFromTheRootAndFromAChildIsRefusedAtTheRootInEitherOrder()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            t.Root.Assume(t.Tag.Of(a), t.Num.Of(1L));
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+            var inChild = child.Find(a);
+            Assert.Equal(a, inChild);
+
+            var rootFirst = t.Graph.DefineQuery("root first", q => q.When(t.Num.Of(q.Var<long>("n")), t.Tag.Of(a), t.Tag.Of(inChild)));
+            var childFirst = t.Graph.DefineQuery("child first", q => q.When(t.Num.Of(q.Var<long>("n")), t.Tag.Of(inChild), t.Tag.Of(a)));
+            var rootOnly = t.Graph.DefineQuery("root only", q => q.When(t.Num.Of(q.Var<long>("n")), t.Tag.Of(a)));
+            var refusal = $"class {inChild.Id} came from scope '{child.Path}', which is not 'root' or an ancestor of it";
+
+            Assert.StartsWith($"Query 'root first': {refusal}", Assert.Throws<ArgumentException>(() => t.Root.Count(rootFirst)).Message, StringComparison.Ordinal);
+            Assert.StartsWith($"Query 'child first': {refusal}", Assert.Throws<ArgumentException>(() => t.Root.Count(childFirst)).Message, StringComparison.Ordinal);
+            Assert.Equal(1, t.Root.Count(rootOnly));
+            Assert.Equal(1, child.Count(rootFirst));
+            Assert.Equal(1, child.Count(childFirst));
+        }
+
+        /// <summary>
+        /// A query that holds one cell twice, once as a class made inside a push level that has been popped and once as
+        /// the root's class of that cell, as the class that takes the id again after a pop is, is refused for the
+        /// popped one in either order: its operands keep one constant per cell, and its call checks every constant as
+        /// written. The level is built by hand, as a push sets the root's origin and its pop sets it back, with nothing
+        /// of the graph saved or restored, and the root's value of the cell is made with the root's origin.
+        /// </summary>
+        [Fact]
+        public void AQueryHoldingACellFromAPoppedLevelAndFromTheRootIsRefusedForThePoppedOne()
+        {
+            var t = new NodeTheory();
+            var first = t.Root.Origin;
+            t.Root.Origin = new ScopeOrigin(t.Graph, first, "root", t.Graph.Usage.IdsReserved);
+            var popped = t.Root.Make(t.A.Of());
+            t.Root.Origin = first;
+            var live = Node.FromId(new ClassId(popped.Id.Cell, first));
+            Assert.Equal(popped, live);
+            t.Root.Assume(t.Tag.Of(live), t.Num.Of(1L));
+
+            var liveFirst = t.Graph.DefineQuery("live first", q => q.When(t.Num.Of(q.Var<long>("n")), t.Tag.Of(live), t.Tag.Of(popped)));
+            var poppedFirst = t.Graph.DefineQuery("popped first", q => q.When(t.Num.Of(q.Var<long>("n")), t.Tag.Of(popped), t.Tag.Of(live)));
+            var liveOnly = t.Graph.DefineQuery("live only", q => q.When(t.Num.Of(q.Var<long>("n")), t.Tag.Of(live)));
+            var refusal = $"class {popped.Id} was made inside a push level that has been popped, which gives its id out again";
+
+            Assert.StartsWith($"Query 'live first': {refusal}", Assert.Throws<ArgumentException>(() => t.Root.Count(liveFirst)).Message, StringComparison.Ordinal);
+            Assert.StartsWith($"Query 'popped first': {refusal}", Assert.Throws<ArgumentException>(() => t.Root.Count(poppedFirst)).Message, StringComparison.Ordinal);
+            Assert.Equal(1, t.Root.Count(liveOnly));
+        }
+
+        /// <summary>
         /// Rule definitions may be made from any thread at any time and join the next iteration: a global rule whose
         /// two class constants are one class at the root is defined without an error while the writable root runs on
         /// another thread.

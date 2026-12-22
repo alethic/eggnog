@@ -10,10 +10,22 @@ namespace Eggnog.Tests.Graph
     /// <summary>
     /// Class values carry the scope that returned them, their origin, and are refused where that origin is not usable:
     /// <c>default(ClassId)</c>, another graph's class, a value of a batch that did not commit, a class of a sibling, a
-    /// class of a disposed scope used outside its subtree, and a class a rule holds from a scope it cannot run in.
+    /// class of a disposed scope used outside its subtree, and a class a rule holds from a scope it cannot run in. A
+    /// class made inside a push level passes at that level and deeper, and once the level is popped only when its cell
+    /// was given out before the level's push, wherever it is used: in a call, in a rule or merge, or in a child.
     /// </summary>
+    /// <remarks>
+    /// The levels here are built by hand, as a push sets the root's origin and its pop sets it back
+    /// (<see cref="PushByHand"/>, <see cref="PopByHand"/>), with nothing of the graph saved or restored, so the classes
+    /// made inside stay in the graph under ids that a pop would give out again.
+    /// </remarks>
     public sealed class ClassIdTests
     {
+
+        /// <summary>
+        /// The refusal of a class made inside a popped level, after its id.
+        /// </summary>
+        const string Popped = "was made inside a push level that has been popped, which gives its id out again";
 
         [Fact]
         public void DefaultNamesNoClassAndEveryEntryPointRefusesIt()
@@ -229,6 +241,281 @@ namespace Eggnog.Tests.Graph
             Assert.True(t.Root.AreEqual(t.Root.Find(kept), t.B.Of()));
             Assert.Throws<ArgumentException>(() => t.Root.Find(made));
         }
+
+        [Fact]
+        public void AClassMadeBeforeAnyPushPassesAtEveryLevelAndAfterThePops()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            PushByHand(t);
+            Assert.True(t.Root.AreEqual(a, t.A.Of()));
+            PushByHand(t);
+            Assert.True(t.Root.AreEqual(a, t.A.Of()));
+            t.Root.Assume(t.Tag.Of(a));
+            PopByHand(t);
+            Assert.True(t.Root.AreEqual(a, t.A.Of()));
+            PopByHand(t);
+            Assert.True(t.Root.AreEqual(a, t.A.Of()));
+            Assert.True(t.Root.Check(t.Tag.Of(a)));
+        }
+
+        /// <summary>
+        /// A class made inside a level passes at that level and deeper. After the level's pop, the level's value of a
+        /// class that existed before the push passes, and a class the level made is refused at every entry point.
+        /// </summary>
+        [Fact]
+        public void AClassMadeInsideALevelPassesAfterItsPopOnlyWhenItExistedBeforeThePush()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            var level = PushByHand(t);
+            var existing = t.Root.Make(t.A.Of());
+            var made = t.Root.Make(t.B.Of());
+            Assert.Equal(a, existing);
+            Assert.True(existing.Id.Cell < level.IdCounterAtPush);
+            Assert.True(made.Id.Cell >= level.IdCounterAtPush);
+            Assert.True(t.Root.AreEqual(made, t.B.Of()));
+            PushByHand(t);
+            Assert.True(t.Root.AreEqual(made, t.B.Of()));
+            t.Root.Assume(t.Tag.Of(made));
+            PopByHand(t);
+            Assert.Equal(made, t.Root.Find(made));
+            PopByHand(t);
+
+            Assert.Equal(a, t.Root.Find(existing));
+            Assert.True(t.Root.AreEqual(existing, t.A.Of()));
+            var refused = Assert.Throws<ArgumentException>(() => t.Root.Find(made));
+            Assert.StartsWith($"class {made.Id} {Popped}", refused.Message, StringComparison.Ordinal);
+            Assert.Throws<ArgumentException>(() => t.Root.AreEqual(made, t.B.Of()));
+            Assert.Throws<ArgumentException>(() => t.Root.Union(existing, made));
+            Assert.Throws<ArgumentException>(() => t.Root.Make(t.Wrap.Of(made)));
+            Assert.Throws<ArgumentException>(() => t.Root.Assume(t.Tag.Of(made)));
+            Assert.Throws<ArgumentException>(() => t.Root.Check(t.Tag.Of(made)));
+            Assert.False(t.Root.IsFaulted);
+        }
+
+        /// <summary>
+        /// With nested levels popped, the outermost popped level's counter decides. A class made in level 1 passes
+        /// after level 2's pop, under level 2's value too, and is refused once level 1 is popped as well; one made in
+        /// level 2 is refused after level 2's pop.
+        /// </summary>
+        [Fact]
+        public void NestedPoppedLevelsPassACellBelowTheOutermostPoppedLevelsCounter()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            var one = PushByHand(t);
+            var b = t.Root.Make(t.B.Of());
+            var two = PushByHand(t);
+            var lit = t.Root.Make(t.Lit.Of(2L));
+            var bInTwo = t.Root.Find(b);
+            var aInTwo = t.Root.Find(a);
+            Assert.True(a.Id.Cell < one.IdCounterAtPush);
+            Assert.InRange((long)b.Id.Cell, one.IdCounterAtPush, two.IdCounterAtPush - 1);
+            Assert.True(lit.Id.Cell >= two.IdCounterAtPush);
+
+            PopByHand(t);
+            Assert.Equal(b, t.Root.Find(bInTwo));
+            Assert.Equal(a, t.Root.Find(aInTwo));
+            Assert.Equal(b, t.Root.Find(b));
+            Assert.StartsWith($"class {lit.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(lit)).Message, StringComparison.Ordinal);
+
+            PopByHand(t);
+            Assert.Equal(a, t.Root.Find(aInTwo));
+            Assert.StartsWith($"class {b.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(bInTwo)).Message, StringComparison.Ordinal);
+            Assert.StartsWith($"class {b.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(b)).Message, StringComparison.Ordinal);
+            Assert.StartsWith($"class {lit.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(lit)).Message, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// A popped level's class is judged inside a later level as after the pop: the later level's chain does not
+        /// hold the popped origin, whatever the later level's own counter.
+        /// </summary>
+        [Fact]
+        public void APoppedLevelsClassIsJudgedInsideALaterLevelAsAfterThePop()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            PushByHand(t);
+            var existing = t.Root.Find(a);
+            var made = t.Root.Make(t.B.Of());
+            PopByHand(t);
+            var later = PushByHand(t);
+            Assert.True(made.Id.Cell < later.IdCounterAtPush);
+
+            Assert.Equal(a, t.Root.Find(existing));
+            Assert.StartsWith($"class {made.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(made)).Message, StringComparison.Ordinal);
+            var own = t.Root.Make(t.Lit.Of(1L));
+            Assert.Equal(own, t.Root.Find(own));
+        }
+
+        /// <summary>
+        /// A Write batch's value is judged as its scope's once the batch committed, inside a level and after its pop; a
+        /// batch that did not commit is refused as such first.
+        /// </summary>
+        [Fact]
+        public void ABatchsValueMadeInsideALevelIsJudgedAsItsScopesOnceCommitted()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            PushByHand(t);
+            var existing = default(Node);
+            var made = default(Node);
+            t.Root.Write(w =>
+            {
+                existing = w.Make(t.A.Of());
+                made = w.Make(t.B.Of());
+            });
+            var uncommitted = default(Node);
+            t.Root.Write(w =>
+            {
+                uncommitted = w.Make(t.Lit.Of(1L));
+                BatchRejection.FromAnotherThread(w, t.Num.Of(1L));
+            });
+            Assert.True(t.Root.AreEqual(made, t.B.Of()));
+            Assert.Contains("was made by a Write batch that did not commit", Assert.Throws<ArgumentException>(() => t.Root.Find(uncommitted)).Message);
+            PopByHand(t);
+
+            Assert.Equal(a, t.Root.Find(existing));
+            Assert.StartsWith($"class {made.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(made)).Message, StringComparison.Ordinal);
+            Assert.Contains("was made by a Write batch that did not commit", Assert.Throws<ArgumentException>(() => t.Root.Find(uncommitted)).Message);
+        }
+
+        /// <summary>
+        /// After the pops and a freeze, a child, and its own child, judge a popped level's classes as the root does.
+        /// </summary>
+        [Fact]
+        public void AChildAfterThePopsAndAFreezeJudgesAPoppedLevelsClassAsTheRoot()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            PushByHand(t);
+            var existing = t.Root.Find(a);
+            var made = t.Root.Make(t.B.Of());
+            PopByHand(t);
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+
+            Assert.Equal(a, child.Find(existing));
+            Assert.StartsWith($"class {made.Id} {Popped}", Assert.Throws<ArgumentException>(() => child.Find(made)).Message, StringComparison.Ordinal);
+            child.Freeze();
+            var grandchild = child.CreateChild();
+            Assert.Equal(a, grandchild.Find(existing));
+            Assert.StartsWith($"class {made.Id} {Popped}", Assert.Throws<ArgumentException>(() => grandchild.Find(made)).Message, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// A global rule holds the classes the root may use when it is defined: inside a level, the level's own, as
+        /// egglog's may; after the pop, a pre-push class under the level's value, and not a class the level made.
+        /// </summary>
+        [Fact]
+        public void AGlobalRuleHoldsTheClassesTheRootMayUseWhenItIsDefined()
+        {
+            var t = new NodeTheory();
+            var hit = t.Graph.DefineRelation<long>("hit");
+            var a = t.Root.Make(t.A.Of());
+            PushByHand(t);
+            var existing = t.Root.Find(a);
+            var made = t.Root.Make(t.B.Of());
+            t.Rules.DefineRule("inside", r => r.When(t.Tag.Of(made)));
+            PopByHand(t);
+
+            var refused = Assert.Throws<RuleDefinitionException>(() => t.Rules.DefineRule("popped", r => r.When(t.Tag.Of(made))));
+            Assert.Equal($"class {made.Id} {Popped}", refused.Message);
+            t.Rules.DefineRule("before", r =>
+            {
+                r.When(t.Tag.Of(existing));
+                r.Then(hit.Of(1L));
+            });
+            Assert.Equal(2, t.Rules.Rules.Count);
+            t.Root.Assume(t.Tag.Of(a));
+            t.Root.Run(Schedule.Saturate(t.Rules));
+            Assert.True(t.Root.Check(hit.Of(1L)));
+        }
+
+        /// <summary>
+        /// A rule local to the root holds the classes the root may use, as a write does.
+        /// </summary>
+        [Fact]
+        public void ARootLocalRuleHoldsTheClassesTheRootMayUse()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            PushByHand(t);
+            var existing = t.Root.Find(a);
+            var made = t.Root.Make(t.B.Of());
+            t.Root.DefineRule(t.Rules, "inside", r => r.When(t.Tag.Of(made)));
+            PopByHand(t);
+
+            var refused = Assert.Throws<RuleDefinitionException>(() => t.Root.DefineRule(t.Rules, "popped", r => r.When(t.Tag.Of(made))));
+            Assert.Equal($"class {made.Id} {Popped}", refused.Message);
+            t.Root.DefineRule(t.Rules, "before", r => r.When(t.Tag.Of(existing)));
+            Assert.Equal(2, t.Root.LocalRules.Count);
+        }
+
+        /// <summary>
+        /// A child's local rule, after the pops and a freeze, holds a popped level's class as a write in the child
+        /// does.
+        /// </summary>
+        [Fact]
+        public void AChildsLocalRuleAfterThePopsAndAFreezeHoldsWhatTheChildMayUse()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            PushByHand(t);
+            var existing = t.Root.Find(a);
+            var made = t.Root.Make(t.B.Of());
+            PopByHand(t);
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+            var local = child.Make(t.Lit.Of(1L));
+
+            child.DefineRule(t.Rules, "before", r => r.When(t.Tag.Of(existing), t.Tag.Of(local)));
+            var refused = Assert.Throws<RuleDefinitionException>(() => child.DefineRule(t.Rules, "popped", r => r.When(t.Tag.Of(made))));
+            Assert.Equal($"class {made.Id} {Popped}", refused.Message);
+            Assert.Single(child.LocalRules);
+        }
+
+        /// <summary>
+        /// A merge holds the classes the root may use when its function is defined, as a global rule does.
+        /// </summary>
+        [Fact]
+        public void AMergeHoldsTheClassesTheRootMayUseWhenItsFunctionIsDefined()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            PushByHand(t);
+            var existing = t.Root.Find(a);
+            var made = t.Root.Make(t.B.Of());
+            t.Graph.DefineFunction<string, Node>("inside", FunctionMerge.Expression<Node>((old, @new) => t.Add.Of(old, made)));
+            PopByHand(t);
+
+            var tables = t.Graph.Tables.Count;
+            var refused = Assert.Throws<ArgumentException>(() => t.Graph.DefineFunction<string, Node>("popped", FunctionMerge.Expression<Node>((old, @new) => t.Add.Of(old, made))));
+            Assert.Contains($"holds a class constant it may not: class {made.Id} {Popped}.", refused.Message, StringComparison.Ordinal);
+            Assert.Equal(tables, t.Graph.Tables.Count);
+            t.Graph.DefineFunction<string, Node>("before", FunctionMerge.Expression<Node>((old, @new) => t.Add.Of(old, existing)));
+        }
+
+        /// <summary>
+        /// Opens a push level on the root by hand, as a push sets the root's origin: a push origin over the root's
+        /// origin and the graph's id counter now. Nothing of the graph is saved.
+        /// </summary>
+        /// <param name="t">The theory.</param>
+        /// <returns>The push origin.</returns>
+        static ScopeOrigin PushByHand(NodeTheory t)
+        {
+            var pushed = new ScopeOrigin(t.Graph, t.Root.Origin, "root", t.Graph.Usage.IdsReserved);
+            t.Root.Origin = pushed;
+            return pushed;
+        }
+
+        /// <summary>
+        /// Closes the innermost level opened by hand, as a pop sets the root's origin back to the one its push
+        /// replaced. Nothing of the graph is restored.
+        /// </summary>
+        /// <param name="t">The theory.</param>
+        static void PopByHand(NodeTheory t) => t.Root.Origin = t.Root.Origin.Parent!;
 
     }
 

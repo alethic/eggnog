@@ -64,8 +64,9 @@ namespace Eggnog
         readonly Dictionary<string, int> headMemo = new(StringComparer.Ordinal);
         readonly Dictionary<Primitive, int> primitiveIds = new(ReferenceEqualityComparer.Instance);
         readonly List<uint> idCells = new();
-        readonly List<ScopeOrigin> idOrigins = new();
         readonly Dictionary<uint, int> idIndex = new();
+        readonly List<ClassId> idValues = new();
+        readonly HashSet<(uint Cell, ScopeOrigin Origin)> idValueKeys = new();
         readonly List<HeadOp> head = new();
 
         List<ProgramRegister> registers = new();
@@ -120,7 +121,7 @@ namespace Eggnog
                 if (item.Kind == HeadItemKind.Make)
                     named.Add(made.TryGetValue(item.Variable!, out var register) ? register : -1);
 
-            return new RuleProgram(ruleName, registers.ToArray(), atoms, steps, head.ToArray(), idCells.ToArray(), idOrigins.ToArray(),
+            return new RuleProgram(ruleName, registers.ToArray(), atoms, steps, head.ToArray(), idCells.ToArray(), idValues.ToArray(),
                 named.ToArray())
             {
                 BodyContext = bodyContext,
@@ -170,7 +171,7 @@ namespace Eggnog
             for (var i = 0; i < named.Length; i++)
                 named[i] = columns[i].IsRegister ? columns[i].Index : -1;
 
-            return new RuleProgram(ruleName, registers.ToArray(), atoms, steps, head.ToArray(), idCells.ToArray(), idOrigins.ToArray(),
+            return new RuleProgram(ruleName, registers.ToArray(), atoms, steps, head.ToArray(), idCells.ToArray(), idValues.ToArray(),
                 named)
             {
                 BodyContext = bodyContext,
@@ -930,10 +931,12 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Turns a constant into a value constant or a class constant. A class must name a class of this graph; outside a
-        /// query, the scope that returned it must also be committed (for a batch) and one the rule may hold classes from
-        /// (<see cref="ClassChecks.AllowedInRule"/>), disposed or not; a refused class of a disposed scope is reported as
-        /// disposed.
+        /// Turns a constant into a value constant or a class constant. A class must name a class of this graph. A
+        /// rule's class constant is checked here, each where it is written, before <see cref="IdConstant"/> gives the
+        /// constants of one cell one operand: the batch that returned it must have committed, and it must be a class
+        /// the rule may hold (<see cref="ClassChecks.CheckRuleConstant"/>), whose scope may be disposed; a refused
+        /// class of a disposed scope is reported as disposed. A query's are checked at each call, against the scope it
+        /// runs in, one per distinct cell and origin (<see cref="RuleProgram.IdConstantValues"/>).
         /// </summary>
         Operand ConstantOperand(TermShape shape)
         {
@@ -959,7 +962,7 @@ namespace Eggnog
                 if (refusal is not null)
                     throw Error(refusal);
 
-                return IdConstant(id, id.Origin!, type);
+                return IdConstant(id, type);
             }
 
             try
@@ -999,15 +1002,18 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets the operand of a class constant, one index per distinct cell.
+        /// Gets the operand of a class constant, one index per distinct cell, and keeps the constant as written once
+        /// per distinct cell and origin (<see cref="RuleProgram.IdConstantValues"/>).
         /// </summary>
-        Operand IdConstant(ClassId id, ScopeOrigin origin, ColumnType type)
+        Operand IdConstant(ClassId id, ColumnType type)
         {
+            if (idValueKeys.Add((id.Cell, id.Origin!)))
+                idValues.Add(id);
+
             if (idIndex.TryGetValue(id.Cell, out var index) == false)
             {
                 index = idCells.Count;
                 idCells.Add(id.Cell);
-                idOrigins.Add(origin);
                 idIndex.Add(id.Cell, index);
             }
 

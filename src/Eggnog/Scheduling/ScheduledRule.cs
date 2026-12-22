@@ -128,7 +128,7 @@ namespace Eggnog
             // name is another table; its name holds a space, so it is never an egglog symbol.
             var worklist = graph.TakeWorklist("$worklist " + description, types);
             var query = new RuleProgram(program.Name, program.Registers, program.Atoms, program.Steps,
-                [new HeadOp(HeadOpKind.Collect, null, operands, slot, null)], program.WrittenIdConstants, program.IdConstantOrigins,
+                [new HeadOp(HeadOpKind.Collect, null, operands, slot, null)], program.WrittenIdConstants, program.IdConstantValues,
                 free.ToArray())
             {
                 IncludeSubsumed = true,
@@ -140,7 +140,7 @@ namespace Eggnog
             program.Head.CopyTo(head, 0);
             head[^1] = new HeadOp(HeadOpKind.Delete, worklist, operands, -1, null);
             var action = new RuleProgram(program.Name, program.Registers, [new ProgramAtom(worklist, operands)], [], head,
-                program.WrittenIdConstants, program.IdConstantOrigins, program.NamedRegisters)
+                program.WrittenIdConstants, program.IdConstantValues, program.NamedRegisters)
             {
                 BodyContext = program.BodyContext,
                 HeadContext = program.HeadContext,

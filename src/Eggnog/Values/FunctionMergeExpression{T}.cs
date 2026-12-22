@@ -8,10 +8,11 @@ namespace Eggnog
     /// A merge that is an expression over the old and the new value (<see cref="FunctionMerge.Expression{T}"/>),
     /// egglog's <c>:merge</c> of any expression: primitives, constants, and calls of functions and constructors, which
     /// the engine's merge looks up or makes as egglog's <c>MergeFn::Function</c> does. A class constant, which must be
-    /// from the root, is the class it names as the last rebuild left it canonical, or the old value when the values
-    /// agree, whatever the function's sort, as egglog's read of a global is. Its primitives take their classes as they
-    /// are, as egglog's do. It is lowered to the engine's merge forms when its function is defined, and named by its
-    /// rendering, such as <c>(Join old new)</c>.
+    /// a class the root may use when the function is defined, as a global rule's must
+    /// (<see cref="ClassChecks.CheckRuleConstant"/>), is the class it names as the last rebuild left it canonical, or
+    /// the old value when the values agree, whatever the function's sort, as egglog's read of a global is. Its
+    /// primitives take their classes as they are, as egglog's do. It is lowered to the engine's merge forms when its
+    /// function is defined, and named by its rendering, such as <c>(Join old new)</c>.
     /// </summary>
     /// <typeparam name="T">The value type, or the sort.</typeparam>
     internal sealed class FunctionMergeExpression<T> : FunctionMergeDefinition
@@ -108,7 +109,7 @@ namespace Eggnog
 
         /// <inheritdoc />
         /// <exception cref="ArgumentException">The expression holds a variable other than the old and the new value, a
-        /// class constant that is not from the root, or a table of another graph.</exception>
+        /// class constant the root may not use, or a table of another graph.</exception>
         public override Relations.MergeFn CreateMergeFn(EGraph graph, string functionName, ColumnType type, List<Relations.ExternalFunctionId> registered) =>
             Lower(graph, functionName, body, registered);
 
@@ -247,8 +248,8 @@ namespace Eggnog
 
         /// <summary>
         /// Gets the cell of a class constant, which egglog would hold as a global: it names a class of the graph, made by
-        /// a batch that committed, and is from the root, as a global rule's class constants are, so that it is a class
-        /// in every scope the merge runs in.
+        /// a batch that committed, that the root may use now, as a global rule's class constants are
+        /// (<see cref="ClassChecks.CheckRuleConstant"/>), so that it is a class in every scope the merge runs in.
         /// </summary>
         uint ClassCell(EGraph graph, string functionName, ClassId id)
         {
