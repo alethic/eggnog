@@ -363,6 +363,31 @@ namespace Eggnog
         internal CompiledRule[] LocalCompiled => Volatile.Read(ref localCompiled);
 
         /// <summary>
+        /// Captures the root's local rules for a push's frame, as published: the compiled rules and their view, written
+        /// copy-on-write and kept by reference. Called on the root, under the graph's definition lock and the root's
+        /// guard, which every local rule's definition takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureLocalRules(RootFrame frame)
+        {
+            frame.LocalCompiled = localCompiled;
+            frame.LocalRulesView = localRulesView;
+        }
+
+        /// <summary>
+        /// Puts back the root's local rules a push's frame captured (<see cref="CaptureLocalRules"/>), for its pop, so
+        /// a local rule defined inside the level is not among them: with volatile writes, since runs and
+        /// <see cref="LocalRules"/> read them without locks. Called on the root, under the graph's definition lock and
+        /// the root's guard.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreLocalRules(RootFrame frame)
+        {
+            Volatile.Write(ref localCompiled, frame.LocalCompiled);
+            Volatile.Write(ref localRulesView, frame.LocalRulesView);
+        }
+
+        /// <summary>
         /// Creates a transient child for one query on this frozen scope: a new engine child, counted in this scope's
         /// transient children so that it defers the release, and not listed in <see cref="Children"/>. Its runtime's
         /// owner is this scope, so that the classes a query returns carry this scope's origin. Thread-safe.

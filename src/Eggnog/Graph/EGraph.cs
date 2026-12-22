@@ -245,6 +245,56 @@ namespace Eggnog
             throw new ArgumentException($"Function {function} is not a table of this graph.", nameof(function));
         }
 
+        /// <summary>
+        /// Captures the lowered forms and the lowering log for a push's frame, after its drain and after the captures
+        /// of the owners (<see cref="CaptureDefinitions"/>, <see cref="Scope.CaptureLocalRules"/>,
+        /// <see cref="CaptureLiveQueries"/>, <see cref="CaptureSchedulers"/>): the variants of every owner the frame
+        /// holds (<see cref="RuleVariants.CaptureForms"/>), the rulesets' rules, the root's local rules, the live
+        /// queries, and the query and action of every scheduled rule of a live scheduler; and the pairs of
+        /// <see cref="VariantsByDescription"/>. Called under the definition lock and the root's guard, which keep out
+        /// every lowering and every free of a variant while the root is writable.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureLowering(RootFrame frame)
+        {
+            foreach (var (_, compiled, _, _) in frame.RulesetRules)
+                foreach (var rule in compiled)
+                    rule.Variants.CaptureForms(frame);
+
+            foreach (var rule in frame.LocalCompiled)
+                rule.Variants.CaptureForms(frame);
+
+            foreach (var query in frame.Queries)
+                query.Variants.CaptureForms(frame);
+
+            foreach (var (_, rules) in frame.SchedulerRules)
+            {
+                foreach (var scheduled in rules.Values)
+                {
+                    scheduled.Query.CaptureForms(frame);
+                    scheduled.Action.CaptureForms(frame);
+                }
+            }
+
+            frame.LoweringLog = VariantsByDescription.ToArray();
+        }
+
+        /// <summary>
+        /// Puts back the lowered forms and the lowering log a push's frame captured (<see cref="CaptureLowering"/>),
+        /// for its pop: each owner's variants (<see cref="RuleVariants.RestoreForms"/>), then the log, cleared and
+        /// refilled in place, since only tests read it. Called under the definition lock and the root's guard.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreLowering(RootFrame frame)
+        {
+            foreach (var (variants, semiNaive, naive) in frame.Forms)
+                variants.RestoreForms(semiNaive, naive);
+
+            VariantsByDescription.Clear();
+            foreach (var (description, variant) in frame.LoweringLog)
+                VariantsByDescription[description] = variant;
+        }
+
     }
 
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 
 namespace Eggnog
@@ -200,11 +201,12 @@ namespace Eggnog
 
         /// <summary>
         /// Marks the query disposed and forgets its name, under its lock (<see cref="EGraph.ForgetQuery"/>). With no
-        /// call using it, it also marks the query freed and queues its variants' entry, pending, under the lock, then
-        /// publishes the entry and frees the variants (<see cref="Free"/>); otherwise the last call does
-        /// (<see cref="Release"/>). Never throws and never waits. A second call does nothing, and so does a call on a
-        /// query defined inside a push level that has been popped, which frees and queues nothing: its variants went
-        /// with the level.
+        /// call using it, it also marks the query freed and queues its variants' entry, pending, under the lock and
+        /// before it forgets the name, so a push that does not find the query by its name meets the entry
+        /// (<see cref="EGraph.CaptureLiveQueries"/>); then it publishes the entry and frees the variants
+        /// (<see cref="Free"/>). Otherwise the last call does (<see cref="Release"/>). Never throws and never waits. A
+        /// second call does nothing, and so does a call on a query defined inside a push level that has been popped,
+        /// which frees and queues nothing: its variants went with the level.
         /// </summary>
         public void Dispose()
         {
@@ -215,11 +217,15 @@ namespace Eggnog
                     return;
 
                 disposed = true;
-                graph.ForgetQuery(Query);
                 if (users > 0)
+                {
+                    graph.ForgetQuery(Query);
                     return;
+                }
 
+                // The entry first: a push that does not find the name then meets the entry and frees the variants.
                 entry = QueueFree();
+                graph.ForgetQuery(Query);
             }
 
             entry.Publish();
@@ -263,6 +269,56 @@ namespace Eggnog
             finally
             {
                 Monitor.Exit(definitions);
+            }
+        }
+
+        /// <summary>
+        /// Adds the query to a push's frame when it is live: neither disposed nor defined inside a popped level, read
+        /// under its lock, so a disposal on another thread is seen or lands after the read. Every call that uses a
+        /// query at the writable root acquires it under the root's guard, which the push holds, so no call uses it
+        /// (asserted in DEBUG).
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        public void CaptureIfLive(RootFrame frame)
+        {
+            lock (sync)
+            {
+                Debug.Assert(users == 0, $"A push met query {this} with {users} call(s) using it.");
+                if (disposed == false && PoppedHandles.IsPopped(this) == false)
+                    frame.Queries.Add(this);
+            }
+        }
+
+        /// <summary>
+        /// Makes the query live again for the pop of a level whose frame captured it live
+        /// (<see cref="CaptureIfLive"/>): not disposed and not freed, under its name
+        /// (<see cref="EGraph.RestoreQueryName"/>), under its lock. A disposal racing the pop is serialized by the
+        /// lock: one that lands first is undone, and its entry then frees nothing
+        /// (<see cref="DeferredFree.OwnerFreedNow"/>); one that lands after is a disposal after the pop.
+        /// </summary>
+        public void RestoreLive()
+        {
+            lock (sync)
+            {
+                disposed = false;
+                freed = false;
+                graph.RestoreQueryName(Query);
+            }
+        }
+
+        /// <summary>
+        /// Marks the query disposed and freed for the pop of the level it was defined in, once the level is marked
+        /// popped, and frees nothing: the engine's restore dropped its forms, and its variants are inert
+        /// (<see cref="RuleVariants"/>). Its name is forgotten by key and value (<see cref="EGraph.ForgetQuery"/>),
+        /// which does nothing where the pop has written a push-time query back under the name. Under its lock.
+        /// </summary>
+        public void MarkPopped()
+        {
+            lock (sync)
+            {
+                disposed = true;
+                freed = true;
+                graph.ForgetQuery(Query);
             }
         }
 

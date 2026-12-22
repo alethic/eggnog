@@ -36,8 +36,15 @@ namespace Eggnog
         readonly Relations.BaseValues values;
         readonly object sync = new();
         Relations.ContainerEnvBase[] containers = [];
-        readonly ConcurrentDictionary<Type, ColumnType> byType = new();
-        readonly Dictionary<string, ColumnType> byName = new(StringComparer.Ordinal);
+        ConcurrentDictionary<Type, ColumnType> byType = new();
+        Dictionary<string, ColumnType> byName = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Gets the store's lock, which every registration takes, and which a push and a pop of the root hold for the
+        /// whole call after the graph's definition lock (<see cref="EGraph.DefinitionLock"/>), in the order
+        /// <see cref="EGraph.DefineSort{TSort}(string)"/> takes the two.
+        /// </summary>
+        internal object DefinitionSync => sync;
 
         /// <summary>
         /// Gets the graph's function values' targets.
@@ -125,7 +132,7 @@ namespace Eggnog
         /// <returns>Whether <typeparamref name="T"/> is known.</returns>
         public bool TryGetType<T>([NotNullWhen(true)] out ColumnType<T>? type)
         {
-            if (byType.TryGetValue(typeof(T), out var found))
+            if (Volatile.Read(ref byType).TryGetValue(typeof(T), out var found))
             {
                 type = (ColumnType<T>)found;
                 return true;
@@ -659,7 +666,7 @@ namespace Eggnog
         /// <exception cref="ArgumentException">The type is unknown; the message names the method to call.</exception>
         internal ColumnType TypeOf(Type clrType)
         {
-            if (byType.TryGetValue(clrType, out var type))
+            if (Volatile.Read(ref byType).TryGetValue(clrType, out var type))
                 return type;
 
             throw new ArgumentException($"Type {DisplayName(clrType)} is not registered; call {RegisterMethod(clrType)}.");
@@ -671,7 +678,7 @@ namespace Eggnog
         /// <param name="clrType">The CLR type.</param>
         /// <param name="type">The column type, when the result is <c>true</c>.</param>
         /// <returns>Whether the type is known.</returns>
-        internal bool TryGetType(Type clrType, [NotNullWhen(true)] out ColumnType? type) => byType.TryGetValue(clrType, out type);
+        internal bool TryGetType(Type clrType, [NotNullWhen(true)] out ColumnType? type) => Volatile.Read(ref byType).TryGetValue(clrType, out type);
 
         /// <summary>
         /// Gets whether a sort or value type holds a name.
@@ -850,6 +857,34 @@ namespace Eggnog
             type.Level = graph.Root?.CurrentLevel;
             byName.Add(type.Name, type);
             byType[type.ClrType] = type;
+        }
+
+        /// <summary>
+        /// Captures the store's types for a push's frame: copies of the maps by CLR type and by name, and the container
+        /// environments <see cref="InternedCount"/> counts, written copy-on-write and kept by reference. Called under
+        /// the store's lock (<see cref="DefinitionSync"/>), which every registration takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureTypes(RootFrame frame)
+        {
+            frame.TypesByClrType = new ConcurrentDictionary<Type, ColumnType>(byType);
+            frame.TypesByName = new Dictionary<string, ColumnType>(byName, StringComparer.Ordinal);
+            frame.Containers = containers;
+        }
+
+        /// <summary>
+        /// Puts back the store's types a push's frame captured (<see cref="CaptureTypes"/>), for its pop, so a type
+        /// registered inside the level is unknown: the copies are installed as the live maps, the one by CLR type with
+        /// a volatile write, since lookups read it without the lock, and never cleared and refilled, since
+        /// <see cref="TypeOf(Type)"/> throws on a miss; the environments with a volatile write. Called under the
+        /// store's lock.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreTypes(RootFrame frame)
+        {
+            Volatile.Write(ref byType, frame.TypesByClrType);
+            byName = frame.TypesByName;
+            Volatile.Write(ref containers, frame.Containers);
         }
 
         /// <summary>

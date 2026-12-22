@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
 
@@ -43,17 +44,51 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Declares a constructor in every cached schema. Called under the definition lock.
+        /// Declares a constructor in every cached schema. Called under the definition lock. The constructor is mapped
+        /// by its engine function before it is listed, so a function another constructor holds would throw before
+        /// either changes; none does, since a pop unmaps the functions of the constructors it drops
+        /// (<see cref="RestoreConstructors"/>), which DEBUG builds assert.
         /// </summary>
         /// <param name="constructor">The constructor.</param>
         public void Declare(ConstructorHandle constructor)
         {
             lock (sync)
             {
-                constructors.Add(constructor);
+                Debug.Assert(byFunction.ContainsKey(constructor.Function.Rep) == false,
+                    $"Constructor '{constructor.Name}' takes engine function {constructor.Function.Rep}, which another constructor holds.");
                 byFunction.Add(constructor.Function.Rep, constructor);
+                constructors.Add(constructor);
                 foreach (var (schema, unextractable) in schemas.Values)
                     DeclareIn(schema, constructor, unextractable);
+            }
+        }
+
+        /// <summary>
+        /// Captures the number of constructors declared, for a push's frame. Called under the definition lock, which
+        /// every declaration takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        public void CaptureConstructors(RootFrame frame) => frame.ConstructorCount = ConstructorCount;
+
+        /// <summary>
+        /// Drops the constructors declared since a push's frame captured their number
+        /// (<see cref="CaptureConstructors"/>), for its pop: each one's engine function is unmapped and the list is cut
+        /// back to that number; and the cached schemas and cost conversions are cleared, since a schema holds every
+        /// constructor declared and a conversion the engine functions of its model's heads, and each is made again at
+        /// its next use. Under the catalog's lock; called under the definition lock.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        public void RestoreConstructors(RootFrame frame)
+        {
+            lock (sync)
+            {
+                var count = frame.ConstructorCount;
+                for (var i = count; i < constructors.Count; i++)
+                    byFunction.Remove(constructors[i].Function.Rep);
+
+                constructors.RemoveRange(count, constructors.Count - count);
+                schemas.Clear();
+                engineCosts.Clear();
             }
         }
 

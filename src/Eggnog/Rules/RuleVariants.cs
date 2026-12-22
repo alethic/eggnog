@@ -152,6 +152,33 @@ namespace Eggnog
         }
 
         /// <summary>
+        /// Adds the lowered variants to a push's frame, both read under the lock, so the pair is one state of the
+        /// variants. Called for the variants of every owner the frame holds (<see cref="EGraph.CaptureLowering"/>).
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        public void CaptureForms(RootFrame frame)
+        {
+            lock (sync)
+                frame.Forms.Add((this, semiNaiveVariant, naiveVariant));
+        }
+
+        /// <summary>
+        /// Puts back the variants a push's frame captured (<see cref="CaptureForms"/>), for its pop, under the lock: a
+        /// variant freed inside the level comes back with the engine's rule table, and one first lowered inside it, a
+        /// naive twin say, is forgotten, as the engine's restore forgets its rule.
+        /// </summary>
+        /// <param name="semiNaive">The semi-naive variant the frame captured, or <c>null</c>.</param>
+        /// <param name="naive">The naive variant the frame captured, or <c>null</c>.</param>
+        public void RestoreForms(LoweredRule? semiNaive, LoweredRule? naive)
+        {
+            lock (sync)
+            {
+                semiNaiveVariant = semiNaive;
+                naiveVariant = naive;
+            }
+        }
+
+        /// <summary>
         /// Gets whether the variants were made inside a push level that has been popped.
         /// </summary>
         bool IsPopped => Level is { IsPopped: true };

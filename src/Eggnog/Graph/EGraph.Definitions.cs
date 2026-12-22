@@ -9,8 +9,8 @@ namespace Eggnog
     public sealed partial class EGraph
     {
 
-        readonly Dictionary<string, TableHandle> tablesByName = new(StringComparer.Ordinal);
-        readonly Dictionary<string, Ruleset> rulesetsByName = new(StringComparer.Ordinal);
+        Dictionary<string, TableHandle> tablesByName = new(StringComparer.Ordinal);
+        Dictionary<string, Ruleset> rulesetsByName = new(StringComparer.Ordinal);
         TableHandle[] tables = Array.Empty<TableHandle>();
         ReadOnlyCollection<TableHandle> tablesView = Array.AsReadOnly(Array.Empty<TableHandle>());
         TableHandle?[] tablesByFunction = Array.Empty<TableHandle?>();
@@ -723,6 +723,49 @@ namespace Eggnog
 
             byFunction[handle.Function.Rep] = handle;
             Volatile.Write(ref tablesByFunction, byFunction);
+        }
+
+        /// <summary>
+        /// Captures the tables and the rulesets for a push's frame: the tables, their view and the tables by engine
+        /// function, published copy-on-write and kept by reference; a copy of the tables by name; the rulesets and
+        /// their view, kept by reference; a copy of the rulesets by name; and the global rules of each ruleset
+        /// (<see cref="Ruleset.CaptureRules"/>). Called under the definition lock, which every definition of a table, a
+        /// worklist, a ruleset or a global rule takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureDefinitions(RootFrame frame)
+        {
+            frame.Tables = tables;
+            frame.TablesView = tablesView;
+            frame.TablesByFunction = tablesByFunction;
+            frame.TablesByName = new Dictionary<string, TableHandle>(tablesByName, StringComparer.Ordinal);
+            frame.Rulesets = rulesets;
+            frame.RulesetsView = rulesetsView;
+            frame.RulesetsByName = new Dictionary<string, Ruleset>(rulesetsByName, StringComparer.Ordinal);
+            foreach (var ruleset in rulesets)
+                ruleset.CaptureRules(frame);
+        }
+
+        /// <summary>
+        /// Puts back the tables and the rulesets a push's frame captured (<see cref="CaptureDefinitions"/>), for its
+        /// pop, so a table, a worklist or a ruleset defined inside the level is in no catalog: the references are
+        /// written back, with volatile writes where lookups read them without the lock (<see cref="Tables"/>,
+        /// <see cref="TableOf"/>, <see cref="Rulesets"/>); the copies by name are installed as the live maps; and each
+        /// push-time ruleset gets its global rules back (<see cref="Ruleset.RestoreRules"/>). Called under the
+        /// definition lock.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreDefinitions(RootFrame frame)
+        {
+            tables = frame.Tables;
+            Volatile.Write(ref tablesView, frame.TablesView);
+            Volatile.Write(ref tablesByFunction, frame.TablesByFunction);
+            tablesByName = frame.TablesByName;
+            rulesets = frame.Rulesets;
+            Volatile.Write(ref rulesetsView, frame.RulesetsView);
+            rulesetsByName = frame.RulesetsByName;
+            foreach (var (ruleset, compiled, rules, rulesView) in frame.RulesetRules)
+                ruleset.RestoreRules(compiled, rules, rulesView);
         }
 
         /// <summary>

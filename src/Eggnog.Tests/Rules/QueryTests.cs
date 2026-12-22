@@ -714,6 +714,36 @@ namespace Eggnog.Tests.Rules
             Assert.Same(again, t.Graph.VariantsByDescription[again.Description]);
         }
 
+#if DEBUG
+
+        /// <summary>
+        /// A query no call uses is forgotten only once it is freed, which DEBUG asserts: its disposal queues the
+        /// variants' entry before it forgets the name, so a push that does not find the query by its name meets the
+        /// entry. Here a scope turns a failed assertion into an exception: forgetting the name of a live query throws,
+        /// and so would a disposal that forgot the name first.
+        /// </summary>
+        [Fact]
+        public void ADisposalQueuesTheEntryBeforeItForgetsTheName()
+        {
+            var (t, edge, edges, _, _) = Edges();
+            var gone = t.Graph.DefineQuery("gone", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
+            using var asserts = new Relations.Tests.DebugAssertScope();
+            Assert.Throws<Relations.Tests.DebugAssertFailedException>(() => t.Graph.ForgetQuery(edges));
+            Assert.Contains(edges, t.Graph.Queries);
+
+            // Under the definition lock the inline free leaves the entry queued, published.
+            lock (t.Graph.DefinitionLock)
+                gone.Dispose();
+
+            Assert.True(gone.Compiled.IsFreed);
+            Assert.DoesNotContain(gone, t.Graph.Queries);
+            var entry = Assert.Single(t.Graph.DeferredFrees);
+            Assert.Same(gone.Compiled, entry.Owner);
+            Assert.True(entry.IsPublished);
+        }
+
+#endif
+
         /// <summary>
         /// Variants made inside a push level are inert once it is popped: freeing them frees nothing, since the engine
         /// ids they name may be other rules' by then, and getting a variant throws. An entry of theirs frees nothing

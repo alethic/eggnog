@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace Eggnog
 {
@@ -65,10 +66,24 @@ namespace Eggnog
         /// <summary>
         /// Forgets a disposed query's name, so that it may be defined again. Lock-free, so a disposal never waits.
         /// Called under the query's lock with its disposal (<see cref="CompiledQuery.Dispose"/>), so whoever reads the
-        /// query under that lock sees its name forgotten whenever it sees it disposed.
+        /// query under that lock sees its name forgotten whenever it sees it disposed. A query no call uses is
+        /// forgotten only once it is freed (asserted in DEBUG): its disposal queues the variants' entry first, so a
+        /// push that does not find the query by its name meets the entry (<see cref="CaptureLiveQueries"/>).
         /// </summary>
         /// <param name="query">The disposed query.</param>
-        internal void ForgetQuery(Query query) => queriesByName.TryRemove(new KeyValuePair<string, Query>(query.Name, query));
+        internal void ForgetQuery(Query query)
+        {
+            Debug.Assert(query.Compiled.Users > 0 || query.Compiled.IsFreed, $"Query {query.Compiled} is forgotten unused before its variants' entry is queued.");
+            queriesByName.TryRemove(new KeyValuePair<string, Query>(query.Name, query));
+        }
+
+        /// <summary>
+        /// Writes a query's name back for a pop that makes it live again, with the indexer, which overwrites the entry
+        /// of a query that took the name inside the level. Called under the query's lock with the restore of its flags
+        /// (<see cref="CompiledQuery.RestoreLive"/>), as <see cref="ForgetQuery"/> is with its disposal.
+        /// </summary>
+        /// <param name="query">The query made live again.</param>
+        internal void RestoreQueryName(Query query) => queriesByName[query.Name] = query;
 
         /// <summary>
         /// Queues a deferred free: the variants of a query left disposed and unused, queued under the query's lock by
@@ -143,6 +158,57 @@ namespace Eggnog
                 else
                     entry.FreeForPush(this);
             }
+        }
+
+        /// <summary>
+        /// Captures the live queries for a push's frame, before its drain: each query of the catalog that is neither
+        /// disposed nor defined inside a popped level, read under its lock (<see cref="CompiledQuery.CaptureIfLive"/>).
+        /// A disposal takes only the query's lock, so one that lands after the read leaves the query in the frame, and
+        /// the drain keeps its entry queued (<see cref="DrainForPush"/>); the copy the push saves then holds its forms,
+        /// and the pop brings back both. A query whose disposal took it out of the catalog has had its entry queued, so
+        /// the drain frees its forms before the save unless they are gone already: the disposal of a query that no call
+        /// uses queues the entry before it forgets the name (<see cref="CompiledQuery.Dispose"/>), and otherwise the
+        /// last call that uses it queues the entry (<see cref="CompiledQuery.Release"/>) under the root's guard, before
+        /// the push takes the guard. A query defined inside a popped level is out of the catalog too, and its pop
+        /// queued no entry for it (<see cref="CompiledQuery.MarkPopped"/>): the pop's restore dropped its forms. Called
+        /// under the definition lock, which every query's definition takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureLiveQueries(RootFrame frame)
+        {
+            foreach (var query in queriesByName.Values)
+                query.Compiled.CaptureIfLive(frame);
+        }
+
+        /// <summary>
+        /// Collects the queries of the catalog that a push's frame lacks, for its pop: each was defined inside the
+        /// level, and the pop marks it popped once the level is (<see cref="CompiledQuery.MarkPopped"/>). Collected
+        /// before the pop writes the names of the frame's queries back (<see cref="RestoreQueries"/>), which overwrites
+        /// the entry of a query defined inside the level under the name of a push-time one disposed there. Called under
+        /// the definition lock.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        /// <returns>The queries.</returns>
+        internal List<CompiledQuery> CollectPoppedQueries(RootFrame frame)
+        {
+            var captured = new HashSet<CompiledQuery>(frame.Queries, ReferenceEqualityComparer.Instance);
+            var popped = new List<CompiledQuery>();
+            foreach (var query in queriesByName.Values)
+                if (captured.Contains(query.Compiled) == false)
+                    popped.Add(query.Compiled);
+
+            return popped;
+        }
+
+        /// <summary>
+        /// Puts back the queries a push's frame captured (<see cref="CaptureLiveQueries"/>), for its pop: each is live
+        /// again, under its name (<see cref="CompiledQuery.RestoreLive"/>). Called under the definition lock.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreQueries(RootFrame frame)
+        {
+            foreach (var query in frame.Queries)
+                query.RestoreLive();
         }
 
     }

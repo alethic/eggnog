@@ -166,6 +166,29 @@ namespace Eggnog
             Volatile.Write(ref rulesView, Array.AsReadOnly(nextRules));
         }
 
+        /// <summary>
+        /// Captures the global rules for a push's frame, as published: the compiled rules, the rules and their view,
+        /// written copy-on-write and kept by reference. Called under the definition lock, which every global rule's
+        /// definition takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureRules(RootFrame frame) => frame.RulesetRules.Add((this, compiled, rules, rulesView));
+
+        /// <summary>
+        /// Puts back the global rules a push's frame captured (<see cref="CaptureRules"/>), for its pop, so a rule
+        /// defined inside the level is not among them: the compiled rules and the view with volatile writes, since runs
+        /// and <see cref="Rules"/> read them without the lock. Called under the definition lock.
+        /// </summary>
+        /// <param name="compiled">The compiled rules the frame captured.</param>
+        /// <param name="rules">The rules the frame captured.</param>
+        /// <param name="rulesView">The view the frame captured.</param>
+        internal void RestoreRules(CompiledRule[] compiled, Rule[] rules, ReadOnlyCollection<Rule> rulesView)
+        {
+            this.rules = rules;
+            Volatile.Write(ref this.compiled, compiled);
+            Volatile.Write(ref this.rulesView, rulesView);
+        }
+
     }
 
 }

@@ -8,8 +8,8 @@ namespace Eggnog
     public sealed partial class EGraph
     {
 
-        readonly List<RuleScheduler> schedulers = new();
-        readonly Dictionary<string, Stack<TableHandle>> freeWorklists = new(StringComparer.Ordinal);
+        List<RuleScheduler> schedulers = new();
+        Dictionary<string, Stack<TableHandle>> freeWorklists = new(StringComparer.Ordinal);
         int schedulerCount;
         int schedulerSlots;
         int worklistCount;
@@ -162,6 +162,82 @@ namespace Eggnog
         /// Gets a new slot for a scheduled rule's query buffer, unique in the graph.
         /// </summary>
         internal int NextSchedulerSlot() => Interlocked.Increment(ref schedulerSlots) - 1;
+
+        /// <summary>
+        /// Captures the live schedulers for a push's frame, before its drain: a copy of the graph's list, which holds
+        /// no removed scheduler. Called under the definition lock, which every addition and removal takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureLiveSchedulers(RootFrame frame) => frame.Schedulers.AddRange(schedulers);
+
+        /// <summary>
+        /// Captures the rest of the schedulers' state for a push's frame, after its live schedulers
+        /// (<see cref="CaptureLiveSchedulers"/>): the number added, which names the next one; the scheduled rules of
+        /// each live scheduler, with their worklist flags (<see cref="RuleScheduler.CaptureRules"/>); and a copy of the
+        /// pool of free worklists, each stack in its order. Called under the definition lock, which the building and
+        /// the freeing of a scheduled rule take, and the root's guard, which a step that sets a worklist flag takes
+        /// while the root is writable.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureSchedulers(RootFrame frame)
+        {
+            frame.SchedulerCount = schedulerCount;
+            foreach (var scheduler in frame.Schedulers)
+                scheduler.CaptureRules(frame);
+
+            var pool = new Dictionary<string, Stack<TableHandle>>(freeWorklists.Count, StringComparer.Ordinal);
+            foreach (var (signature, free) in freeWorklists)
+            {
+                // A stack enumerates from its top, and one built from a sequence pushes it in order: reversed, the
+                // sequence builds the same stack.
+                var worklists = free.ToArray();
+                Array.Reverse(worklists);
+                pool.Add(signature, new Stack<TableHandle>(worklists));
+            }
+
+            frame.FreeWorklists = pool;
+        }
+
+        /// <summary>
+        /// Collects the schedulers of the graph's list that a push's frame lacks, for its pop: each was added inside
+        /// the level, and the pop marks it popped once the level is (<see cref="RuleScheduler.MarkPopped"/>). Collected
+        /// before the pop installs the frame's list (<see cref="RestoreSchedulers"/>), which lacks none. Called under
+        /// the definition lock.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        /// <returns>The schedulers.</returns>
+        internal List<RuleScheduler> CollectPoppedSchedulers(RootFrame frame)
+        {
+            var captured = new HashSet<RuleScheduler>(frame.Schedulers, ReferenceEqualityComparer.Instance);
+            var popped = new List<RuleScheduler>();
+            foreach (var scheduler in schedulers)
+                if (captured.Contains(scheduler) == false)
+                    popped.Add(scheduler);
+
+            return popped;
+        }
+
+        /// <summary>
+        /// Puts back the schedulers' state a push's frame captured (<see cref="CaptureLiveSchedulers"/>,
+        /// <see cref="CaptureSchedulers"/>), for its pop: the frame's list and pool are installed as the live ones; the
+        /// number added is written back, so the names given inside the level are given again, as egglog's scheduler ids
+        /// are; and each push-time scheduler gets its scheduled rules back, not removed
+        /// (<see cref="RuleScheduler.RestoreRules"/>), and each of their rules its worklist flag. Called under the
+        /// definition lock and the root's guard.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreSchedulers(RootFrame frame)
+        {
+            schedulers = frame.Schedulers;
+            schedulerCount = frame.SchedulerCount;
+            foreach (var (scheduler, rules) in frame.SchedulerRules)
+                scheduler.RestoreRules(rules);
+
+            foreach (var (rule, mayHoldRows) in frame.WorklistFlags)
+                rule.WorklistMayHoldRows = mayHoldRows;
+
+            freeWorklists = frame.FreeWorklists;
+        }
 
         /// <summary>
         /// Gets the key of a worklist's columns: their type names, unique in the graph's store.

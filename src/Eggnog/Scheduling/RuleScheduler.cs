@@ -13,7 +13,7 @@ namespace Eggnog
     public sealed class RuleScheduler
     {
 
-        readonly Dictionary<CompiledRule, ScheduledRule> rules = new(ReferenceEqualityComparer.Instance);
+        Dictionary<CompiledRule, ScheduledRule> rules = new(ReferenceEqualityComparer.Instance);
         volatile bool removed;
 
         /// <summary>
@@ -150,6 +150,40 @@ namespace Eggnog
             rules.Clear();
             return true;
         }
+
+        /// <summary>
+        /// Captures the scheduled rules for a push's frame: a copy of the map, which a removal clears in place, and the
+        /// worklist flag of each scheduled rule (<see cref="ScheduledRule.WorklistMayHoldRows"/>). The scheduler is in
+        /// the graph's list, which a removal leaves, so it is not removed. Called under the graph's definition lock and
+        /// the root's guard.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureRules(RootFrame frame)
+        {
+            frame.SchedulerRules.Add((this, new Dictionary<CompiledRule, ScheduledRule>(rules, ReferenceEqualityComparer.Instance)));
+            foreach (var scheduled in rules.Values)
+                frame.WorklistFlags.Add((scheduled, scheduled.WorklistMayHoldRows));
+        }
+
+        /// <summary>
+        /// Puts back the scheduled rules a push's frame captured (<see cref="CaptureRules"/>), for its pop: the frame's
+        /// copy is installed as the live map, and the scheduler is not removed, whether or not it was removed inside
+        /// the level; an entry its removal queued that is still queued then frees nothing
+        /// (<see cref="DeferredFree.OwnerFreedNow"/>). Called under the graph's definition lock.
+        /// </summary>
+        /// <param name="captured">The map the frame captured.</param>
+        internal void RestoreRules(Dictionary<CompiledRule, ScheduledRule> captured)
+        {
+            rules = captured;
+            removed = false;
+        }
+
+        /// <summary>
+        /// Marks the scheduler removed for the pop of the level it was added in, once the level is marked popped: the
+        /// flag is written directly and nothing is released, since the engine's restore dropped its forms. Called under
+        /// the graph's definition lock.
+        /// </summary>
+        internal void MarkPopped() => removed = true;
 
         /// <summary>
         /// Frees a scheduled rule's variants now, or queues them, owned by the removed scheduler, for the graph's next
