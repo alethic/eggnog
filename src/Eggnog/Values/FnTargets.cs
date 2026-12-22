@@ -10,6 +10,14 @@ namespace Eggnog
     /// primitive once per number of partially applied arguments, resolved against a function sort as egglog's
     /// <c>resolve_function_container_target_with_context</c> (src/lib.rs:2275-2393) resolves a name. Thread-safe.
     /// </summary>
+    /// <remarks>
+    /// The targets lie outside every push level of the root (<see cref="EGraph.Push"/>), as egglog's resolved functions
+    /// are base values (src/lib.rs:1363), interned in tables that an e-graph and its push's copy share: a target
+    /// resolved inside a level keeps its id after the level's pop, and no id is given out twice. A pop can drop a
+    /// column type a target was resolved over, a type registered inside the level, so a target is taken again only
+    /// while its types are the ones the store holds (<see cref="Resolve"/>), and a target that is a table defined
+    /// inside a popped level is refused.
+    /// </remarks>
     internal sealed class FnTargets
     {
 
@@ -37,15 +45,17 @@ namespace Eggnog
         /// <summary>
         /// Gets or resolves the target of a function value of a function sort: its partially applied arguments are the
         /// target's first parameters, and the sort's inputs and output must be its other parameters and its result, by
-        /// type, as egglog's resolution requires.
+        /// type, as egglog's resolution requires. A target resolved before is taken when its column types are, by
+        /// reference, the target's signature as the store holds it now and the sort's inputs and output; one resolved
+        /// over a type a pop has dropped since is resolved again in its place, under a new id.
         /// </summary>
         /// <param name="target">A constructor or a function of the graph, or a primitive.</param>
         /// <param name="inputs">The function sort's inputs.</param>
         /// <param name="output">The function sort's output.</param>
         /// <returns>The target.</returns>
         /// <exception cref="ArgumentException">The target is not a table of the graph or a primitive, is a table
-        /// defined inside a push level that has been popped, or its signature does not end with the sort's inputs and
-        /// output.</exception>
+        /// defined inside a push level that has been popped, or is a primitive whose parameter or result type is not
+        /// registered, or its signature does not end with the sort's inputs and output.</exception>
         public FnTarget Resolve(object target, ColumnType[] inputs, ColumnType output)
         {
             ArgumentNullException.ThrowIfNull(target);
@@ -58,22 +68,54 @@ namespace Eggnog
 
             lock (sync)
             {
-                if (byTarget.TryGetValue(target, out var resolved))
-                {
-                    foreach (var existing in resolved)
-                        if (existing.Partial.Length == partial)
-                            return existing;
-                }
-                else
-                {
+                if (byTarget.TryGetValue(target, out var resolved) == false)
                     byTarget.Add(target, resolved = new List<FnTarget>());
+
+                for (var i = 0; i < resolved.Count; i++)
+                {
+                    var existing = resolved[i];
+                    if (existing.Partial.Length != partial)
+                        continue;
+
+                    // A target resolved inside a push level that has been popped may hold a column type registered
+                    // there, one the store does not hold: it is resolved again here, under a new id, since no id is
+                    // given out twice.
+                    if (IsOver(existing, parameters, output))
+                        return existing;
+
+                    return resolved[i] = Add(kind, target, parameters, partial, inputs, output);
                 }
 
-                var made = new FnTarget(byId.Length, kind, target, parameters[..partial], inputs, output);
+                var made = Add(kind, target, parameters, partial, inputs, output);
                 resolved.Add(made);
-                Volatile.Write(ref byId, [.. byId, made]);
                 return made;
             }
+        }
+
+        /// <summary>
+        /// Makes a target under the next id. Called under the lock.
+        /// </summary>
+        FnTarget Add(FnTargetKind kind, object target, ColumnType[] parameters, int partial, ColumnType[] inputs, ColumnType output)
+        {
+            var made = new FnTarget(byId.Length, kind, target, parameters[..partial], inputs, output);
+            Volatile.Write(ref byId, [.. byId, made]);
+            return made;
+        }
+
+        /// <summary>
+        /// Gets whether a target was resolved over the column types of a signature, by reference: its partially applied
+        /// arguments' and its inputs' are the signature's parameters, and its output is the sort's.
+        /// </summary>
+        static bool IsOver(FnTarget target, ColumnType[] parameters, ColumnType output)
+        {
+            if (ReferenceEquals(target.Output, output) == false || target.Parameters.Length != parameters.Length)
+                return false;
+
+            for (var i = 0; i < parameters.Length; i++)
+                if (ReferenceEquals(target.Parameters[i], parameters[i]) == false)
+                    return false;
+
+            return true;
         }
 
         /// <summary>

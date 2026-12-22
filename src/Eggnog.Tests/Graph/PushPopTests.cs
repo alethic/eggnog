@@ -18,7 +18,9 @@ namespace Eggnog.Tests.Graph
     /// root, and on a frozen or faulted root, and a root that holds a level does not freeze. A table, column type,
     /// ruleset, scheduler or query defined inside a push level is refused wherever it is used once the level is popped,
     /// with a message that names it and the popped level; a popped scheduler reports
-    /// <see cref="RuleScheduler.IsRemoved"/> and a popped query <see cref="Query.IsDisposed"/>.
+    /// <see cref="RuleScheduler.IsRemoved"/> and a popped query <see cref="Query.IsDisposed"/>. A container type
+    /// registration that a pop overtakes looks its types up again, and a set, pair, vector, map or multiset type
+    /// registration that starts while a pop restores the graph waits for it, so either sees the types the pop leaves.
     /// </summary>
     /// <remarks>
     /// The tests of popped handles open and close their levels by hand, by the link a handle records its level from
@@ -34,7 +36,11 @@ namespace Eggnog.Tests.Graph
 
         const string TooMuch = "Tried to pop too much";
 
+        const string Unregistered = "Type Point is not registered; call ValueStore.Register.";
+
         static readonly Type[] Long = [typeof(long)];
+
+        static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
 
         /// <summary>
         /// A rule over <c>num</c> that writes back what it reads.
@@ -812,6 +818,171 @@ namespace Eggnog.Tests.Graph
         }
 
         /// <summary>
+        /// A container type registration that a pop overtakes, before it registers the type, looks its element types
+        /// and its environment up again (<see cref="ValueStore.RegistrationHook"/> pops there): a pair type of classes,
+        /// overtaken once it has looked up its environment, whose first lookup marked the environment to hold ids
+        /// inside the level, registers after the pop over the environment as the pop left it, marked again, and
+        /// rebuilds its pairs; and a vector type over a type registered inside the level is refused after the pop, as
+        /// its element type is, whether the pop overtakes it once it has looked up its environment or before, once it
+        /// has looked up only its element type.
+        /// </summary>
+        [Fact]
+        public void AContainerRegistrationThatAPopOvertakesLooksUpItsTypesAgain()
+        {
+            var t = new NodeTheory();
+            t.Graph.Values.RegisterPair<long, long>();
+            var containers = t.Graph.Engine.ContainerValues;
+            var calls = 0;
+            t.Graph.Push();
+            Assert.False(containers.GetEnvironment<Relations.PairContainer>().HoldsIds);
+            t.Graph.Values.RegistrationHook = stage =>
+            {
+                if (stage == 1 && calls++ == 0)
+                    t.Graph.Pop();
+            };
+
+            var type = t.Graph.Values.RegisterPair<Node, long>();
+            t.Graph.Values.RegistrationHook = null;
+
+            Assert.Equal(2, calls);
+            Assert.Equal(0, Depth(t));
+            Assert.Null(type.Level);
+            Assert.Same(type, t.Graph.Values.TypeOf<Pair<Node, long>>());
+            Assert.True(containers.GetEnvironment<Relations.PairContainer>().HoldsIds);
+
+            var pairs = t.Graph.DefineFunction<long, Pair<Node, long>>("pairs");
+            var pair = Primitives.PairOf<Node, long>();
+            t.Root.Assume(pairs.Of(1L).Is(pair.Of(t.Lit.Of(1L), 5L)), pairs.Of(2L).Is(pair.Of(t.Lit.Of(2L), 5L)));
+            Assert.False(t.Root.Check(pairs.Of(1L).Is(pairs.Of(2L))));
+            t.Root.Union(t.Root.Make(t.Lit.Of(1L)), t.Root.Make(t.Lit.Of(2L)));
+            Assert.True(t.Root.Check(pairs.Of(1L).Is(pairs.Of(2L))));
+            containers.CheckInvariants();
+
+            // A vector type over a type registered inside the level, overtaken once it has looked up its environment.
+            calls = 0;
+            t.Graph.Push();
+            t.Graph.Values.Register<Point>("Point");
+            t.Graph.Values.RegistrationHook = stage =>
+            {
+                if (stage == 1 && calls++ == 0)
+                    t.Graph.Pop();
+            };
+
+            var refused = Assert.Throws<ArgumentException>(() => t.Graph.Values.RegisterVec<Point>());
+            t.Graph.Values.RegistrationHook = null;
+
+            Assert.Equal(Unregistered, refused.Message);
+            Assert.Equal(1, calls);
+            Assert.Equal(0, Depth(t));
+            Assert.False(t.Graph.Values.TryGetType<Vec<Point>>(out _));
+            Assert.False(containers.TryGetEnvironment<Relations.VecContainer>(out _));
+            containers.CheckInvariants();
+
+            // The same, overtaken once it has looked up only its element type.
+            calls = 0;
+            t.Graph.Values.RegisterVec<long>();
+            t.Graph.Push();
+            t.Graph.Values.Register<Point>("Point");
+            t.Graph.Values.RegistrationHook = stage =>
+            {
+                if (stage == 0 && calls++ == 0)
+                    t.Graph.Pop();
+            };
+
+            refused = Assert.Throws<ArgumentException>(() => t.Graph.Values.RegisterVec<Point>());
+            t.Graph.Values.RegistrationHook = null;
+
+            Assert.Equal(Unregistered, refused.Message);
+            Assert.Equal(1, calls);
+            Assert.Equal(0, Depth(t));
+            Assert.False(t.Graph.Values.TryGetType<Vec<Point>>(out _));
+            containers.CheckInvariants();
+        }
+
+        /// <summary>
+        /// A set, pair, vector, map or multiset type registration that another thread starts while a pop restores the
+        /// graph, after the engine's restore and before the store's types are put back
+        /// (<see cref="ValueStore.RestoreTypesHook"/> starts it there), waits for the pop to end before it reads the
+        /// count of restores, so it sees the store as the pop left it: a container type over a type registered inside
+        /// the level is refused, as that type is.
+        /// </summary>
+        [Theory]
+        [InlineData("set")]
+        [InlineData("pair")]
+        [InlineData("vec")]
+        [InlineData("map")]
+        [InlineData("multiset")]
+        public void AContainerRegistrationThatStartsDuringAPopSeesTheTypesThePopLeaves(string kind)
+        {
+            var t = new NodeTheory();
+            Action register;
+            Func<bool> registered;
+
+            // Each kind's environment is registered before the push, by a type of the kind over longs; the graph
+            // registers Set<i64> itself.
+            switch (kind)
+            {
+                case "set":
+                    register = () => t.Graph.Values.RegisterSet<Point>();
+                    registered = () => t.Graph.Values.TryGetType<Set<Point>>(out _);
+                    break;
+                case "pair":
+                    t.Graph.Values.RegisterPair<long, long>();
+                    register = () => t.Graph.Values.RegisterPair<Point, long>();
+                    registered = () => t.Graph.Values.TryGetType<Pair<Point, long>>(out _);
+                    break;
+                case "vec":
+                    t.Graph.Values.RegisterVec<long>();
+                    register = () => t.Graph.Values.RegisterVec<Point>();
+                    registered = () => t.Graph.Values.TryGetType<Vec<Point>>(out _);
+                    break;
+                case "map":
+                    t.Graph.Values.RegisterMap<long, long>();
+                    register = () => t.Graph.Values.RegisterMap<long, Point>();
+                    registered = () => t.Graph.Values.TryGetType<Map<long, Point>>(out _);
+                    break;
+                default:
+                    t.Graph.Values.RegisterMultiSet<long>();
+                    register = () => t.Graph.Values.RegisterMultiSet<Point>();
+                    registered = () => t.Graph.Values.TryGetType<MultiSet<Point>>(out _);
+                    break;
+            }
+
+            Exception? caught = null;
+            var registrar = new Thread(() =>
+            {
+                try
+                {
+                    register();
+                }
+                catch (Exception exception)
+                {
+                    caught = exception;
+                }
+            })
+            { IsBackground = true };
+            var waited = false;
+            t.Graph.Push();
+            t.Graph.Values.Register<Point>("Point");
+            t.Graph.Values.RestoreTypesHook = () =>
+            {
+                t.Graph.Values.RestoreTypesHook = null;
+                registrar.Start();
+                waited = SpinWait.SpinUntil(() => Waits(registrar), Patience);
+            };
+
+            t.Graph.Pop();
+
+            Assert.True(registrar.Join(Patience));
+            Assert.True(waited);
+            Assert.Equal(0, Depth(t));
+            var refused = Assert.IsType<ArgumentException>(caught);
+            Assert.Equal(Unregistered, refused.Message);
+            Assert.False(registered());
+            t.Graph.Engine.ContainerValues.CheckInvariants();
+        }
+
+        /// <summary>
         /// Gets the number of push levels the root holds open.
         /// </summary>
         /// <param name="t">The theory.</param>
@@ -868,6 +1039,13 @@ namespace Eggnog.Tests.Graph
             level.MarkPopped();
             return level;
         }
+
+        /// <summary>
+        /// Gets whether a thread waits: blocked on a lock, or in a wait, a sleep or a join.
+        /// </summary>
+        /// <param name="thread">The thread.</param>
+        /// <returns>Whether it waits.</returns>
+        static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
 
     }
 

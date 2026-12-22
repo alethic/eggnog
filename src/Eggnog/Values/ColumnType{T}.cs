@@ -28,6 +28,10 @@ namespace Eggnog
         /// <param name="value">The value.</param>
         /// <returns>The literal.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="value"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="value"/> is or holds a function value the type's graph
+        /// cannot take: a default one, which applies nothing, or one whose target is a table of another graph, a table
+        /// defined inside a push level that has been popped (<see cref="EGraph.Pop"/>), or a primitive that takes or
+        /// returns a type that is not registered.</exception>
         public string Format(T value)
         {
             if (value is null)
@@ -49,6 +53,8 @@ namespace Eggnog
         /// <returns>Negative, zero or positive, as <paramref name="x"/> comes before, with or after
         /// <paramref name="y"/>.</returns>
         /// <exception cref="ArgumentNullException">A value is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException">A value is or holds a function value the type's graph cannot take, one
+        /// that <see cref="Format(T)"/> refuses.</exception>
         public int Compare(T x, T y)
         {
             if (x is null)

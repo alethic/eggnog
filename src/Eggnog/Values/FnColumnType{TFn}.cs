@@ -29,7 +29,14 @@ namespace Eggnog
         readonly FnTargets targets;
         readonly Relations.FunctionSort sort;
         readonly object sync = new();
+
+        /// <summary>
+        /// The target this type resolved for each function its values apply. Outside every push level of the root, as
+        /// the graph's targets are (<see cref="FnTargets"/>), so a target is checked each time it is taken
+        /// (<see cref="Content(TFn)"/>).
+        /// </summary>
         readonly System.Collections.Concurrent.ConcurrentDictionary<object, FnTarget> resolved = new(ReferenceEqualityComparer.Instance);
+
         ColumnType[] partialTypes = [];
 
         /// <summary>
@@ -82,7 +89,11 @@ namespace Eggnog
 
         /// <inheritdoc />
         /// <remarks>The types of the partially applied arguments of the values made so far, as egglog's
-        /// <c>inner_sorts</c>.</remarks>
+        /// <c>inner_sorts</c> (src/sort/fn.rs:187-189), less those a pop of the root drops, which no value holds after
+        /// it (<see cref="ForgetDroppedTypes"/>). egglog's copies share a function sort's <c>partial_arcsorts</c>,
+        /// which keep such a sort, and its extractor tells sorts apart by name (src/extract.rs:248-264), so there a
+        /// sort of that name declared again after the pop stands for it, as the type registered again does here once
+        /// a value over it is made.</remarks>
         public IReadOnlyList<ColumnType> ElementTypes => Volatile.Read(ref partialTypes);
 
         /// <inheritdoc />
@@ -99,10 +110,12 @@ namespace Eggnog
         /// </summary>
         /// <param name="target">The table or the primitive.</param>
         /// <returns>The target.</returns>
-        /// <exception cref="ArgumentException">The target's signature is not this type's.</exception>
+        /// <exception cref="ArgumentException">The target's signature is not this type's or names a type that is not
+        /// registered, or the target is a table defined inside a push level that has been popped.</exception>
         public FnTarget Resolve(object target)
         {
             var resolved = targets.Resolve(target, inputs, output);
+            Store!.ResolveHook?.Invoke();
             NoteTypes(resolved);
             return resolved;
         }
@@ -113,8 +126,9 @@ namespace Eggnog
         /// </summary>
         /// <param name="value">The value.</param>
         /// <returns>The cell.</returns>
-        /// <exception cref="ArgumentException">The value is a default one, or its function's signature is not this
-        /// type's.</exception>
+        /// <exception cref="ArgumentException">The value is a default one; its function's signature is not this type's
+        /// or names a type that is not registered; or its function is a table defined inside a push level that has been
+        /// popped.</exception>
         /// <exception cref="InvalidOperationException">The value holds classes, which encode in a scope
         /// (<see cref="EncodeIn"/>).</exception>
         internal override uint Encode(TFn value)
@@ -453,13 +467,44 @@ namespace Eggnog
         public string SerializedName(uint cell, Relations.ContainerView view) => Read(cell, view).Target.Name;
 
         /// <summary>
-        /// Gets a value's content and its target resolved for this type.
+        /// Gets a value's content and its target resolved for this type. The target resolved before for the value's
+        /// function is taken while it holds: a table defined inside a push level that has been popped is refused, as
+        /// its resolution refuses it, and a target over a column type a pop has dropped is resolved again.
         /// </summary>
-        /// <exception cref="ArgumentException">The value is a default one, or its target's signature is not this type's.</exception>
+        /// <exception cref="ArgumentException">The value is a default one; its target's signature is not this type's or
+        /// names a type that is not registered; or its target is a table defined inside a push level that has been
+        /// popped.</exception>
         (FnValue Content, FnTarget Target) Content(TFn value)
         {
             var content = value.Content ?? throw new ArgumentException($"A default {Name} applies nothing; make one with UnstableFn.Of or unstable-fn.", nameof(value));
-            return (content, resolved.TryGetValue(content.Target, out var target) ? target : resolved.GetOrAdd(content.Target, Resolve(content.Target)));
+            if (resolved.TryGetValue(content.Target, out var target) == false)
+                return (content, resolved.GetOrAdd(content.Target, Resolve(content.Target)));
+
+            // Checked as a resolution checks it (FnTargets.Resolve): a table defined inside a popped level is refused
+            // with the same text, and a target over a type that a pop dropped is resolved again.
+            if (target.Table is { } table && PoppedHandles.IsPopped(table))
+                throw new ArgumentException(PoppedHandles.Message(table), "target");
+
+            if (HoldsPoppedType(target))
+            {
+                target = Resolve(content.Target);
+                resolved[content.Target] = target;
+            }
+
+            return (content, target);
+        }
+
+        /// <summary>
+        /// Gets whether a target holds a column type registered inside a push level that has been popped, a type the
+        /// store does not hold: that of a partially applied argument, an input or the output.
+        /// </summary>
+        static bool HoldsPoppedType(FnTarget target)
+        {
+            foreach (var type in target.Parameters)
+                if (PoppedHandles.IsPopped(type))
+                    return true;
+
+            return PoppedHandles.IsPopped(target.Output);
         }
 
         /// <summary>
@@ -517,7 +562,10 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Notes the types of a target's arguments as the type's element types and the sort's inner sorts.
+        /// Notes the types of a target's arguments as the type's element types and the sort's inner sorts, those the
+        /// store holds: a target resolved over a type before a pop that drops it notes nothing of that type. Both are
+        /// written under the lock, which a pop takes to forget the types it drops (<see cref="ForgetDroppedTypes"/>),
+        /// so a note made while the pop restores the store comes wholly before that or after it.
         /// </summary>
         void NoteTypes(FnTarget target)
         {
@@ -535,14 +583,37 @@ namespace Eggnog
             lock (sync)
             {
                 var grown = new List<ColumnType>(partialTypes);
+                var sorts = new List<Relations.Sort>(target.Partial.Length);
                 foreach (var type in target.Partial)
+                {
+                    if (Store!.Holds(type) == false)
+                        continue;
+
                     if (grown.Contains(type) == false)
                         grown.Add(type);
 
-                Volatile.Write(ref partialTypes, grown.ToArray());
-            }
+                    sorts.Add(type.ExtractionSort);
+                }
 
-            sort.AddInnerSorts(Array.ConvertAll(target.Partial, type => type.ExtractionSort));
+                Volatile.Write(ref partialTypes, grown.ToArray());
+                sort.AddInnerSorts(sorts.ToArray());
+            }
+        }
+
+        /// <inheritdoc />
+        public void ForgetDroppedTypes()
+        {
+            lock (sync)
+            {
+                var current = partialTypes;
+                var kept = Array.FindAll(current, Store!.Holds);
+                if (kept.Length == current.Length)
+                    return;
+
+                Volatile.Write(ref partialTypes, kept);
+                var dropped = Array.FindAll(current, type => Array.IndexOf(kept, type) < 0);
+                sort.RemoveInnerSorts(Array.ConvertAll(dropped, type => type.ExtractionSort));
+            }
         }
 
     }

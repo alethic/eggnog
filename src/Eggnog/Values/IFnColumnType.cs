@@ -14,6 +14,8 @@ namespace Eggnog
         /// </summary>
         /// <param name="target">The table or the primitive.</param>
         /// <returns>The target.</returns>
+        /// <exception cref="ArgumentException">The target's signature is not this type's or names a type that is not
+        /// registered, or the target is a table defined inside a push level that has been popped.</exception>
         FnTarget Resolve(object target);
 
         /// <summary>
@@ -36,9 +38,18 @@ namespace Eggnog
         /// </summary>
         /// <param name="value">The value.</param>
         /// <returns>Whether it does.</returns>
-        /// <exception cref="ArgumentException">The value is a default one, or its function's signature is not this
-        /// type's.</exception>
+        /// <exception cref="ArgumentException">The value is a default one; its function's signature is not this type's
+        /// or names a type that is not registered; or its function is a table defined inside a push level that has been
+        /// popped.</exception>
         bool HoldsClassesIn(object value);
+
+        /// <summary>
+        /// Forgets the element types the store does not hold, those a pop of the root drops, with their inner sorts
+        /// (<see cref="IContainerColumnType.ElementTypes"/>): no value of the type holds one after the pop. Called for
+        /// each level a pop, or a failed push's rollback, closes, under the store's lock, once the store's types are
+        /// put back (<see cref="ValueStore.RestoreTypes"/>).
+        /// </summary>
+        void ForgetDroppedTypes();
 
     }
 

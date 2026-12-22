@@ -8,8 +8,9 @@ namespace Eggnog.Relations
     /// <summary>
     /// A function sort over <see cref="FunctionContainer"/>: egglog's <c>FunctionSort</c> as extraction sees it
     /// (src/sort/fn.rs:72-240), whose elements are a value's partially applied arguments and whose term is
-    /// <c>(unstable-fn "name" args)</c>. Its inner sorts are those of the partially applied arguments of the values made so
-    /// far, as egglog's <c>partial_arcsorts</c> collects them. Thread-safe.
+    /// <c>(unstable-fn "name" args)</c>. Its inner sorts are those of the partially applied arguments of the values
+    /// made so far, as egglog's <c>partial_arcsorts</c> collects them, less those of the types a pop of the library's
+    /// root drops (<see cref="RemoveInnerSorts"/>). Thread-safe.
     /// </summary>
     internal sealed class FunctionSort : ContainerSort
     {
@@ -57,6 +58,36 @@ namespace Eggnog.Relations
 
                 if (grown is not null)
                     Volatile.Write(ref inner, grown.ToArray());
+            }
+        }
+
+        /// <summary>
+        /// Removes sorts from the inner sorts, keeping the others in their order: the sorts of the types a pop of the
+        /// library's root drops, which no value of the sort holds once the engine's restore
+        /// (<see cref="EGraph.RestoreRoot"/>) has dropped the values made inside the level. egglog's copies share
+        /// <c>partial_arcsorts</c>, which keep such a sort, and its extractor tells sorts apart by name
+        /// (src/extract.rs:248-264); an extractor here tells them apart by reference and refuses two of one name, so
+        /// the inner sorts must not hold a removed sort beside the one of its name made after the pop.
+        /// </summary>
+        /// <param name="sorts">The sorts.</param>
+        public void RemoveInnerSorts(ReadOnlySpan<Sort> sorts)
+        {
+            lock (sync)
+            {
+                var current = inner;
+                var kept = new List<Sort>(current.Length);
+                foreach (var sort in current)
+                {
+                    var removed = false;
+                    foreach (var gone in sorts)
+                        removed |= ReferenceEquals(gone, sort);
+
+                    if (removed == false)
+                        kept.Add(sort);
+                }
+
+                if (kept.Count != current.Length)
+                    Volatile.Write(ref inner, kept.ToArray());
             }
         }
 

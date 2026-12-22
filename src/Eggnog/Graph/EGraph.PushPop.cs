@@ -70,7 +70,10 @@ namespace Eggnog
         /// <remarks>
         /// <para>
         /// What a level does not hold stays: a value other than a container interned inside it in a type registered
-        /// before its push (<see cref="ValueStore.InternedCount"/>), and a merge failure recorded and not yet reported.
+        /// before its push (<see cref="ValueStore.InternedCount"/>); a function value's target resolved inside it whose
+        /// table or primitive, and the types it takes and returns, come from before the push, so the value applies
+        /// after the pop as it did, as egglog's resolved functions are base values whose intern tables an e-graph and
+        /// its push's copy share (src/lib.rs:1363); and a merge failure recorded and not yet reported.
         /// <see cref="Scope.Version"/> never goes back: it moves once when the level changed the root. A pop runs no
         /// merge and takes no epoch, so a root whose ids or epochs ran out inside a level still pops, which gives them
         /// back; writes left staged at the root are dropped, as egglog's pop drops the e-graph it replaces.
@@ -78,19 +81,27 @@ namespace Eggnog
         /// <para>
         /// A table, ruleset, query, scheduler or column type defined inside a popped level is refused wherever it is
         /// used after the pop, as egglog's pop unbinds its name: such a query reports <see cref="Query.IsDisposed"/>
-        /// and such a scheduler <see cref="RuleScheduler.IsRemoved"/>. A class value the root returned inside a level
-        /// stays usable after its pop only as <see cref="ClassId"/> says. Every extractor made before a pop is stale
-        /// after it. A run after a pop may meet its matches in another order than the same run with no push, and so
-        /// number new classes differently, as egglog's may.
+        /// and such a scheduler <see cref="RuleScheduler.IsRemoved"/>. So is a function value whose target is such a
+        /// table, with the table's refusal, wherever the graph takes the value: in a write, a read or a check, a
+        /// container value, and its column type's <see cref="ColumnType{T}.Format(T)"/> and
+        /// <see cref="ColumnType{T}.Compare(T, T)"/>; a rule's run that makes it with <c>unstable-fn</c> throws
+        /// <see cref="RuleEvaluationException"/> with that refusal in its message. A function value whose target takes
+        /// or returns a column type registered inside a popped level is refused in those places as that type is
+        /// ("Type … is not registered"), until the type is registered again, when the value works again. A class value
+        /// the root returned inside a level stays usable after its pop only as <see cref="ClassId"/> says. Every
+        /// extractor made before a pop is stale after it. A run after a pop may meet its matches in another order than
+        /// the same run with no push, and so number new classes differently, as egglog's may.
         /// </para>
         /// <para>
         /// Other threads see a pop as they see a push, with the pop's restore in place of the push's copies: what waits
         /// for the copies waits for the restore, a rule local to the root throws for as long as the pop runs, and a
         /// table definition, the first container type of a kind or the first of a kind that holds classes that comes
         /// during the restore waits for it, then throws if the pop still holds the root, and otherwise lands in the
-        /// restored graph. A pop gives back the container environments registered inside its level, so the next
-        /// container type of such a kind registers its environment again. If putting the graph back fails midway, which
-        /// only running out of memory can cause, the root is faulted.
+        /// restored graph. A pop gives back the container environments registered inside its level, and an environment
+        /// that came to hold classes there holds none after it, so the next container type of such a kind is again the
+        /// first of its kind, and the next of such a kind that holds classes again the first of its kind that holds
+        /// classes. If putting the graph back fails midway, which only running out of memory can cause, the root is
+        /// faulted.
         /// </para>
         /// </remarks>
         /// <param name="count">The number of levels to close; at least 0.</param>

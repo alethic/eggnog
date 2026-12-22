@@ -22,7 +22,11 @@ namespace Eggnog
     /// each kind that holds classes, is an engine definition, which while the root is writable enters its domain: it
     /// throws <see cref="InvalidOperationException"/> if another thread is using the root then, for instance to push or
     /// pop it (<see cref="EGraph.Push"/>, <see cref="EGraph.Pop"/>). Every registration waits while a push or pop
-    /// copies or restores the graph, and a type registered while the root holds a push level goes at its pop.
+    /// copies or restores the graph, and a type registered while the root holds a push level goes at its pop. A
+    /// container or function sort registration looks up its element types and its container environment before it
+    /// takes the store's lock to register the type, and one that a pop overtakes there looks them up again, so it never
+    /// registers a type over an element type or an environment the pop has dropped, or a type that holds classes over
+    /// an environment the pop has left holding none.
     /// </summary>
     /// <remarks>
     /// Names are unique across sorts and value types. Interning pools are shared by every scope of the graph, and only
@@ -56,6 +60,30 @@ namespace Eggnog
         /// Gets the graph's function values' targets.
         /// </summary>
         internal FnTargets FnTargets { get; }
+
+        /// <summary>
+        /// Gets or sets a test hook that a container or function sort registration calls on each pass before it takes
+        /// the store's lock to register the type: with 0 once it has looked up its element types, and with 1 once it
+        /// has looked up its container environment too. A hook that pops the root at either makes the registration
+        /// look them up again (<see cref="RestoredSince"/>). <c>null</c>, the default, calls nothing.
+        /// </summary>
+        internal Action<int>? RegistrationHook { get; set; }
+
+        /// <summary>
+        /// Gets or sets a test hook that a pop of the root, or a failed push's rollback, calls for each level it closes
+        /// as it comes to put back the store's types (<see cref="RestoreTypes"/>), holding the store's lock: after the
+        /// engine's restore, where the count of restores rises, and before the store's types change. <c>null</c>, the
+        /// default, calls nothing.
+        /// </summary>
+        internal Action? RestoreTypesHook { get; set; }
+
+        /// <summary>
+        /// Gets or sets a test hook that a function sort's column type calls each time it resolves a target
+        /// (<see cref="FnColumnType{TFn}.Resolve"/>), between the target's resolution and the note of the types of its
+        /// partially applied arguments. A hook that pops the root there makes the note come after the pop, so it notes
+        /// none of the types the pop drops. <c>null</c>, the default, calls nothing.
+        /// </summary>
+        internal Action? ResolveHook { get; set; }
 
         /// <summary>
         /// Initializes the store of a graph with the built-in types, registering their codecs with the graph's base value
@@ -235,24 +263,35 @@ namespace Eggnog
             if (TryGetType<Set<T>>(out var existing))
                 return existing;
 
-            var element = TypeOf<T>();
-            if (element.IsOrdered == false)
-                throw new ArgumentException($"Sets keep their elements in Comparer<T>.Default order, and {DisplayName(typeof(T))} implements neither IComparable<{DisplayName(typeof(T))}> nor IComparable, or holds an element that does not.");
-
-            var env = element.InvolvesClasses
-                ? graph.ClassContainers<Relations.SetContainer>()
-                : graph.ValueContainers<Relations.SetContainer>();
-            lock (sync)
+            while (true)
             {
-                if (TryGetType<Set<T>>(out existing))
-                    return existing;
+                var restores = RestoresNow();
+                var element = TypeOf<T>();
+                if (element.IsOrdered == false)
+                    throw new ArgumentException($"Sets keep their elements in Comparer<T>.Default order, and {DisplayName(typeof(T))} implements neither IComparable<{DisplayName(typeof(T))}> nor IComparable, or holds an element that does not.");
 
-                var name = $"Set<{element.Name}>";
-                CheckFree(typeof(Set<T>), name);
-                var type = new SetColumnType<T>(name, element, env, graph.Engine.Counters);
-                Add(type);
-                AddContainers(env);
-                return type;
+                RegistrationHook?.Invoke(0);
+                var env = element.InvolvesClasses
+                    ? graph.ClassContainers<Relations.SetContainer>()
+                    : graph.ValueContainers<Relations.SetContainer>();
+                RegistrationHook?.Invoke(1);
+                lock (sync)
+                {
+                    if (TryGetType<Set<T>>(out existing))
+                        return existing;
+
+                    // A pop came between: the element type or the environment may be gone, or the environment may hold
+                    // no classes.
+                    if (RestoredSince(restores))
+                        continue;
+
+                    var name = $"Set<{element.Name}>";
+                    CheckFree(typeof(Set<T>), name);
+                    var type = new SetColumnType<T>(name, element, env, graph.Engine.Counters);
+                    Add(type);
+                    AddContainers(env);
+                    return type;
+                }
             }
         }
 
@@ -284,25 +323,36 @@ namespace Eggnog
             if (TryGetType<Pair<T1, T2>>(out var existing))
                 return existing;
 
-            var first = TypeOf<T1>();
-            var second = TypeOf<T2>();
-
-            // Outside the store's lock: the environment's registration takes the graph's definition lock, which
-            // DefineSort takes before this lock.
-            var env = first.InvolvesClasses || second.InvolvesClasses
-                ? graph.ClassContainers<Relations.PairContainer>()
-                : graph.ValueContainers<Relations.PairContainer>();
-            lock (sync)
+            while (true)
             {
-                if (TryGetType<Pair<T1, T2>>(out existing))
-                    return existing;
+                var restores = RestoresNow();
+                var first = TypeOf<T1>();
+                var second = TypeOf<T2>();
+                RegistrationHook?.Invoke(0);
 
-                var name = $"Pair<{first.Name}, {second.Name}>";
-                CheckFree(typeof(Pair<T1, T2>), name);
-                var type = new PairColumnType<T1, T2>(name, first, second, env, graph.Engine.Counters);
-                Add(type);
-                AddContainers(env);
-                return type;
+                // Outside the store's lock: the environment's registration takes the graph's definition lock, which
+                // DefineSort takes before this lock.
+                var env = first.InvolvesClasses || second.InvolvesClasses
+                    ? graph.ClassContainers<Relations.PairContainer>()
+                    : graph.ValueContainers<Relations.PairContainer>();
+                RegistrationHook?.Invoke(1);
+                lock (sync)
+                {
+                    if (TryGetType<Pair<T1, T2>>(out existing))
+                        return existing;
+
+                    // A pop came between: an element type or the environment may be gone, or the environment may hold
+                    // no classes.
+                    if (RestoredSince(restores))
+                        continue;
+
+                    var name = $"Pair<{first.Name}, {second.Name}>";
+                    CheckFree(typeof(Pair<T1, T2>), name);
+                    var type = new PairColumnType<T1, T2>(name, first, second, env, graph.Engine.Counters);
+                    Add(type);
+                    AddContainers(env);
+                    return type;
+                }
             }
         }
 
@@ -330,21 +380,32 @@ namespace Eggnog
             if (TryGetType<Vec<T>>(out var existing))
                 return existing;
 
-            var element = TypeOf<T>();
-            var env = element.InvolvesClasses
-                ? graph.ClassContainers<Relations.VecContainer>()
-                : graph.ValueContainers<Relations.VecContainer>();
-            lock (sync)
+            while (true)
             {
-                if (TryGetType<Vec<T>>(out existing))
-                    return existing;
+                var restores = RestoresNow();
+                var element = TypeOf<T>();
+                RegistrationHook?.Invoke(0);
+                var env = element.InvolvesClasses
+                    ? graph.ClassContainers<Relations.VecContainer>()
+                    : graph.ValueContainers<Relations.VecContainer>();
+                RegistrationHook?.Invoke(1);
+                lock (sync)
+                {
+                    if (TryGetType<Vec<T>>(out existing))
+                        return existing;
 
-                var name = $"Vec<{element.Name}>";
-                CheckFree(typeof(Vec<T>), name);
-                var type = new VecColumnType<T>(name, element, env, graph.Engine.Counters);
-                Add(type);
-                AddContainers(env);
-                return type;
+                    // A pop came between: the element type or the environment may be gone, or the environment may hold
+                    // no classes.
+                    if (RestoredSince(restores))
+                        continue;
+
+                    var name = $"Vec<{element.Name}>";
+                    CheckFree(typeof(Vec<T>), name);
+                    var type = new VecColumnType<T>(name, element, env, graph.Engine.Counters);
+                    Add(type);
+                    AddContainers(env);
+                    return type;
+                }
             }
         }
 
@@ -378,25 +439,36 @@ namespace Eggnog
             if (TryGetType<Map<TKey, TValue>>(out var existing))
                 return existing;
 
-            var key = TypeOf<TKey>();
-            var value = TypeOf<TValue>();
-            if (key.IsOrdered == false)
-                throw new ArgumentException($"Maps keep their keys in Comparer<T>.Default order, and {DisplayName(typeof(TKey))} implements neither IComparable<{DisplayName(typeof(TKey))}> nor IComparable, or holds an element that does not.");
-
-            var env = key.InvolvesClasses || value.InvolvesClasses
-                ? graph.ClassContainers<Relations.MapContainer>()
-                : graph.ValueContainers<Relations.MapContainer>();
-            lock (sync)
+            while (true)
             {
-                if (TryGetType<Map<TKey, TValue>>(out existing))
-                    return existing;
+                var restores = RestoresNow();
+                var key = TypeOf<TKey>();
+                var value = TypeOf<TValue>();
+                if (key.IsOrdered == false)
+                    throw new ArgumentException($"Maps keep their keys in Comparer<T>.Default order, and {DisplayName(typeof(TKey))} implements neither IComparable<{DisplayName(typeof(TKey))}> nor IComparable, or holds an element that does not.");
 
-                var name = $"Map<{key.Name}, {value.Name}>";
-                CheckFree(typeof(Map<TKey, TValue>), name);
-                var type = new MapColumnType<TKey, TValue>(name, key, value, env, graph.Engine.Counters);
-                Add(type);
-                AddContainers(env);
-                return type;
+                RegistrationHook?.Invoke(0);
+                var env = key.InvolvesClasses || value.InvolvesClasses
+                    ? graph.ClassContainers<Relations.MapContainer>()
+                    : graph.ValueContainers<Relations.MapContainer>();
+                RegistrationHook?.Invoke(1);
+                lock (sync)
+                {
+                    if (TryGetType<Map<TKey, TValue>>(out existing))
+                        return existing;
+
+                    // A pop came between: the key or value type or the environment may be gone, or the environment may
+                    // hold no classes.
+                    if (RestoredSince(restores))
+                        continue;
+
+                    var name = $"Map<{key.Name}, {value.Name}>";
+                    CheckFree(typeof(Map<TKey, TValue>), name);
+                    var type = new MapColumnType<TKey, TValue>(name, key, value, env, graph.Engine.Counters);
+                    Add(type);
+                    AddContainers(env);
+                    return type;
+                }
             }
         }
 
@@ -427,24 +499,35 @@ namespace Eggnog
             if (TryGetType<MultiSet<T>>(out var existing))
                 return existing;
 
-            var element = TypeOf<T>();
-            if (element.IsOrdered == false)
-                throw new ArgumentException($"Multisets keep their elements in Comparer<T>.Default order, and {DisplayName(typeof(T))} implements neither IComparable<{DisplayName(typeof(T))}> nor IComparable, or holds an element that does not.");
-
-            var env = element.InvolvesClasses
-                ? graph.ClassContainers<Relations.MultiSetContainer>()
-                : graph.ValueContainers<Relations.MultiSetContainer>();
-            lock (sync)
+            while (true)
             {
-                if (TryGetType<MultiSet<T>>(out existing))
-                    return existing;
+                var restores = RestoresNow();
+                var element = TypeOf<T>();
+                if (element.IsOrdered == false)
+                    throw new ArgumentException($"Multisets keep their elements in Comparer<T>.Default order, and {DisplayName(typeof(T))} implements neither IComparable<{DisplayName(typeof(T))}> nor IComparable, or holds an element that does not.");
 
-                var name = $"MultiSet<{element.Name}>";
-                CheckFree(typeof(MultiSet<T>), name);
-                var type = new MultiSetColumnType<T>(name, element, env, graph.Engine.Counters);
-                Add(type);
-                AddContainers(env);
-                return type;
+                RegistrationHook?.Invoke(0);
+                var env = element.InvolvesClasses
+                    ? graph.ClassContainers<Relations.MultiSetContainer>()
+                    : graph.ValueContainers<Relations.MultiSetContainer>();
+                RegistrationHook?.Invoke(1);
+                lock (sync)
+                {
+                    if (TryGetType<MultiSet<T>>(out existing))
+                        return existing;
+
+                    // A pop came between: the element type or the environment may be gone, or the environment may hold
+                    // no classes.
+                    if (RestoredSince(restores))
+                        continue;
+
+                    var name = $"MultiSet<{element.Name}>";
+                    CheckFree(typeof(MultiSet<T>), name);
+                    var type = new MultiSetColumnType<T>(name, element, env, graph.Engine.Counters);
+                    Add(type);
+                    AddContainers(env);
+                    return type;
+                }
             }
         }
 
@@ -470,8 +553,13 @@ namespace Eggnog
             if (TryGetType<UnstableFn<TResult>>(out var existing))
                 return existing;
 
-            var output = TypeOf<TResult>();
-            return RegisterFnType<UnstableFn<TResult>>([], output, static content => new UnstableFn<TResult>(content));
+            while (true)
+            {
+                var restores = RestoresNow();
+                var output = TypeOf<TResult>();
+                if (TryRegisterFnType<UnstableFn<TResult>>(restores, [], output, static content => new UnstableFn<TResult>(content), out var type))
+                    return type;
+            }
         }
 
         /// <summary>
@@ -498,9 +586,14 @@ namespace Eggnog
             if (TryGetType<UnstableFn<T1, TResult>>(out var existing))
                 return existing;
 
-            var input1 = TypeOf<T1>();
-            var output = TypeOf<TResult>();
-            return RegisterFnType<UnstableFn<T1, TResult>>([input1], output, static content => new UnstableFn<T1, TResult>(content));
+            while (true)
+            {
+                var restores = RestoresNow();
+                var input1 = TypeOf<T1>();
+                var output = TypeOf<TResult>();
+                if (TryRegisterFnType<UnstableFn<T1, TResult>>(restores, [input1], output, static content => new UnstableFn<T1, TResult>(content), out var type))
+                    return type;
+            }
         }
 
         /// <summary>
@@ -529,10 +622,15 @@ namespace Eggnog
             if (TryGetType<UnstableFn<T1, T2, TResult>>(out var existing))
                 return existing;
 
-            var input1 = TypeOf<T1>();
-            var input2 = TypeOf<T2>();
-            var output = TypeOf<TResult>();
-            return RegisterFnType<UnstableFn<T1, T2, TResult>>([input1, input2], output, static content => new UnstableFn<T1, T2, TResult>(content));
+            while (true)
+            {
+                var restores = RestoresNow();
+                var input1 = TypeOf<T1>();
+                var input2 = TypeOf<T2>();
+                var output = TypeOf<TResult>();
+                if (TryRegisterFnType<UnstableFn<T1, T2, TResult>>(restores, [input1, input2], output, static content => new UnstableFn<T1, T2, TResult>(content), out var type))
+                    return type;
+            }
         }
 
         /// <summary>
@@ -563,11 +661,16 @@ namespace Eggnog
             if (TryGetType<UnstableFn<T1, T2, T3, TResult>>(out var existing))
                 return existing;
 
-            var input1 = TypeOf<T1>();
-            var input2 = TypeOf<T2>();
-            var input3 = TypeOf<T3>();
-            var output = TypeOf<TResult>();
-            return RegisterFnType<UnstableFn<T1, T2, T3, TResult>>([input1, input2, input3], output, static content => new UnstableFn<T1, T2, T3, TResult>(content));
+            while (true)
+            {
+                var restores = RestoresNow();
+                var input1 = TypeOf<T1>();
+                var input2 = TypeOf<T2>();
+                var input3 = TypeOf<T3>();
+                var output = TypeOf<TResult>();
+                if (TryRegisterFnType<UnstableFn<T1, T2, T3, TResult>>(restores, [input1, input2, input3], output, static content => new UnstableFn<T1, T2, T3, TResult>(content), out var type))
+                    return type;
+            }
         }
 
         /// <summary>
@@ -600,38 +703,79 @@ namespace Eggnog
             if (TryGetType<UnstableFn<T1, T2, T3, T4, TResult>>(out var existing))
                 return existing;
 
-            var input1 = TypeOf<T1>();
-            var input2 = TypeOf<T2>();
-            var input3 = TypeOf<T3>();
-            var input4 = TypeOf<T4>();
-            var output = TypeOf<TResult>();
-            return RegisterFnType<UnstableFn<T1, T2, T3, T4, TResult>>([input1, input2, input3, input4], output, static content => new UnstableFn<T1, T2, T3, T4, TResult>(content));
+            while (true)
+            {
+                var restores = RestoresNow();
+                var input1 = TypeOf<T1>();
+                var input2 = TypeOf<T2>();
+                var input3 = TypeOf<T3>();
+                var input4 = TypeOf<T4>();
+                var output = TypeOf<TResult>();
+                if (TryRegisterFnType<UnstableFn<T1, T2, T3, T4, TResult>>(restores, [input1, input2, input3, input4], output, static content => new UnstableFn<T1, T2, T3, T4, TResult>(content), out var type))
+                    return type;
+            }
         }
 
         /// <summary>
-        /// Registers a function sort's column type (<see cref="FnColumnType{TFn}"/>) of its inputs and output.
+        /// Registers a function sort's column type (<see cref="FnColumnType{TFn}"/>) of its inputs and output, or gets
+        /// it when it is registered already; when it is not and a restore came between, it registers nothing and
+        /// returns <c>false</c>, so the caller looks its types up again. A restore came between when the engine has
+        /// run one since the caller read the count of restores (<see cref="RestoresNow"/>) before it looked up the
+        /// inputs and the output (<see cref="RestoredSince"/>): a pop of the root, which may have dropped one of them
+        /// or the environment, or a failed push's rollback.
         /// </summary>
-        ColumnType<TFn> RegisterFnType<TFn>(ColumnType[] inputs, ColumnType output, Func<FnValue, TFn> wrap)
+        /// <returns>Whether the type is registered, by this call or before; <c>false</c> when it is not and a restore
+        /// came between.</returns>
+        bool TryRegisterFnType<TFn>(long restores, ColumnType[] inputs, ColumnType output, Func<FnValue, TFn> wrap, [NotNullWhen(true)] out ColumnType<TFn>? type)
             where TFn : struct, IFnValue
         {
+            RegistrationHook?.Invoke(0);
+
             // Outside the store's lock, as RegisterPair registers its environment: a value's partially applied arguments
             // may be classes whatever the sort's inputs, so the environment holds ids, as egglog's function sorts' do,
             // whether the root is writable or frozen.
             var env = graph.ClassContainers<Relations.FunctionContainer>();
+            RegistrationHook?.Invoke(1);
             lock (sync)
             {
-                if (TryGetType<TFn>(out var existing))
-                    return existing;
+                if (TryGetType(out type))
+                    return true;
+
+                // A pop came between: an input, the output or the environment may be gone.
+                if (RestoredSince(restores))
+                    return false;
 
                 var name = $"UnstableFn<({string.Join(", ", Array.ConvertAll(inputs, input => input.Name))}), {output.Name}>";
                 CheckFree(typeof(TFn), name);
-                var type = new FnColumnType<TFn>(name, inputs, output, wrap, env, graph.Engine.Counters, FnTargets,
+                var made = new FnColumnType<TFn>(name, inputs, output, wrap, env, graph.Engine.Counters, FnTargets,
                     values.GetTypeId<Relations.StringCodec, string>());
-                Add(type);
+                Add(made);
                 AddContainers(env);
-                return type;
+                type = made;
+                return true;
             }
         }
+
+        /// <summary>
+        /// Gets the number of restores the engine has run (<see cref="Relations.Store.RestoreCount"/>), read under the
+        /// lock, which a pop of the root, and a failed push's rollback, holds from before the engine's restore, where
+        /// the count rises, until the store's types and the graph's containers are put back: a registration that reads
+        /// it before it looks up its element types and environment outside the lock sees, under the lock, whether a
+        /// restore came between (<see cref="RestoredSince"/>).
+        /// </summary>
+        long RestoresNow()
+        {
+            lock (sync)
+                return graph.Engine.Store.RestoreCount;
+        }
+
+        /// <summary>
+        /// Gets whether the engine has run a restore since a registration read the count (<see cref="RestoresNow"/>):
+        /// a pop of the root, which may have dropped the element types or the environment the registration looked up,
+        /// or left that environment holding no classes; or a failed push's rollback, which changes none of them. Called
+        /// under the lock.
+        /// </summary>
+        bool RestoredSince(long restores) => graph.Engine.Store.RestoreCount != restores;
 
         /// <summary>
         /// Counts a container environment in <see cref="InternedCount"/>, once. Called under the lock.
@@ -687,6 +831,14 @@ namespace Eggnog
         /// <param name="type">The column type, when the result is <c>true</c>.</param>
         /// <returns>Whether the type is known.</returns>
         internal bool TryGetType(Type clrType, [NotNullWhen(true)] out ColumnType? type) => Volatile.Read(ref byType).TryGetValue(clrType, out type);
+
+        /// <summary>
+        /// Gets whether the store holds a column type: whether it is the type the store has for its CLR type, which a
+        /// type a pop of the root has dropped is not. Takes no lock.
+        /// </summary>
+        /// <param name="type">The column type.</param>
+        /// <returns>Whether the store holds it.</returns>
+        internal bool Holds(ColumnType type) => TryGetType(type.ClrType, out var held) && ReferenceEquals(held, type);
 
         /// <summary>
         /// Gets whether a sort or value type holds a name.
@@ -884,15 +1036,20 @@ namespace Eggnog
         /// Puts back the store's types a push's frame captured (<see cref="CaptureTypes"/>), for its pop, so a type
         /// registered inside the level is unknown: the copies are installed as the live maps, the one by CLR type with
         /// a volatile write, since lookups read it without the lock, and never cleared and refilled, since
-        /// <see cref="TypeOf(Type)"/> throws on a miss; the environments with a volatile write. Called under the
-        /// store's lock.
+        /// <see cref="TypeOf(Type)"/> throws on a miss; the environments with a volatile write. Each function sort the
+        /// pop keeps then forgets the types the pop drops (<see cref="IFnColumnType.ForgetDroppedTypes"/>). Called
+        /// under the store's lock.
         /// </summary>
         /// <param name="frame">The frame being popped.</param>
         internal void RestoreTypes(RootFrame frame)
         {
+            RestoreTypesHook?.Invoke();
             Volatile.Write(ref byType, frame.TypesByClrType);
             byName = frame.TypesByName;
             Volatile.Write(ref containers, frame.Containers);
+            foreach (var type in byName.Values)
+                if (type is IFnColumnType fn)
+                    fn.ForgetDroppedTypes();
         }
 
         /// <summary>
