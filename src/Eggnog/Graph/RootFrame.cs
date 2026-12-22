@@ -17,10 +17,11 @@ namespace Eggnog
     /// <para>
     /// A push builds the frame under the root's guard, the graph's definition lock and the value store's lock
     /// (<see cref="ValueStore.DefinitionSync"/>), before it saves the root, and nothing writes it once it is linked.
-    /// The pop that drops it reads it under the same locks, once the engine's copy is restored. Each catalog captures
-    /// its part and puts it back through members beside its fields, named for the part: the live owners first
-    /// (<see cref="EGraph.CaptureLiveQueries"/>, <see cref="EGraph.CaptureLiveSchedulers"/>), which the push's drain
-    /// spares (<see cref="LiveOwners"/>), and the rest after the drain.
+    /// The pop that drops it reads it under the same locks: it collects the owners the frame lacks, then has the
+    /// engine restore its copy, then puts the catalogs back. Each catalog captures its part and puts it back through
+    /// members beside its fields, named for the part: the live owners first (<see cref="EGraph.CaptureLiveQueries"/>,
+    /// <see cref="EGraph.CaptureLiveSchedulers"/>), which the push's drain spares (<see cref="LiveOwners"/>), and the
+    /// rest after the drain.
     /// </para>
     /// <para>
     /// An array published copy-on-write is kept by reference, since nothing writes it once published; a map or a list

@@ -14,7 +14,8 @@ namespace Eggnog
         /// <typeparam name="TSort">The sort.</typeparam>
         /// <param name="term">The term.</param>
         /// <returns>The class, usable in this scope and its descendants; once this scope is disposed it refuses new calls
-        /// itself, and the class stays usable in its live descendants.</returns>
+        /// itself, and the class stays usable in its live descendants. Made at the root inside a push level, it stays
+        /// usable after the level's pop only as <see cref="ClassId"/> says.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
         /// <exception cref="ArgumentException">A subterm is a variable, or holds a class value this scope cannot use; nothing
         /// is written.</exception>
@@ -28,8 +29,8 @@ namespace Eggnog
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and the
         /// scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the epochs
         /// ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the scope's reads
-        /// throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws the same
-        /// way.</exception>
+        /// throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>) gives back
+        /// what its levels used, every later call that needs an id or an epoch throws the same way.</exception>
         public TSort Make<TSort>(ConstructorTerm<TSort> term) where TSort : struct, ISort<TSort>
         {
             ArgumentNullException.ThrowIfNull(term);
@@ -86,8 +87,8 @@ namespace Eggnog
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and the
         /// scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the epochs
         /// ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the scope's reads
-        /// throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws the same
-        /// way.</exception>
+        /// throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>) gives back
+        /// what its levels used, every later call that needs an id or an epoch throws the same way.</exception>
         public void Assume(params ReadOnlySpan<Fact> facts)
         {
             EnterWrite();
@@ -134,8 +135,8 @@ namespace Eggnog
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and the
         /// scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the epochs
         /// ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the scope's reads
-        /// throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws the same
-        /// way.</exception>
+        /// throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>) gives back
+        /// what its levels used, every later call that needs an id or an epoch throws the same way.</exception>
         public bool Union<TSort>(TSort a, TSort b) where TSort : struct, ISort<TSort>
         {
             EnterWrite();
@@ -188,8 +189,9 @@ namespace Eggnog
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and
         /// the scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the
         /// epochs ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the
-        /// scope's reads throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws
-        /// the same way.</exception>
+        /// scope's reads throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>)
+        /// gives back what its levels used, every later call that needs an id or an epoch throws the same
+        /// way.</exception>
         public void Subsume<TSort>(ConstructorTerm<TSort> term) where TSort : struct, ISort<TSort>
         {
             ArgumentNullException.ThrowIfNull(term);
@@ -237,8 +239,9 @@ namespace Eggnog
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and
         /// the scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the
         /// epochs ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the
-        /// scope's reads throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws
-        /// the same way.</exception>
+        /// scope's reads throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>)
+        /// gives back what its levels used, every later call that needs an id or an epoch throws the same
+        /// way.</exception>
         public void Subsume(params ReadOnlySpan<Fact> rows)
         {
             EnterWrite();
@@ -401,8 +404,9 @@ namespace Eggnog
         /// call of the batch or as it commits, and the scope is not faulted. When the ids ran out in a call, its fact
         /// writes nothing; when they or the epochs ran out before a flush's merge, the flush writes nothing, and the batch
         /// nothing more. When the epochs ran out in the rebuild after the merge, the flush stays written, and if that
-        /// rebuild left work undone the scope's reads throw the same way (<see cref="Check"/>). Every later call that needs
-        /// an id or an epoch throws the same way.</exception>
+        /// rebuild left work undone the scope's reads throw the same way (<see cref="Check"/>). Until a pop of the root
+        /// (<see cref="EGraph.Pop"/>) gives back what its levels used, every later call that needs an id or an epoch
+        /// throws the same way.</exception>
         public void Write(Action<ScopeWriter> write)
         {
             ArgumentNullException.ThrowIfNull(write);

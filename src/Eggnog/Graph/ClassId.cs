@@ -7,8 +7,14 @@ namespace Eggnog
     /// <summary>
     /// An e-class identifier, as a scope returned it. Only the library makes one: <c>default(ClassId)</c> names no
     /// class and every scope rejects it. A value is usable in the scope that returned it and that scope's descendants;
-    /// once that scope is disposed it refuses new calls itself, and the value stays usable in its live descendants.
-    /// Two values are equal when they belong to one graph and hold the same identifier; members of one class may
+    /// once that scope is disposed it refuses new calls itself, and the value stays usable in its live descendants. A
+    /// value the root returned inside a push level (<see cref="EGraph.Push"/>) stays usable after the level's pop
+    /// when its identifier was given out before the push of every popped level it was returned in: it then names its
+    /// identifier's class in the graph the pop restored, with the unions made inside the levels undone, so one
+    /// returned for a class merged inside a level names one side of the merge, as egglog's values do. A value whose
+    /// identifier was given out inside a popped level is refused, since the pop gives that identifier out again.
+    /// Two values are equal when they belong to one graph and hold the same identifier, as egglog's values are, so a
+    /// value refused after a pop equals one of another class that took its identifier; members of one class may
     /// differ, so compare classes with <see cref="Scope.AreEqual{TSort}(TSort, TSort)"/>. Renders as <c>#17</c>.
     /// </summary>
     public readonly struct ClassId : IEquatable<ClassId>

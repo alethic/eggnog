@@ -153,9 +153,10 @@ namespace Eggnog
         /// when they outnumber the rows still current and number more than 16, and always when its scope freezes.
         /// </remarks>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread; or the call
-        /// comes from a run observer ("Not allowed inside a run observer"), from inside another call of its thread
-        /// domain (a query callback, a write), or from a primitive, lattice, filter or cost function.</exception>
+        /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread; or it is the
+        /// root and holds push levels (<see cref="EGraph.Push"/>), which must be popped first; or the call comes from a
+        /// run observer ("Not allowed inside a run observer"), from inside another call of its thread domain (a query
+        /// callback, a write), or from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="RuleEvaluationException">Below the root, a merge failure that an earlier write or run left
         /// pending when the graph's epochs ran out in its rebuild (<see cref="IsFaulted"/>); the scope is then
         /// faulted.</exception>
@@ -180,6 +181,11 @@ namespace Eggnog
             {
                 if (IsFrozen)
                     return;
+
+                // A frozen scope's children read its rows and ids, which a pop would take back, so a root that holds
+                // push levels does not freeze. Push and pop hold the guard, so the link read here is exact.
+                if (IsRoot && Volatile.Read(ref pushed) is { } frame)
+                    throw new InvalidOperationException($"Scope '{Path}' holds {frame.Level.Depth} push level(s) (EGraph.Push); pop them before freezing it.");
 
                 // A child is brought up to date first, its staged writes flushed and its layer rebuilt; a failure the
                 // catch-up leaves recorded faults it. The root is left to the engine's freeze, which rebuilds it.
@@ -214,7 +220,9 @@ namespace Eggnog
         /// <summary>
         /// Defines a rule local to this scope: active in it and its descendants, scheduled with
         /// <paramref name="ruleset"/>. The engine rule is global; only the schedule's choice of rules makes it local.
-        /// Its class constants may come from this scope or its ancestors. It is freed when the scope is released.
+        /// Its class constants may come from this scope or its ancestors, and one the root returned inside a push level
+        /// that has been popped only as <see cref="ClassId"/> says. It is freed when the scope is released; one defined
+        /// at the root while it holds a push level goes at that level's pop (<see cref="EGraph.Pop"/>).
         /// </summary>
         /// <remarks>
         /// Its value constants are interned when it is defined, into the graph's pools, which every scope shares: they

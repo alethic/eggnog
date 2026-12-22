@@ -65,10 +65,12 @@ namespace Eggnog
 
         /// <summary>
         /// Forgets a disposed query's name, so that it may be defined again. Lock-free, so a disposal never waits.
-        /// Called under the query's lock with its disposal (<see cref="CompiledQuery.Dispose"/>), so whoever reads the
-        /// query under that lock sees its name forgotten whenever it sees it disposed. A query no call uses is
-        /// forgotten only once it is freed (asserted in DEBUG): its disposal queues the variants' entry first, so a
-        /// push that does not find the query by its name meets the entry (<see cref="CaptureLiveQueries"/>).
+        /// Called under the query's lock with its disposal (<see cref="CompiledQuery.Dispose"/>), or with the pop that
+        /// marks it popped (<see cref="CompiledQuery.MarkPopped"/>), so whoever reads the query under that lock sees
+        /// its name forgotten whenever it sees it disposed. By key and value, so it does nothing where another query
+        /// holds the name. A query no call uses is forgotten only once it is freed (asserted in DEBUG): its disposal
+        /// queues the variants' entry first, so a push that does not find the query by its name meets the entry
+        /// (<see cref="CaptureLiveQueries"/>).
         /// </summary>
         /// <param name="query">The disposed query.</param>
         internal void ForgetQuery(Query query)
@@ -121,7 +123,9 @@ namespace Eggnog
         /// which the call that queued it has not published yet, is queued again; a published one is marked done and its
         /// variants freed when its owner is freed now, and is dropped either way
         /// (<see cref="DeferredFree.FreeIfPublished"/>). No call uses the variants of a disposed query or a removed
-        /// scheduler, so freeing them while other threads run engine calls is safe.
+        /// scheduler, so freeing them while other threads run engine calls is safe. A pop of the root leaves the queue
+        /// as it is: the owners its frame holds are live again, so their entries free nothing, and the variants of an
+        /// owner defined inside the level are inert (<see cref="RuleVariants"/>).
         /// </summary>
         internal void FreeDeferred()
         {

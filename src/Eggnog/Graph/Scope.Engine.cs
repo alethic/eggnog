@@ -41,8 +41,9 @@ namespace Eggnog
         /// or run left unreported (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>): the
         /// step that ran out changes nothing, what the run's earlier iterations wrote stays, and the scope is not
-        /// faulted, but every later call that needs an id or an epoch throws the same way. A rule that makes a term
-        /// needs an id, and every iteration and rebuild pass needs epochs.</exception>
+        /// faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back what its levels used, every later
+        /// call that needs an id or an epoch throws the same way. A rule that makes a term needs an id, and every
+        /// iteration and rebuild pass needs epochs.</exception>
         public RunReport Run(Schedule schedule, RunOptions? options = null, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(schedule);
@@ -123,7 +124,8 @@ namespace Eggnog
 
         /// <summary>
         /// Creates an extractor over this scope as it is now. Reads, queries and writes that change nothing never
-        /// invalidate it; a write that changes the scope, or a run, may.
+        /// invalidate it; a write that changes the scope, or a run, may, and a pop of the root
+        /// (<see cref="EGraph.Pop"/>) does.
         /// </summary>
         /// <param name="costs">The cost model; <c>null</c> for <see cref="CostModel.Default"/>.</param>
         /// <returns>The extractor.</returns>

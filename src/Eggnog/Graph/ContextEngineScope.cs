@@ -20,9 +20,9 @@ namespace Eggnog
     /// <c>FlushUpdates</c> canonicalizes the id cells of every staged row at every level.
     /// </para>
     /// <para>
-    /// Engine calls that may run user delegates (runs, queries, flushes) are counted on the graph, so that a query
-    /// disposed meanwhile on another thread hands its variants to the graph instead of freeing them under a running
-    /// call. The adapter holds no state of its own beyond the context, and allocates nothing per row.
+    /// Engine calls that may run user delegates (runs, queries, flushes, a push's catch-up) are counted on the graph,
+    /// so that a query disposed meanwhile on another thread hands its variants to the graph instead of freeing them
+    /// under a running call. The adapter holds no state of its own beyond the context, and allocates nothing per row.
     /// </para>
     /// </remarks>
     internal sealed class ContextEngineScope : EngineScope
@@ -66,8 +66,38 @@ namespace Eggnog
         /// <inheritdoc />
         public override bool IsFaulted => Context.IsFaulted;
 
+        /// <summary>
+        /// Gets whether the context may be read: nothing staged in it and nothing left to rebuild
+        /// (<see cref="Relations.EGraphContext.IsClean"/>). At the root after <see cref="CatchUpForSave"/>,
+        /// <c>false</c> means that a merge function staged a write, which the engine's save refuses.
+        /// </summary>
+        public bool IsClean => Context.IsClean;
+
         /// <inheritdoc />
         public override void EnsureClean() => Context.EnsureClean();
+
+        /// <summary>
+        /// Brings the writable root up to date for a save, as the engine's save does before its copy
+        /// (<see cref="Relations.EGraphContext.CatchUpForSave"/>): the writes staged at the root are merged and the
+        /// root rebuilt, and a failure a merge recorded is left for the caller to take
+        /// (<see cref="TryTakeRecordedFailure"/>). Counted as an engine call, as <see cref="Flush"/> is, since its
+        /// merges run user delegates. The root's push calls it holding the root's guard alone, before it takes the
+        /// graph's locks, so the save that follows finds nothing to merge.
+        /// </summary>
+        /// <exception cref="OverflowException">The clock or the ids ran out; nothing is saved, and the root is as a
+        /// failed flush or rebuild leaves it.</exception>
+        public void CatchUpForSave()
+        {
+            graph.EnterEngineCall();
+            try
+            {
+                Context.CatchUpForSave();
+            }
+            finally
+            {
+                graph.ExitEngineCall();
+            }
+        }
 
         /// <inheritdoc />
         public override bool TryTakeRecordedFailure(out string message)

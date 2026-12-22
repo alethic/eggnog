@@ -10,9 +10,10 @@ namespace Eggnog
     /// roots. Reads, queries and
     /// writes that change nothing never invalidate it; a write that changes the scope, or a run in it, may, and it then
     /// throws <see cref="InvalidOperationException"/>; so does a constructor defined after the
-    /// extractor once it has rows that extraction may use. Staleness ignores the clock. Ties are broken as egglog's
-    /// extractor breaks them, by the order in which its passes meet the rows, so a serial graph extracts
-    /// deterministically. Terms of any depth extract: nothing recurses once per level.
+    /// extractor once it has rows that extraction may use. A pop of the root (<see cref="EGraph.Pop"/>) makes every
+    /// extractor made before it stale, as does a push that fails once it has saved a level. Staleness ignores the
+    /// clock. Ties are broken as egglog's extractor breaks them, by the order in which its passes meet the rows, so a
+    /// serial graph extracts deterministically. Terms of any depth extract: nothing recurses once per level.
     /// </summary>
     /// <remarks>
     /// On a writable scope, a call takes the scope's thread domain: from another thread while the scope is in use it

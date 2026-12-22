@@ -44,16 +44,19 @@ namespace Eggnog
         public IReadOnlyList<Term> Variables { get; }
 
         /// <summary>
-        /// Gets whether <see cref="Dispose"/> has been called, or the query was defined inside a push level that has
-        /// been popped.
+        /// Gets whether the query is disposed: <see cref="Dispose"/> has been called and no pop has brought the query
+        /// back since, or the query was defined inside a push level that has been popped. A pop brings back a query
+        /// that was live when its level was pushed (<see cref="EGraph.Pop"/>).
         /// </summary>
         public bool IsDisposed => Compiled.IsDisposed;
 
         /// <summary>
         /// Disposes the query: never throws. Later use throws <see cref="ObjectDisposedException"/>; the query's
-        /// engine rule and call sites are freed once no call is using it, and its name may be defined again. A second
-        /// call does nothing, and so does a call on a query defined inside a push level that has been popped, whose
-        /// engine rule went with the level and whose use throws <see cref="ArgumentException"/>.
+        /// engine rule and call sites are freed once no call is using it, and its name may be defined again. A query
+        /// that was live when a push level was opened and is disposed while the level is open comes back at the level's
+        /// pop (<see cref="EGraph.Pop"/>), with its engine rule and its name, as egglog's pop puts back the e-graph its
+        /// push saved. A second call does nothing, and so does a call on a query defined inside a push level that has
+        /// been popped, whose engine rule went with the level and whose use throws <see cref="ArgumentException"/>.
         /// </summary>
         public void Dispose()
         {

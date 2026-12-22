@@ -1,0 +1,109 @@
+using System;
+
+namespace Eggnog
+{
+
+    public sealed partial class EGraph
+    {
+
+        /// <summary>
+        /// Opens <paramref name="count"/> push levels on the writable root, each a copy of the whole graph: egglog's
+        /// <c>(push n)</c> (src/lib.rs:704-709, 1652-1655). A level holds the root's rows, unions, ids and clock, and
+        /// the graph's definitions as the push found them: its tables, its rulesets and their rules, the root's local
+        /// rules, its queries, its schedulers with the root's states of them, its sorts and value and container types,
+        /// and its containers. <see cref="Pop"/> closes the innermost level and puts back what it holds. A count of 0
+        /// does nothing.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The push first brings the root up to date, as a write's flush does: writes left staged at the root are
+        /// merged and the root is rebuilt, so a level never holds a write that is not merged; with nothing pending this
+        /// takes no epoch. A merge that fails there fails the push with <see cref="RuleEvaluationException"/>, as it
+        /// fails a write: no level opens, what the merges wrote stands, and the root stays usable. A merge failure
+        /// recorded earlier and not yet reported is reported so too.
+        /// </para>
+        /// <para>
+        /// Each level then costs a copy of the graph, in time and memory in proportion to the root's rows and the
+        /// graph's definitions. While the push copies the graph, a ruleset, global rule, query, sort or value type
+        /// defined on another thread, a scheduler added or removed there, and a container type of a kind whose
+        /// environment is registered wait for the copies. A rule local to the root throws
+        /// <see cref="InvalidOperationException"/> for as long as the push runs, as any call of the root does while
+        /// another thread uses it. A table definition, the first container type of a kind and the first of a kind that
+        /// holds classes throw so when they come before the copies, while the push brings the root up to date; one that
+        /// comes during the copies waits for them, then throws if the push still holds the root, and otherwise belongs
+        /// to the new level. What is defined, registered or made while a level is open belongs to the level and goes at
+        /// its pop.
+        /// </para>
+        /// <para>
+        /// The push is all or none: a failure at any level closes the levels the call opened, and the root holds the
+        /// levels it held before; only a failure while it closes them, which faults the root, leaves some open. A push
+        /// that fails once it has saved a level leaves every extractor made before it stale, as a pop does. Only the
+        /// writable root pushes: a frozen root never does, and a root that holds a level cannot be frozen
+        /// (<see cref="Scope.Freeze"/>).
+        /// </para>
+        /// </remarks>
+        /// <param name="count">The number of levels to open; at least 0.</param>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
+        /// <exception cref="InvalidOperationException">The root is frozen, faulted or in use on another thread; or the
+        /// call comes from a run observer ("Not allowed inside a run observer"), from inside another call of the root's
+        /// thread domain (a query callback, a write), from a user delegate the engine invokes (a primitive, lattice,
+        /// merge function, rule callback, filter, cost function or scheduler), or from a user delegate that a
+        /// definition runs, such as a constant's <c>Equals</c> or <c>GetHashCode</c>; or a merge function staged a
+        /// write at the root while the push brought it up to date; or a failed push could not close the levels it
+        /// opened, which faults the root. With a count of 0, only a call from one of the user delegates the engine
+        /// invokes throws.</exception>
+        /// <exception cref="RuleEvaluationException">A merge failed while the push brought the root up to date: no
+        /// level opens, what the merges wrote stands, and the root stays usable.</exception>
+        /// <exception cref="OverflowException">The graph ran out of ids or epochs while the push brought the root up to
+        /// date (<see cref="Usage"/>): no level opens, and the root is not faulted.</exception>
+        public void Push(int count = 1) => Root.PushLevels(count);
+
+        /// <summary>
+        /// Closes <paramref name="count"/> push levels, the innermost first, and puts the graph back as the push of
+        /// each saved it: egglog's <c>(pop n)</c> (src/lib.rs:715-728, 1656-1667). The root's rows, unions, ids and
+        /// clock go back, so the ids and epochs used inside a level are given out again. The tables, rulesets, rules,
+        /// queries, schedulers, sorts and value and container types defined inside a level go, with the containers made
+        /// there, and their names may be used again; a query disposed or a scheduler removed inside it comes back; and
+        /// the root's scheduler states and the numbers that name schedulers are as its push left them. A count of 0
+        /// does nothing.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// What a level does not hold stays: a value other than a container interned inside it in a type registered
+        /// before its push (<see cref="ValueStore.InternedCount"/>), and a merge failure recorded and not yet reported.
+        /// <see cref="Scope.Version"/> never goes back: it moves once when the level changed the root. A pop runs no
+        /// merge and takes no epoch, so a root whose ids or epochs ran out inside a level still pops, which gives them
+        /// back; writes left staged at the root are dropped, as egglog's pop drops the e-graph it replaces.
+        /// </para>
+        /// <para>
+        /// A table, ruleset, query, scheduler or column type defined inside a popped level is refused wherever it is
+        /// used after the pop, as egglog's pop unbinds its name: such a query reports <see cref="Query.IsDisposed"/>
+        /// and such a scheduler <see cref="RuleScheduler.IsRemoved"/>. A class value the root returned inside a level
+        /// stays usable after its pop only as <see cref="ClassId"/> says. Every extractor made before a pop is stale
+        /// after it. A run after a pop may meet its matches in another order than the same run with no push, and so
+        /// number new classes differently, as egglog's may.
+        /// </para>
+        /// <para>
+        /// Other threads see a pop as they see a push, with the pop's restore in place of the push's copies: what waits
+        /// for the copies waits for the restore, a rule local to the root throws for as long as the pop runs, and a
+        /// table definition, the first container type of a kind or the first of a kind that holds classes that comes
+        /// during the restore waits for it, then throws if the pop still holds the root, and otherwise lands in the
+        /// restored graph. A pop gives back the container environments registered inside its level, so the next
+        /// container type of such a kind registers its environment again. If putting the graph back fails midway, which
+        /// only running out of memory can cause, the root is faulted.
+        /// </para>
+        /// </remarks>
+        /// <param name="count">The number of levels to close; at least 0.</param>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
+        /// <exception cref="InvalidOperationException">The root holds fewer than <paramref name="count"/> levels
+        /// ("Tried to pop too much", egglog's message; a frozen root holds none): the levels it held are closed, as
+        /// egglog's pop closes them; or the root is faulted or in use on another thread; or the call comes from a run
+        /// observer, from inside another call of the root's thread domain, from a user delegate the engine invokes (a
+        /// primitive, lattice, merge function, rule callback, filter, cost function or scheduler), or from a user
+        /// delegate that a definition runs. With a count of 0, only a call from one of the user delegates the engine
+        /// invokes throws.</exception>
+        public void Pop(int count = 1) => Root.PopLevels(count);
+
+    }
+
+}

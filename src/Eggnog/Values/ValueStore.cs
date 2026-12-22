@@ -18,16 +18,22 @@ namespace Eggnog
     /// <c>Set&lt;string&gt;</c> "Set&lt;String&gt;", <c>Set&lt;long&gt;</c> "Set&lt;i64&gt;" and <c>Set&lt;int&gt;</c>
     /// "Set&lt;i32&gt;". Sorts join through
     /// <see cref="EGraph.DefineSort{TSort}(string)"/>, user types and containers (sets, pairs, vectors, maps, multisets) through
-    /// the <c>Register*</c> methods. Thread-safe; the first container type of each kind registered is an engine
-    /// definition, which while the root is writable enters its domain.
+    /// the <c>Register*</c> methods. Thread-safe. The first container type of each kind registered, and the first of
+    /// each kind that holds classes, is an engine definition, which while the root is writable enters its domain: it
+    /// throws <see cref="InvalidOperationException"/> if another thread is using the root then, for instance to push or
+    /// pop it (<see cref="EGraph.Push"/>, <see cref="EGraph.Pop"/>). Every registration waits while a push or pop
+    /// copies or restores the graph, and a type registered while the root holds a push level goes at its pop.
     /// </summary>
     /// <remarks>
-    /// Names are unique across sorts and value types. Interning pools are permanent and shared by every scope of the
-    /// graph: a value encodes to the same cell whichever scope interns it, and a value a child scope interned stays
-    /// after the child is disposed. A container of classes a child scope makes is the exception: the child keeps it
-    /// in its own containers, under a cell of its own, and it goes with the child, as egglog's push keeps it in its
-    /// copy (decisions row 9). <see cref="InternedCount"/> reports the pools' growth, and <see cref="EGraph.Usage"/>
-    /// reports it beside the graph's ids and epochs, so a long-lived host can recycle a graph.
+    /// Names are unique across sorts and value types. Interning pools are shared by every scope of the graph, and only
+    /// a pop of the root shrinks them: a value encodes to the same cell whichever scope interns it, and a value a child
+    /// scope interned stays after the child is disposed. A container of classes a child scope makes is the exception:
+    /// the child keeps it in its own containers, under a cell of its own, and it goes with the child, as egglog's push
+    /// keeps it in its copy (decisions row 9). A pop of the root (<see cref="EGraph.Pop"/>) drops the containers made
+    /// inside its levels and the types registered there with their values, as egglog's pop puts back its database,
+    /// while a value interned there in a type registered before the push stays, as egglog's copies share their intern
+    /// tables. <see cref="InternedCount"/> reports the pools' growth, and <see cref="EGraph.Usage"/> reports it beside
+    /// the graph's ids and epochs, so a long-lived host can recycle a graph.
     /// </remarks>
     public sealed class ValueStore
     {
@@ -89,7 +95,9 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets the number of values interned in every pool of the graph; pools never shrink.
+        /// Gets the number of values interned in every pool of the graph; pools shrink only at a pop of the root
+        /// (<see cref="EGraph.Pop"/>), after which the count is what it was at the push, plus the values other than
+        /// containers interned inside the level in types registered before the push.
         /// </summary>
         /// <remarks>
         /// Every scope interns into these pools, and what a scope interned outlives it. A write interns each new

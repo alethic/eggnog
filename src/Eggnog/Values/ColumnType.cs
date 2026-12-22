@@ -103,7 +103,7 @@ namespace Eggnog
 
         /// <summary>
         /// Gets the cell of a value that is inline or interned already, without interning: a read never grows the
-        /// graph's interning pools, which are permanent. A container of classes is looked up in
+        /// graph's interning pools, which only a pop of the root shrinks. A container of classes is looked up in
         /// <paramref name="view"/>, the containers of the scope read.
         /// </summary>
         /// <param name="value">The value, of <see cref="ClrType"/>.</param>

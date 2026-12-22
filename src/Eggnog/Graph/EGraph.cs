@@ -15,13 +15,28 @@ namespace Eggnog
     /// Threads: rule, ruleset and query definitions may be made from any thread at any time and take part from the next
     /// iteration of every run, in the iterations where they may run. A table definition may be made from any thread
     /// once the root is frozen; while it is not, it throws <see cref="InvalidOperationException"/> if another thread is
-    /// using the root at that moment. Sorts and value types may be registered from any thread. User delegates the
-    /// engine invokes (primitives, lattices, filters, cost functions) must not call into a graph.
+    /// using the root at that moment. Sorts and value types may be registered from any thread. While a push or pop of
+    /// the root (<see cref="Push"/>, <see cref="Pop"/>) copies or restores the graph, the rulesets, global rules,
+    /// queries, sorts, value types and container types of a kind whose environment is registered that other threads
+    /// define, and the schedulers they add or remove, wait for it. A rule local to the root throws while a push or pop
+    /// runs, as while a run uses the root; a table definition, the first container type of a kind or the first of a
+    /// kind that holds classes throws so when it comes before the copy, while a push brings the root up to date, and
+    /// one that comes during the copy or restore waits for it, then throws if the push or pop still holds the root, and
+    /// otherwise proceeds. User delegates the engine invokes (primitives, lattices, filters, cost functions) must not
+    /// call into a graph.
     /// </para>
     /// <para>
     /// Every scope is a context of one e-graph, the <see cref="Root"/> included, and a child costs in proportion to
     /// what it touches. A graph defined with nothing written at its root serves an empty frozen root, a frozen
     /// scope per schema (children of the root), and a transient child per query beneath it.
+    /// </para>
+    /// <para>
+    /// Push and pop: <see cref="Push"/> and <see cref="Pop"/> are egglog's, at the writable root. The tables, rulesets,
+    /// rules, queries, schedulers, sorts and value and container types defined while the root holds a push level belong
+    /// to that level and go at its pop, so their names may be used again; a query disposed or a scheduler removed while
+    /// the level is open comes back at its pop; and the ids, epochs and scheduler numbers given out while it is open
+    /// are given out again after it. A definition or registration that waits for a push or pop on another thread
+    /// belongs to the level open when it lands.
     /// </para>
     /// </remarks>
     public sealed partial class EGraph
@@ -109,10 +124,11 @@ namespace Eggnog
 
         /// <summary>
         /// Gets how far the graph has used its interned values, ids and epochs, none of which a disposed scope gives
-        /// back: a snapshot, from any thread, at the cost of two counter reads and a sum over the intern pools. A host
-        /// that keeps a graph for a long time watches <see cref="GraphUsage.FractionUsed"/> and retires the graph before
-        /// it reaches 1, when the next write, run or child that needs an id or an epoch throws
-        /// <see cref="OverflowException"/>.
+        /// back, while a pop of the root (<see cref="Pop"/>) gives back the ids and epochs used inside its levels, the
+        /// containers made there and the types registered there with their values: a snapshot, from any thread, at the
+        /// cost of two counter reads and a sum over the intern pools. A host that keeps a graph for a long time watches
+        /// <see cref="GraphUsage.FractionUsed"/> and retires the graph before it reaches 1, when the next write, run or
+        /// child that needs an id or an epoch throws <see cref="OverflowException"/>.
         /// </summary>
         public GraphUsage Usage
         {
@@ -131,11 +147,15 @@ namespace Eggnog
         /// <summary>
         /// Gets the lock of definitions: table, sort, ruleset, query and rule definitions and container type registrations
         /// take it; so do the schedulers' additions and removals, the building of a rule's scheduled form at its first
-        /// step and its freeing when the scope of a local rule is released; and so does a scope's freeze around the
-        /// engine freeze, which lists the schedulers' rules it plans under it. A disposed query's inline free takes it
-        /// only when it is free at once, and otherwise leaves the free to the graph's next drain
-        /// (<see cref="CompiledQuery"/>), so a disposal never waits for it. Nothing blocks while holding it except
-        /// engine definitions and a freeze's engine work; guards never block.
+        /// step and its freeing when the scope of a local rule is released; so does a scope's freeze around the engine
+        /// freeze, which lists the schedulers' rules it plans under it; and so do the root's push and pop, with the
+        /// value store's lock inside it (<see cref="ValueStore.DefinitionSync"/>), from a push's first capture to its
+        /// last save and around a pop's restores, so no definition or registration lands in the middle of a copy or a
+        /// restore. A push takes it only once it has brought the root up to date, so the merge functions its catch-up
+        /// runs hold no lock of the graph's. A disposed query's inline free takes it only when it is free at once, and
+        /// otherwise leaves the free to the graph's next drain (<see cref="CompiledQuery"/>), so a disposal never waits
+        /// for it. Nothing blocks while holding it except engine definitions, a freeze's engine work, and a push's
+        /// copies and a pop's restores; guards never block.
         /// </summary>
         internal object DefinitionLock { get; } = new();
 

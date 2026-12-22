@@ -328,7 +328,8 @@ namespace Eggnog
         /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
-        /// not faulted, but every later query throws the same way.</exception>
+        /// not faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back the epochs its levels used,
+        /// every later query throws the same way.</exception>
         public bool Any(Query query)
         {
             using var matches = RunQuery(query, true);
@@ -350,7 +351,8 @@ namespace Eggnog
         /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
-        /// not faulted, but every later query throws the same way.</exception>
+        /// not faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back the epochs its levels used,
+        /// every later query throws the same way.</exception>
         public long Count(Query query)
         {
             using var matches = RunQuery(query, false);
@@ -376,7 +378,8 @@ namespace Eggnog
         /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
-        /// not faulted, but every later query throws the same way.</exception>
+        /// not faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back the epochs its levels used,
+        /// every later query throws the same way.</exception>
         public void ForEachMatch(Query query, QueryCallback callback)
         {
             ArgumentNullException.ThrowIfNull(query);

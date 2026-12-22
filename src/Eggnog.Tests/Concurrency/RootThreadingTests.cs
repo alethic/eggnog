@@ -13,9 +13,10 @@ namespace Eggnog.Tests.Concurrency
     /// <summary>
     /// Threads at the root: the root is one thread domain, so a call from a second thread while another holds it fails
     /// fast; a rule defined from another thread during a run joins the run's next iteration, while a table definition
-    /// and a container type's registration throw as long as another thread uses the unfrozen root; and user delegates
-    /// the engine invokes (primitives, lattice merges, filters and cost functions, on the calling thread or on pool
-    /// threads) may not call into a graph.
+    /// and a container type's registration throw as long as another thread uses the unfrozen root; user delegates the
+    /// engine invokes (primitives, lattice merges, filters and cost functions, on the calling thread or on pool
+    /// threads) may not call into a graph; and a push brings the root up to date before it takes the graph's locks, so
+    /// a merge function its catch-up runs holds none of them.
     /// </summary>
     [Collection(Relations.Tests.ThreadPoolProbeCollection.Name)]
     public sealed class RootThreadingTests
@@ -337,6 +338,62 @@ namespace Eggnog.Tests.Concurrency
             Assert.NotEmpty(refusals);
             Assert.All(onPool, Assert.True);
             Assert.All(refusals, e => Assert.Equal("Not allowed from a primitive, lattice, filter, cost function or scheduler", Assert.IsType<InvalidOperationException>(e).Message));
+        }
+
+        /// <summary>
+        /// A push merges the writes left staged at the root before it takes the graph's definition lock and the value
+        /// store's lock, so a merge function that its catch-up runs holds neither: a thread the merge starts and waits
+        /// for defines a ruleset and registers a value type, and finishes. Both land before the level's capture, so its
+        /// pop keeps them, as it keeps the merged value. A row staged on the root's engine and not flushed, whose key
+        /// has another output, makes the catch-up run the merge.
+        /// </summary>
+        [Fact]
+        public void APushsMergeFunctionDoesNotHoldTheLibraryLocks()
+        {
+            var t = new NodeTheory();
+            var merges = 0;
+            var joined = false;
+            Exception? helperFailure = null;
+            var acc = t.Graph.DefineFunction<long, long>("acc", FunctionMerge.Of<long>("sum", (a, b) =>
+            {
+                if (Interlocked.Increment(ref merges) == 1)
+                {
+                    var helper = new Thread(() =>
+                    {
+                        try
+                        {
+                            t.Graph.DefineRuleset("from a merge");
+                            t.Graph.Values.Register<Opaque>("Opaque");
+                        }
+                        catch (Exception e)
+                        {
+                            helperFailure = e;
+                        }
+                    });
+                    helper.Start();
+                    joined = helper.Join(TimeSpan.FromSeconds(30));
+                }
+
+                return a + b;
+            }));
+            t.Root.Assume(acc.Of(1L).Is(10L));
+            StagedRow.Stage(t.Root, acc, 1L, 20L);
+
+            t.Graph.Push();
+
+            Assert.Equal(1, Volatile.Read(ref merges));
+            Assert.True(joined, "the merge's thread did not finish: the push held a lock it waited for");
+            Assert.Null(helperFailure);
+            Assert.Contains(t.Graph.Rulesets, ruleset => ruleset.Name == "from a merge");
+            Assert.True(t.Graph.Values.TryGetType<Opaque>(out _));
+            Assert.Equal(30L, t.Root.Get(acc.Of(1L)));
+
+            t.Graph.Pop();
+
+            Assert.Contains(t.Graph.Rulesets, ruleset => ruleset.Name == "from a merge");
+            Assert.True(t.Graph.Values.TryGetType<Opaque>(out _));
+            Assert.Equal(30L, t.Root.Get(acc.Of(1L)));
+            Assert.Equal(1, Volatile.Read(ref merges));
         }
 
     }

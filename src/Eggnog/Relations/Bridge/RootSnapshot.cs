@@ -75,6 +75,12 @@ namespace Eggnog.Relations
         internal StoreSnapshot Storage { get; }
 
         /// <summary>
+        /// Gets the store's id counter as the copy holds it: every id given out before the save is below it, and the
+        /// restore gives out the others again. One counter read.
+        /// </summary>
+        internal long IdCounter => Storage.Copy.Counters.Read(Storage.Owner.IdCounter);
+
+        /// <summary>
         /// Gets the functions at the save, by id: the array the e-graph then published, which is never written.
         /// </summary>
         internal FunctionInfo[] Functions { get; }

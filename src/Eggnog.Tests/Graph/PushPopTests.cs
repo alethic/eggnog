@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 
 using Eggnog.Tests.Support;
 
@@ -8,18 +12,27 @@ namespace Eggnog.Tests.Graph
 {
 
     /// <summary>
-    /// Push levels of the root. A table, column type, ruleset, scheduler or query defined inside a push level is
-    /// refused wherever it is used once the level is popped, with a message that names it and the popped level; a
-    /// popped scheduler reports <see cref="RuleScheduler.IsRemoved"/> and a popped query
-    /// <see cref="Query.IsDisposed"/>.
+    /// Push levels of the root (<see cref="EGraph.Push"/>, <see cref="EGraph.Pop"/>). Push and Pop open and close the
+    /// levels they are asked for, all or none for a push, and a pop puts back what its push saved; both are refused
+    /// from a user delegate the engine or a definition runs, from a run observer, from inside another call of the
+    /// root, and on a frozen or faulted root, and a root that holds a level does not freeze. A table, column type,
+    /// ruleset, scheduler or query defined inside a push level is refused wherever it is used once the level is popped,
+    /// with a message that names it and the popped level; a popped scheduler reports
+    /// <see cref="RuleScheduler.IsRemoved"/> and a popped query <see cref="Query.IsDisposed"/>.
     /// </summary>
     /// <remarks>
-    /// The levels here are opened and closed by hand, by the link a handle records its level from
-    /// (<see cref="Scope.SetPushedFrame"/>), and marked popped by hand, with nothing of the graph saved or restored, so
-    /// the handles defined inside stay in the graph.
+    /// The tests of popped handles open and close their levels by hand, by the link a handle records its level from
+    /// (<see cref="Scope.SetPushedFrame"/>), and mark them popped by hand, with nothing of the graph saved or restored,
+    /// so the handles defined inside stay in the graph. The others call Push and Pop.
     /// </remarks>
     public sealed class PushPopTests
     {
+
+        const string Marked = "Not allowed from a primitive, lattice, filter, cost function or scheduler";
+
+        const string FromADefinition = "Not allowed from a user delegate that a definition runs, such as a constant's Equals or GetHashCode";
+
+        const string TooMuch = "Tried to pop too much";
 
         static readonly Type[] Long = [typeof(long)];
 
@@ -311,6 +324,499 @@ namespace Eggnog.Tests.Graph
             run.Finish();
             Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => run.Graph.Root.Any(seeds)).Message);
         }
+
+        /// <summary>
+        /// A push opens its count of levels, nested in those open, and a pop closes its count, the innermost first; a
+        /// count of 0 does nothing. A pop of more levels than are open closes those it finds, then throws egglog's
+        /// "Tried to pop too much", as egglog's pop loop does. A negative count is refused.
+        /// </summary>
+        [Fact]
+        public void PushAndPopOpenAndCloseTheirCountOfLevels()
+        {
+            var t = new NodeTheory();
+            t.Root.Assume(t.Num.Of(1L));
+
+            t.Graph.Push(0);
+            Assert.Equal(0, Depth(t));
+            Assert.Same(t.Graph.RootOrigin, t.Root.Origin);
+            t.Graph.Push();
+            Assert.Equal(1, Depth(t));
+            t.Graph.Push(2);
+            Assert.Equal(3, Depth(t));
+            Assert.Equal(3, t.Graph.Engine.Store.OpenLevels);
+            Assert.True(t.Root.Origin.IsPush);
+            Assert.Equal(3, t.Root.Origin.Depth);
+            t.Graph.Pop(0);
+            Assert.Equal(3, Depth(t));
+            t.Graph.Pop();
+            Assert.Equal(2, Depth(t));
+            Assert.Equal(2, t.Root.Origin.Depth);
+
+            Assert.Equal(TooMuch, Assert.Throws<InvalidOperationException>(() => t.Graph.Pop(3)).Message);
+            Assert.Equal(0, Depth(t));
+            Assert.Equal(0, t.Graph.Engine.Store.OpenLevels);
+            Assert.Same(t.Graph.RootOrigin, t.Root.Origin);
+            Assert.Equal(TooMuch, Assert.Throws<InvalidOperationException>(() => t.Graph.Pop()).Message);
+            Assert.False(t.Root.IsFaulted);
+
+            Assert.Equal("count", Assert.Throws<ArgumentOutOfRangeException>(() => t.Graph.Push(-1)).ParamName);
+            Assert.Equal("count", Assert.Throws<ArgumentOutOfRangeException>(() => t.Graph.Pop(-1)).ParamName);
+            Assert.Equal(0, Depth(t));
+            Assert.True(t.Root.Check(t.Num.Of(1L)));
+        }
+
+        /// <summary>
+        /// A pop puts back the rows, unions and definitions its push saved, level by level: what a level wrote or
+        /// defined goes at its pop, and what an outer level holds stays until that level's pop.
+        /// </summary>
+        [Fact]
+        public void APopPutsBackWhatItsPushSaved()
+        {
+            var t = new NodeTheory();
+            t.Root.Assume(t.Num.Of(1L));
+            var a = t.Root.Make(t.A.Of());
+            var b = t.Root.Make(t.B.Of());
+            var tables = t.Graph.Tables.ToArray();
+            var rulesets = t.Graph.Rulesets.ToArray();
+
+            t.Graph.Push();
+            t.Root.Assume(t.Num.Of(2L));
+            Assert.True(t.Root.Union(a, b));
+            var inside = t.Graph.DefineRelation<long>("inside");
+            var insideRules = t.Graph.DefineRuleset("inside rules");
+            var local = t.Root.DefineRule(t.Rules, "local", Echo(t));
+            var query = t.Graph.DefineQuery("inside query", q => q.When(inside.Of(q.Var<long>("x"))));
+            var scheduler = t.Graph.AddScheduler(new BackOffScheduler());
+            t.Graph.Values.Register<Opaque>("Opaque");
+            t.Graph.Push();
+            t.Root.Assume(t.Num.Of(3L), inside.Of(3L));
+            Assert.True(t.Root.Check(t.Num.Of(1L), t.Num.Of(2L), t.Num.Of(3L)));
+            Assert.Equal(1, t.Root.Count(query));
+
+            t.Graph.Pop();
+            Assert.False(t.Root.Check(t.Num.Of(3L)));
+            Assert.True(t.Root.Check(t.Num.Of(1L), t.Num.Of(2L)));
+            Assert.Equal(0, t.Root.CountRows(inside));
+            Assert.Equal(0, t.Root.Count(query));
+            Assert.True(t.Root.AreEqual(a, b));
+            Assert.Same(local, Assert.Single(t.Root.LocalRules));
+            Assert.False(scheduler.IsRemoved);
+
+            t.Graph.Pop();
+            Assert.True(t.Root.Check(t.Num.Of(1L)));
+            Assert.False(t.Root.Check(t.Num.Of(2L)));
+            Assert.False(t.Root.AreEqual(a, b));
+            Assert.Equal(tables, t.Graph.Tables);
+            Assert.Equal(rulesets, t.Graph.Rulesets);
+            Assert.Empty(t.Root.LocalRules);
+            Assert.True(query.IsDisposed);
+            Assert.True(scheduler.IsRemoved);
+            Assert.False(t.Graph.Values.TryGetType<Opaque>(out _));
+            Assert.Equal(Refused(Table("inside"), "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(inside)).Message);
+            var popped = "Ruleset 'inside rules' was defined inside a push level that has been popped.";
+            Assert.Equal(Refused(popped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(insideRules)).Message);
+
+            // The names are free again.
+            var again = t.Graph.DefineRelation<long>("inside");
+            t.Graph.DefineRuleset("inside rules");
+            t.Graph.DefineQuery("inside query", q => q.When(again.Of(q.Var<long>("x"))));
+            t.Graph.Values.Register<Opaque>("Opaque");
+            t.Root.Assume(again.Of(4L));
+            Assert.Equal(1, t.Root.CountRows(again));
+        }
+
+        /// <summary>
+        /// A primitive may not push or pop, whatever the count: the refusal of a user delegate the engine invokes
+        /// comes before a count of 0 returns.
+        /// </summary>
+        [Fact]
+        public void PushAndPopFromAPrimitiveAreRefused()
+        {
+            var t = new NodeTheory();
+            var refusals = new ConcurrentBag<Exception?>();
+            t.Rules.DefineRule("compute", r =>
+            {
+                var x = r.Var<long>("x");
+                r.When(t.Num.Of(x));
+                r.Then(t.Num.Of(Compute.Of(x, v =>
+                {
+                    refusals.Add(Record.Exception(() => t.Graph.Push()));
+                    refusals.Add(Record.Exception(() => t.Graph.Pop()));
+                    refusals.Add(Record.Exception(() => t.Graph.Push(0)));
+                    refusals.Add(Record.Exception(() => t.Graph.Pop(0)));
+                    return v + 1;
+                })));
+            });
+            t.Root.Assume(t.Num.Of(1L));
+
+            t.Root.Run(t.Rules);
+
+            Assert.Equal(4, refusals.Count);
+            Assert.All(refusals, e => Assert.Equal(Marked, Assert.IsType<InvalidOperationException>(e).Message));
+            Assert.True(t.Root.Check(t.Num.Of(2L)));
+            Assert.Equal(0, Depth(t));
+        }
+
+        /// <summary>
+        /// A cost function may not push or pop.
+        /// </summary>
+        [Fact]
+        public void PushAndPopFromACostFunctionAreRefused()
+        {
+            var t = new NodeTheory();
+            var refusals = new ConcurrentBag<Exception?>();
+            var lit = t.Root.Make(t.Lit.Of(1L));
+            var costs = CostModel.Default.With(t.Lit, node =>
+            {
+                refusals.Add(Record.Exception(() => t.Graph.Push()));
+                refusals.Add(Record.Exception(() => t.Graph.Pop()));
+                return 1;
+            });
+
+            Assert.Equal("(Lit 1)", t.Root.Extract(lit, costs).ToString());
+
+            Assert.NotEmpty(refusals);
+            Assert.All(refusals, e => Assert.Equal(Marked, Assert.IsType<InvalidOperationException>(e).Message));
+            Assert.Equal(0, Depth(t));
+        }
+
+        /// <summary>
+        /// A constant's <c>GetHashCode</c>, which a rule's definition calls under the graph's definition lock with no
+        /// marker set while it interns the constant, may not push or pop: a push there would copy the catalogs in the
+        /// middle of the definition. The rule is defined.
+        /// </summary>
+        [Fact]
+        public void PushAndPopFromAConstantsGetHashCodeAreRefused()
+        {
+            var t = new NodeTheory();
+            var refusals = new List<Exception?>();
+            var probe = new HashProbe(1, () =>
+            {
+                if (Monitor.IsEntered(t.Graph.DefinitionLock) == false)
+                    return;
+
+                refusals.Add(Record.Exception(() => t.Graph.Push()));
+                refusals.Add(Record.Exception(() => t.Graph.Pop()));
+            });
+            t.Graph.Values.Register<HashProbe>("HashProbe");
+            var probes = t.Graph.DefineRelation<HashProbe>("probes");
+
+            t.Rules.DefineRule("probe", r =>
+            {
+                r.When(probes.Of(probe));
+                r.Then(t.Num.Of(1L));
+            });
+
+            Assert.NotEmpty(refusals);
+            Assert.All(refusals, e => Assert.Equal(FromADefinition, Assert.IsType<InvalidOperationException>(e).Message));
+            Assert.Single(t.Rules.Rules);
+            Assert.Equal(0, Depth(t));
+        }
+
+        /// <summary>
+        /// A thread that holds the value store's lock, which every registration takes, may not push or pop either:
+        /// the call is refused as from a definition, before it takes any lock, and the levels stay as they were.
+        /// </summary>
+        [Fact]
+        public void PushAndPopUnderTheValueStoresLockAreRefused()
+        {
+            var t = new NodeTheory();
+            t.Graph.Push();
+            Exception? push;
+            Exception? pop;
+
+            lock (t.Graph.Values.DefinitionSync)
+            {
+                push = Record.Exception(() => t.Graph.Push());
+                pop = Record.Exception(() => t.Graph.Pop());
+            }
+
+            Assert.Equal(FromADefinition, Assert.IsType<InvalidOperationException>(push).Message);
+            Assert.Equal(FromADefinition, Assert.IsType<InvalidOperationException>(pop).Message);
+            Assert.Equal(1, Depth(t));
+            Assert.Equal(1, t.Graph.Engine.Store.OpenLevels);
+            t.Graph.Pop();
+            Assert.Equal(0, Depth(t));
+        }
+
+        /// <summary>
+        /// A run observer may only read, so it may not push or pop.
+        /// </summary>
+        [Fact]
+        public void PushAndPopInARunObserverAreRefused()
+        {
+            var t = new NodeTheory();
+            t.Rules.DefineRule("echo", Echo(t));
+            t.Root.Assume(t.Num.Of(1L));
+            var refusals = new List<Exception?>();
+
+            t.Root.Run(t.Rules, new RunOptions
+            {
+                Observer = _ =>
+                {
+                    refusals.Add(Record.Exception(() => t.Graph.Push()));
+                    refusals.Add(Record.Exception(() => t.Graph.Pop()));
+                },
+            });
+
+            Assert.NotEmpty(refusals);
+            Assert.All(refusals, e => Assert.Equal("Not allowed inside a run observer", Assert.IsType<InvalidOperationException>(e).Message));
+            Assert.Equal(0, Depth(t));
+            Assert.False(t.Root.IsFaulted);
+        }
+
+        /// <summary>
+        /// A push or pop from inside another call of the root, a write batch's callback or a query's, is refused, and
+        /// the call goes on: the batch commits.
+        /// </summary>
+        [Fact]
+        public void PushAndPopFromInsideAnotherCallOfTheRootAreRefused()
+        {
+            var t = new NodeTheory();
+            var all = t.Graph.DefineQuery("all", q => q.When(t.Num.Of(q.Var<long>("x"))));
+            t.Root.Assume(t.Num.Of(1L));
+            var refusals = new List<(string Verb, Exception? Refusal)>();
+
+            t.Root.Write(w =>
+            {
+                w.Assume(t.Num.Of(2L));
+                refusals.Add(("pushed", Record.Exception(() => t.Graph.Push())));
+                refusals.Add(("popped", Record.Exception(() => t.Graph.Pop())));
+            });
+            t.Root.ForEachMatch(all, _ =>
+            {
+                refusals.Add(("pushed", Record.Exception(() => t.Graph.Push())));
+                refusals.Add(("popped", Record.Exception(() => t.Graph.Pop())));
+                return false;
+            });
+
+            Assert.Equal(4, refusals.Count);
+            foreach (var (verb, refusal) in refusals)
+            {
+                var message = $"Scope 'root' cannot be {verb} from inside another call of its thread domain.";
+                Assert.Equal(message, Assert.IsType<InvalidOperationException>(refusal).Message);
+            }
+
+            Assert.True(t.Root.Check(t.Num.Of(2L)));
+            Assert.Equal(0, Depth(t));
+        }
+
+        /// <summary>
+        /// A frozen root refuses a push, and a pop finds no level on it: a root that holds a level does not freeze.
+        /// </summary>
+        [Fact]
+        public void AFrozenRootRefusesAPushAndHasNoLevelToPop()
+        {
+            var t = new NodeTheory();
+            t.Root.Freeze();
+
+            var push = Assert.Throws<InvalidOperationException>(() => t.Graph.Push());
+            Assert.Equal("Scope 'root' is frozen; a frozen scope cannot be pushed.", push.Message);
+            Assert.Equal(TooMuch, Assert.Throws<InvalidOperationException>(() => t.Graph.Pop()).Message);
+            t.Graph.Push(0);
+            t.Graph.Pop(0);
+            Assert.Equal(0, Depth(t));
+            Assert.Equal(0, t.Graph.Engine.Store.OpenLevels);
+        }
+
+        /// <summary>
+        /// A faulted root refuses push and pop, with the fault as the inner exception. A scheduler that throws during
+        /// a run faults the root.
+        /// </summary>
+        [Fact]
+        public void AFaultedRootRefusesPushAndPop()
+        {
+            var t = new NodeTheory();
+            t.Rules.DefineRule("echo", Echo(t));
+            t.Root.Assume(t.Num.Of(1L));
+            var scheduler = t.Graph.AddScheduler(new DelegateScheduler((_, _) => throw new InvalidOperationException("no")));
+            var cause = Assert.Throws<RuleEvaluationException>(() => t.Root.Run(Schedule.RunWith(scheduler, t.Rules)));
+            Assert.Same(cause, t.Root.Failure);
+
+            foreach (var refused in new Action[] { () => t.Graph.Push(), () => t.Graph.Pop() })
+            {
+                var e = Assert.Throws<InvalidOperationException>(refused);
+                Assert.Equal($"Scope 'root' is faulted: {cause.Message}", e.Message);
+                Assert.Same(cause, e.InnerException);
+            }
+
+            Assert.Equal(0, Depth(t));
+            Assert.Equal(0, t.Graph.Engine.Store.OpenLevels);
+        }
+
+        /// <summary>
+        /// A root that holds push levels does not freeze: a frozen scope's children read its rows and ids, which a pop
+        /// would take back. The levels stay open and the root writable; once they are popped, it freezes.
+        /// </summary>
+        [Fact]
+        public void ARootThatHoldsPushLevelsDoesNotFreeze()
+        {
+            var t = new NodeTheory();
+            t.Root.Assume(t.Num.Of(1L));
+            t.Graph.Push(2);
+
+            var e = Assert.Throws<InvalidOperationException>(t.Root.Freeze);
+
+            Assert.Equal("Scope 'root' holds 2 push level(s) (EGraph.Push); pop them before freezing it.", e.Message);
+            Assert.False(t.Root.IsFrozen);
+            Assert.Equal(2, Depth(t));
+            Assert.Equal(2, t.Graph.Engine.Store.OpenLevels);
+            t.Root.Assume(t.Num.Of(2L));
+            t.Graph.Pop(2);
+            t.Root.Freeze();
+            Assert.True(t.Root.IsFrozen);
+            Assert.True(t.Root.Check(t.Num.Of(1L)));
+            Assert.False(t.Root.Check(t.Num.Of(2L)));
+        }
+
+        /// <summary>
+        /// A push of three levels that fails at its second, once the engine has saved it, closes the level it saved
+        /// and the one it opened, and rethrows: the root holds no level, its origin, clock, version and catalogs are as
+        /// before the call, it is not faulted, and the extractors made before the call are stale, as after a pop.
+        /// </summary>
+        [Fact]
+        public void APushThatFailsAtItsSecondLevelLeavesTheRootAsItWas()
+        {
+            var t = new NodeTheory();
+            t.Graph.Values.Register<Opaque>("Opaque");
+            var all = t.Graph.DefineQuery("all", q => q.When(t.Num.Of(q.Var<long>("x"))));
+            var scheduler = t.Graph.AddScheduler(new BackOffScheduler());
+            var local = t.Root.DefineRule(t.Rules, "local", Echo(t));
+            t.Root.Assume(t.Num.Of(1L));
+            var a = t.Root.Make(t.A.Of());
+            var tables = t.Graph.Tables.ToArray();
+            var rulesets = t.Graph.Rulesets.ToArray();
+            var opaque = t.Graph.Values.TypeOf<Opaque>();
+            var version = t.Root.Version;
+            var epochs = t.Graph.Usage.Epochs;
+            var extractor = t.Root.CreateExtractor();
+            var depths = new List<int>();
+            t.Root.PushHook = depth =>
+            {
+                depths.Add(depth);
+                if (depth == 2)
+                    throw new InvalidOperationException("injected");
+            };
+
+            var failure = Assert.Throws<InvalidOperationException>(() => t.Graph.Push(3));
+            t.Root.PushHook = null;
+
+            Assert.Equal("injected", failure.Message);
+            Assert.Equal(new[] { 1, 2 }, depths);
+            Assert.Equal(0, Depth(t));
+            Assert.Equal(0, t.Graph.Engine.Store.OpenLevels);
+            Assert.Same(t.Graph.RootOrigin, t.Root.Origin);
+            Assert.False(t.Root.IsFaulted);
+            Assert.Equal(version, t.Root.Version);
+            Assert.Equal(epochs, t.Graph.Usage.Epochs);
+            Assert.Equal(tables, t.Graph.Tables);
+            Assert.Equal(rulesets, t.Graph.Rulesets);
+            Assert.Same(local, Assert.Single(t.Root.LocalRules));
+            Assert.Same(opaque, t.Graph.Values.TypeOf<Opaque>());
+            Assert.False(all.IsDisposed);
+            Assert.False(scheduler.IsRemoved);
+            var stale = Assert.Throws<InvalidOperationException>(() => extractor.Extract(a));
+            Assert.Equal("The e-graph changed since the extractor was created; create a new one.", stale.Message);
+
+            // The root goes on: its names are taken, its handles run, and a push opens every level it is asked for.
+            Assert.Throws<ArgumentException>(() => t.Graph.DefineRuleset("rules"));
+            Assert.Equal(1, t.Root.Count(all));
+            t.Root.Run(Schedule.RunWith(scheduler, t.Rules));
+            t.Graph.Push(3);
+            Assert.Equal(3, Depth(t));
+            t.Graph.Pop(3);
+            Assert.Equal(0, Depth(t));
+        }
+
+        /// <summary>
+        /// A merge that fails while a push brings the root up to date fails the push as it fails a write: the push
+        /// throws <see cref="RuleEvaluationException"/> and opens no level, what the catch-up merged stands, the failed
+        /// merge keeps the old value, and the root is not faulted.
+        /// </summary>
+        [Fact]
+        public void AMergeThatFailsInAPushsCatchUpFailsThePushAndOpensNoLevel()
+        {
+            var t = new NodeTheory();
+            var acc = t.Graph.DefineFunction<long, long>("acc", FunctionMerge.Of<long>("picky", (old, @new) => throw new InvalidOperationException("no")));
+            t.Root.Assume(acc.Of(1L).Is(10L));
+            StagedRow.Stage(t.Root, acc, 1L, 20L);
+            StagedRow.Stage(t.Root, acc, 2L, 5L);
+
+            var e = Assert.Throws<RuleEvaluationException>(() => t.Graph.Push());
+
+            Assert.Equal("the merge 'picky' of function 'acc' threw InvalidOperationException: no", e.Message);
+            Assert.Null(e.RuleName);
+            Assert.Equal("no", Assert.IsType<InvalidOperationException>(e.InnerException).Message);
+            Assert.False(t.Root.IsFaulted);
+            Assert.Equal(0, Depth(t));
+            Assert.Equal(0, t.Graph.Engine.Store.OpenLevels);
+            Assert.Equal(10L, t.Root.Get(acc.Of(1L)));
+            Assert.Equal(5L, t.Root.Get(acc.Of(2L)));
+            t.Graph.Push();
+            Assert.Equal(1, Depth(t));
+            t.Graph.Pop();
+            Assert.Equal(5L, t.Root.Get(acc.Of(2L)));
+        }
+
+        /// <summary>
+        /// A push brings the root up to date before it saves it, which with nothing pending takes no clock step; a
+        /// row staged at the root and not merged is merged in one, before the save, so the row outlives the level. A
+        /// pop puts the clock back as its push saved it.
+        /// </summary>
+        [Fact]
+        public void APushWithNothingPendingTakesNoClockStep()
+        {
+            var t = new NodeTheory();
+            t.Root.Assume(t.Num.Of(1L));
+            var epochs = t.Graph.Usage.Epochs;
+
+            t.Graph.Push();
+            Assert.Equal(epochs, t.Graph.Usage.Epochs);
+            t.Graph.Pop();
+            Assert.Equal(epochs, t.Graph.Usage.Epochs);
+
+            StagedRow.Stage(t.Root, t.Num, 2L, default(ValueTuple));
+            t.Graph.Push();
+            Assert.Equal(epochs + 1, t.Graph.Usage.Epochs);
+            Assert.True(t.Root.Check(t.Num.Of(2L)));
+            t.Graph.Pop();
+            Assert.Equal(epochs + 1, t.Graph.Usage.Epochs);
+            Assert.True(t.Root.Check(t.Num.Of(2L)));
+        }
+
+        /// <summary>
+        /// The root's <see cref="Scope.Version"/> never goes back across a pop: after a level that wrote it is above
+        /// its value inside the level, and after a level that did not it is unchanged.
+        /// </summary>
+        [Fact]
+        public void VersionNeverGoesBackAcrossAPop()
+        {
+            var t = new NodeTheory();
+            t.Root.Assume(t.Num.Of(1L));
+            var before = t.Root.Version;
+
+            t.Graph.Push();
+            t.Root.Assume(t.Num.Of(2L));
+            var inside = t.Root.Version;
+            Assert.True(inside > before);
+            t.Graph.Pop();
+            Assert.True(t.Root.Version > inside);
+            Assert.False(t.Root.Check(t.Num.Of(2L)));
+
+            var quiet = t.Root.Version;
+            t.Graph.Push();
+            Assert.True(t.Root.Check(t.Num.Of(1L)));
+            Assert.Equal(quiet, t.Root.Version);
+            t.Graph.Pop();
+            Assert.Equal(quiet, t.Root.Version);
+        }
+
+        /// <summary>
+        /// Gets the number of push levels the root holds open.
+        /// </summary>
+        /// <param name="t">The theory.</param>
+        /// <returns>The depth of the innermost open level; 0 for none.</returns>
+        static int Depth(NodeTheory t) => t.Root.CurrentLevel?.Depth ?? 0;
 
         /// <summary>
         /// The refusal of a table defined inside a popped level.

@@ -27,6 +27,13 @@ namespace Eggnog
     /// holds the definition lock, the entry is left to the graph, which frees it before its next iteration or query
     /// (<see cref="EGraph.FreeDeferred"/>). Either way the variants are freed only while the query is still freed.
     /// </para>
+    /// <para>
+    /// A push of the root captures the query when it is live (<see cref="CaptureIfLive"/>), its frame keeps the
+    /// query's lowered forms (<see cref="EGraph.CaptureLowering"/>), and the copy the push saves holds its engine rule,
+    /// so a free made while the level is open takes nothing its pop needs: the pop makes the query live again
+    /// (<see cref="RestoreLive"/>), undoing a disposal made inside the level, and marks a query defined inside the
+    /// level disposed and freed, with nothing to free (<see cref="MarkPopped"/>).
+    /// </para>
     /// </remarks>
     internal sealed class CompiledQuery
     {

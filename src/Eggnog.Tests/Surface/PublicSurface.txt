@@ -194,6 +194,8 @@ sealed class Eggnog.EGraph
     Ruleset DefineRuleset(String name)
     Scope Root { get }
     ValueStore Values { get }
+    Void Pop(Int32 count = 1)
+    Void Push(Int32 count = 1)
     ctor(EGraphOptions options = null)
 sealed class Eggnog.EGraphOptions
     Boolean RecordPlans { get; init }

@@ -141,7 +141,8 @@ namespace Eggnog
         /// Gets the scope's change stamp. It moves on every effective change that a write, run or freeze of this scope
         /// makes to its own rows, including the rewritten copies of ancestor rows that a merge of one of this scope's
         /// classes makes in that call (the copies replace those rows in this scope's view). Queries, reads and writes
-        /// that change nothing never move it.
+        /// that change nothing never move it. A pop of the root (<see cref="EGraph.Pop"/>) moves the root's once when
+        /// the level changed it, and it never goes back.
         /// </summary>
         /// <remarks>
         /// Readable from any thread: read while a call of the scope is in progress on another thread, it may fall in
@@ -278,8 +279,8 @@ namespace Eggnog
         {
             // The root is behind its own writes only after a rebuild that ran out of epochs before it finished: every
             // other flush there rebuilds to the end and takes what its merges recorded. Its catch-up is then that
-            // rebuild, which throws OverflowException, since the epochs never come back: it records nothing and is not
-            // checked.
+            // rebuild, which throws OverflowException, since only a pop of the root gives epochs back, and the root a
+            // pop restores was saved with nothing left to rebuild: it records nothing and is not checked.
             Engine.EnsureClean();
 
             // The rebuild records a lattice merge that throws and goes on: the layer kept the old value, so the failure

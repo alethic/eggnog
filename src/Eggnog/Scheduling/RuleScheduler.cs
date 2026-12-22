@@ -7,8 +7,10 @@ namespace Eggnog
 
     /// <summary>
     /// A scheduler added to a graph (<see cref="EGraph.AddScheduler"/>): egglog's <c>SchedulerId</c>, which
-    /// <see cref="Schedule.RunWith"/> steps rulesets with. Renders as <c>scheduler0</c>, <c>scheduler1</c>, …, in the
-    /// order added.
+    /// <see cref="Schedule.RunWith"/> steps rulesets with. Renders as <c>scheduler0</c>, <c>scheduler1</c>, …, numbered
+    /// in the order added; a pop of the root (<see cref="EGraph.Pop"/>) gives out again the numbers of the schedulers
+    /// added inside its level, as egglog's pop does, so a scheduler added after a pop may render the name of one that
+    /// went with the level.
     /// </summary>
     public sealed class RuleScheduler
     {
@@ -42,13 +44,16 @@ namespace Eggnog
         public IRuleScheduler Prototype { get; }
 
         /// <summary>
-        /// Gets the name it renders as.
+        /// Gets the name it renders as: <c>scheduler</c> and its number in the graph, given in the order added. A pop
+        /// of the root (<see cref="EGraph.Pop"/>) gives out again the numbers of the schedulers added inside its level,
+        /// so a scheduler added after the pop may have the name of one that went with the level.
         /// </summary>
         public string Name { get; }
 
         /// <summary>
         /// Gets whether it was removed (<see cref="EGraph.RemoveScheduler"/>), or was added inside a push level that
-        /// has been popped; a run that would step it is refused.
+        /// has been popped; a run that would step it is refused. A scheduler removed while a push level that holds it
+        /// is open is not removed after that level's pop (<see cref="EGraph.Pop"/>), which brings it back.
         /// </summary>
         public bool IsRemoved => removed || PoppedHandles.IsPopped(this);
 

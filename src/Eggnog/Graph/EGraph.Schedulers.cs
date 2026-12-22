@@ -16,7 +16,9 @@ namespace Eggnog
 
         /// <summary>
         /// Adds a scheduler: egglog's <c>add_scheduler</c>. <see cref="Schedule.RunWith"/> steps rulesets with it; each
-        /// scope that steps it steps its own clone of <paramref name="scheduler"/>, which is never called itself.
+        /// scope that steps it steps its own clone of <paramref name="scheduler"/>, which is never called itself. One
+        /// added while the root holds a push level goes at that level's pop (<see cref="Pop"/>), which gives its number
+        /// out again (<see cref="RuleScheduler.Name"/>), and reports <see cref="RuleScheduler.IsRemoved"/> after it.
         /// </summary>
         /// <param name="scheduler">The scheduler.</param>
         /// <returns>Its handle.</returns>
@@ -37,7 +39,9 @@ namespace Eggnog
 
         /// <summary>
         /// Removes a scheduler: egglog's <c>remove_scheduler</c>. A run that would step it is refused after; remove it only
-        /// when no run is stepping it. Its rules are freed; the states scopes hold of it are never used again.
+        /// when no run is stepping it. Its rules are freed; the states scopes hold of it are never used again, unless
+        /// a push level open at the removal holds the scheduler: that level's pop (<see cref="Pop"/>) brings it back,
+        /// with its rules and the root's state of it, as egglog's pop puts back its schedulers.
         /// </summary>
         /// <param name="scheduler">The scheduler.</param>
         /// <returns>Whether it was not removed before.</returns>
@@ -95,8 +99,10 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets a worklist over <paramref name="keys"/>: one a freed scheduled rule left empty, or a new one, since an
-        /// engine table is never freed. Called under the definition lock.
+        /// Gets a worklist over <paramref name="keys"/>: one a freed scheduled rule left empty, or a new one, since the
+        /// engine frees no table: only a pop of the root drops the tables defined inside its level, worklists included,
+        /// and it puts back the pool its push found (<see cref="CaptureSchedulers"/>). Called under the definition
+        /// lock.
         /// </summary>
         /// <param name="name">The name of a new worklist.</param>
         /// <param name="keys">The column types of the matches.</param>
