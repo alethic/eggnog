@@ -22,6 +22,13 @@ namespace Eggnog.Tests.Values
         /// <summary>Records the step's scope's view, which the runner compares with a fresh root's replay.</summary>
         Snapshot,
 
+        /// <summary>Opens a push level at the writable root (<see cref="EGraph.Push"/>).</summary>
+        Push,
+
+        /// <summary>Closes the root's innermost push level (<see cref="EGraph.Pop"/>), which takes back the operations
+        /// the root applied inside it.</summary>
+        Pop,
+
     }
 
 }

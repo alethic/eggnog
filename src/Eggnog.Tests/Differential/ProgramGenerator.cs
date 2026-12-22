@@ -14,18 +14,43 @@ namespace Eggnog.Tests.Differential
     /// as filters and lets, lets checked against constants, rewrites, unions, <c>Make</c>, class constants from host
     /// <c>Make</c>s, naive rules); and schedules built of <c>Saturate</c>, <c>Repeat</c>, <c>Sequence</c> and
     /// <c>Until</c>, with host writes and queries between runs. Queries are defined before the first command, and up to
-    /// two more between runs, which may hold the host's classes.
+    /// two more between runs, which may hold the host's classes. Push levels open and close at the root between runs
+    /// and host writes, at most <see cref="MaxDepth"/> deep, so rules, queries and handles are also defined inside
+    /// levels, as egglog programs define them inside push blocks; a program that ends with levels open closes them,
+    /// defines the rules its pops took back, runs and asks its queries once more.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Every rule it makes is valid (range-restricted, well-typed, with writes only in heads), and every body after its
     /// first atom joins on a variable, so matches stay few. Values come from small domains, so programs stay small.
+    /// </para>
+    /// <para>
+    /// The tables and rulesets are defined before the first command, outside every level, so every side's schema is
+    /// fixed. Pushes and pops are drawn from a stream of their own, seeded from the seed, so a program that draws none
+    /// is the program the rest of the generator makes from its seed, and one that draws some is that program up to its
+    /// first push. A pop gives back to the generator what the program held at the push: its handles, its rules, its
+    /// queries, whose numbers and names the next definitions take again, and the keys of the host-only function, which
+    /// may then be written anew.
+    /// </para>
     /// </remarks>
     internal sealed class ProgramGenerator
     {
 
+        /// <summary>
+        /// The most push levels a program holds open at once: each push copies the graph.
+        /// </summary>
+        public const int MaxDepth = 3;
+
+        /// <summary>
+        /// Mixed into the seed of the stream that pushes and pops are drawn from.
+        /// </summary>
+        const int LevelSalt = 0x5A17ED;
+
         static readonly string[] Strings = { "a", "b", "c" };
 
         readonly Random random;
+        readonly Random levelRandom;
+        readonly bool drawLevels;
         readonly int seed;
         readonly List<DiffTable> tables = new();
         readonly List<DiffTable> relations = new();
@@ -33,10 +58,13 @@ namespace Eggnog.Tests.Differential
         readonly List<DiffTable> lattices = new();
         readonly HashSet<string> hostKeys = new(StringComparer.Ordinal);
         readonly List<DiffCommand> commands = new();
+        readonly Stack<(int Handles, int Rules, int Defined, string[] HostKeys)> levels = new();
         DiffTable host = null!;
         int rulesets;
         int handles;
         int rules;
+        int ruleNames;
+        int defined;
 
         // The state of the rule being generated. The compiler shares the output of applications with equal arguments
         // (functions are functional), so a body never repeats an application, and never equates two variables that are
@@ -56,10 +84,14 @@ namespace Eggnog.Tests.Differential
         /// Initializes a generator for one seed.
         /// </summary>
         /// <param name="seed">The seed.</param>
-        public ProgramGenerator(int seed)
+        /// <param name="drawLevels">Whether pushes and pops are drawn; without them, the program is the one whose
+        /// stream of levels draws none.</param>
+        public ProgramGenerator(int seed, bool drawLevels = true)
         {
             this.seed = seed;
+            this.drawLevels = drawLevels;
             random = new Random(seed);
+            levelRandom = new Random(seed ^ LevelSalt);
         }
 
         /// <summary>
@@ -91,10 +123,11 @@ namespace Eggnog.Tests.Differential
 
             // Queries defined after the first Make may hold the host's classes, and are asked after unions, which
             // change the canonical forms the engine runs those class constants in.
-            var defined = queries.Count;
+            defined = queries.Count;
             var rounds = random.Next(2, 6);
             for (var round = 0; round < rounds; round++)
             {
+                Level();
                 commands.Add(DiffCommand.Run(TopSchedule(), random.Next(4, 11)));
                 if (defined - queries.Count < 2 && random.Next(3) == 0)
                     commands.Add(DiffCommand.DefineQuery(GenerateQuery("q" + (defined++).ToString(CultureInfo.InvariantCulture))));
@@ -117,20 +150,84 @@ namespace Eggnog.Tests.Differential
                             commands.Add(DiffCommand.Assume(HostFacts(random.Next(2, 7))));
                             break;
                     }
+
+                    Level();
                 }
 
                 if (rules < ruleCount && random.Next(2) == 0)
                     commands.Add(DiffCommand.Define(GenerateRule()));
             }
 
+            Level();
+            Finish(ruleCount);
+
+            // The levels still open close, and what their pops took back is asked for again.
+            if (levels.Count > 0)
+            {
+                Pop(levelRandom.Next(4) == 0 ? levels.Count + 1 : levels.Count);
+                Finish(ruleCount);
+            }
+
+            return new RandomProgram(seed, tables, rulesets, queries, commands);
+        }
+
+        /// <summary>
+        /// Ends the program, or its part after the last pop: the rules still to define, a run, and every query
+        /// asked.
+        /// </summary>
+        void Finish(int ruleCount)
+        {
             while (rules < ruleCount)
                 commands.Add(DiffCommand.Define(GenerateRule()));
 
             commands.Add(DiffCommand.Run(TopSchedule(), random.Next(4, 11)));
             for (var i = 0; i < defined; i++)
                 commands.Add(DiffCommand.Query(i, DiffQueryMode.ForEach));
+        }
 
-            return new RandomProgram(seed, tables, rulesets, queries, commands);
+        /// <summary>
+        /// Draws whether to open or close push levels here, from the stream of levels: now and then a push of one
+        /// level, or of two, while the depth stays within <see cref="MaxDepth"/>; more often a pop while a level is
+        /// open, of one level up to all of them, and now and then of one more than are open, which closes them all and
+        /// fails as egglog's pop does.
+        /// </summary>
+        void Level()
+        {
+            if (drawLevels == false)
+                return;
+
+            var roll = levelRandom.Next(12);
+            if (roll == 0 && levels.Count < MaxDepth)
+                Push(levels.Count + 2 <= MaxDepth && levelRandom.Next(4) == 0 ? 2 : 1);
+            else if (roll <= 2 && levels.Count > 0)
+                Pop(levelRandom.Next(6) == 0 ? levels.Count + 1 : levelRandom.Next(1, levels.Count + 1));
+        }
+
+        /// <summary>
+        /// Opens <paramref name="count"/> push levels, each saving what the program holds now.
+        /// </summary>
+        void Push(int count)
+        {
+            for (var i = 0; i < count; i++)
+                levels.Push((handles, rules, defined, hostKeys.ToArray()));
+
+            commands.Add(DiffCommand.Push(count));
+        }
+
+        /// <summary>
+        /// Closes <paramref name="count"/> push levels, or every open one when fewer are open, and puts back what the
+        /// program held at the push of the outermost one closed.
+        /// </summary>
+        void Pop(int count)
+        {
+            var saved = levels.Peek();
+            for (var i = 0; i < count && levels.Count > 0; i++)
+                saved = levels.Pop();
+
+            (handles, rules, defined, _) = saved;
+            hostKeys.Clear();
+            hostKeys.UnionWith(saved.HostKeys);
+            commands.Add(DiffCommand.Pop(count));
         }
 
         /// <summary>
@@ -386,7 +483,10 @@ namespace Eggnog.Tests.Differential
         /// </summary>
         DiffRule GenerateRule()
         {
-            var name = "rule" + rules.ToString(CultureInfo.InvariantCulture);
+            // A rule's name is never given out again, so each name in a failure's program is one rule, though a pop
+            // takes back the rules its level defined, which the program then defines anew.
+            var name = "rule" + ruleNames.ToString(CultureInfo.InvariantCulture);
+            ruleNames++;
             rules++;
             StartRule();
             var body = new List<DiffFact>();
