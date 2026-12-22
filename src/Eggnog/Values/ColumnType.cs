@@ -74,6 +74,12 @@ namespace Eggnog
         internal ValueStore? Store { get; set; }
 
         /// <summary>
+        /// Gets or sets the push level the type was registered in: the root's innermost open level at its registration
+        /// (<see cref="Scope.CurrentLevel"/>); <c>null</c> when the root held none, as for the built-in types.
+        /// </summary>
+        internal PushLevel? Level { get; set; }
+
+        /// <summary>
         /// Gets the engine column type: <c>ColumnTy.Id</c> for a sort or a container, <c>ColumnTy.Base</c> of the codec
         /// otherwise.
         /// </summary>

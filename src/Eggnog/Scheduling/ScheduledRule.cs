@@ -145,9 +145,10 @@ namespace Eggnog
                 BodyContext = program.BodyContext,
                 HeadContext = program.HeadContext,
             };
+            var level = graph.Root.CurrentLevel;
             return new ScheduledRule(compiled, slot, Array.AsReadOnly(names), types, classColumns.ToArray(), worklist,
-                new RuleVariants(query, null, description + ":query", false),
-                new RuleVariants(action, compiled.Rule, description + ":action", true));
+                new RuleVariants(query, null, description + ":query", false, level),
+                new RuleVariants(action, compiled.Rule, description + ":action", true, level));
         }
 
         /// <summary>

@@ -22,11 +22,13 @@ namespace Eggnog
         /// <param name="graph">The graph.</param>
         /// <param name="prototype">The scheduler each scope steps a clone of.</param>
         /// <param name="id">Its number in the graph.</param>
-        internal RuleScheduler(EGraph graph, IRuleScheduler prototype, int id)
+        /// <param name="level">The root's innermost open push level (<see cref="Scope.CurrentLevel"/>).</param>
+        internal RuleScheduler(EGraph graph, IRuleScheduler prototype, int id, PushLevel? level)
         {
             Graph = graph;
             Prototype = prototype;
             Name = "scheduler" + id.ToString(CultureInfo.InvariantCulture);
+            Level = level;
         }
 
         /// <summary>
@@ -51,6 +53,12 @@ namespace Eggnog
 
         /// <inheritdoc />
         public override string ToString() => Name;
+
+        /// <summary>
+        /// Gets the push level the scheduler was added in: the root's innermost open level when it was added
+        /// (<see cref="Scope.CurrentLevel"/>); <c>null</c> when the root held none.
+        /// </summary>
+        internal PushLevel? Level { get; }
 
         /// <summary>
         /// Gets the number of rules it has scheduled forms of, for tests.

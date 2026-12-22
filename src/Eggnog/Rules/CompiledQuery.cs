@@ -72,6 +72,11 @@ namespace Eggnog
         public RuleVariants Variants { get; }
 
         /// <summary>
+        /// Gets the push level the query was defined in, its variants' (<see cref="RuleVariants.Level"/>).
+        /// </summary>
+        public PushLevel? Level => Variants.Level;
+
+        /// <summary>
         /// Gets the graph-unique serial number of the query's description.
         /// </summary>
         public int Serial { get; }

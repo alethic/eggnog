@@ -108,6 +108,12 @@ namespace Eggnog
         internal ColumnType[] Columns { get; set; } = Array.Empty<ColumnType>();
 
         /// <summary>
+        /// Gets the push level the table was defined in: the root's innermost open level at its definition
+        /// (<see cref="Scope.CurrentLevel"/>); <c>null</c> when the root held none.
+        /// </summary>
+        internal PushLevel? Level { get; set; }
+
+        /// <summary>
         /// Converts the arguments of an any-arity application (<see cref="RelationN.Of"/> and its kin): a term as it is,
         /// any other value a constant of its key column's type.
         /// </summary>

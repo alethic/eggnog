@@ -401,7 +401,7 @@ namespace Eggnog
                 if (rulesetsByName.ContainsKey(name))
                     throw new ArgumentException($"A ruleset named '{name}' is already defined.", nameof(name));
 
-                var ruleset = new Ruleset(this, name);
+                var ruleset = new Ruleset(this, name, Root.CurrentLevel);
                 rulesetsByName.Add(name, ruleset);
                 var next = new Ruleset[rulesets.Length + 1];
                 rulesets.CopyTo(next, 0);
@@ -594,6 +594,7 @@ namespace Eggnog
                 handle.Subsumable = subsumable;
                 handle.Function = function;
                 handle.Columns = columns;
+                handle.Level = Root.CurrentLevel;
                 if (handle is FunctionHandle functionHandle)
                 {
                     functionHandle.Lattice = lattice;

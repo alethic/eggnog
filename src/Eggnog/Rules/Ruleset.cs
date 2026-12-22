@@ -22,10 +22,12 @@ namespace Eggnog
         /// </summary>
         /// <param name="graph">The graph.</param>
         /// <param name="name">The name, unique among the graph's rulesets.</param>
-        internal Ruleset(EGraph graph, string name)
+        /// <param name="level">The root's innermost open push level (<see cref="Scope.CurrentLevel"/>).</param>
+        internal Ruleset(EGraph graph, string name, PushLevel? level)
         {
             Graph = graph;
             Name = name;
+            Level = level;
         }
 
         /// <summary>
@@ -123,6 +125,12 @@ namespace Eggnog
         /// Gets the compiled global rules, in definition order (a snapshot read without locks).
         /// </summary>
         internal CompiledRule[] Compiled => Volatile.Read(ref compiled);
+
+        /// <summary>
+        /// Gets the push level the ruleset was defined in: the root's innermost open level at its definition
+        /// (<see cref="Scope.CurrentLevel"/>); <c>null</c> when the root held none.
+        /// </summary>
+        internal PushLevel? Level { get; }
 
         /// <summary>
         /// Appends compiled rules in one copy-on-write publication, so that a run sees all of them or none. Called under

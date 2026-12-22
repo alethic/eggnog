@@ -46,7 +46,7 @@ namespace Eggnog
             var serial = graph.NextSerial();
             var rule = new Rule(draft.Name, ruleset, owner, draft.Naive, draft);
             var description = (owner is null ? "" : owner.Path + ":") + ruleset.Name + "/" + draft.Name + "#" + serial;
-            var variants = new RuleVariants(program, rule, description, draft.Naive);
+            var variants = new RuleVariants(program, rule, description, draft.Naive, graph.Root.CurrentLevel);
             var compiled = new CompiledRule(rule, program, variants, serial);
             rule.Compiled = compiled;
             try
@@ -77,7 +77,7 @@ namespace Eggnog
             var program = new ProgramBuilder(graph, draft, null, query: true).BuildQuery();
             var serial = graph.NextSerial();
             var description = "$query/" + draft.Name + "#" + serial;
-            var variants = new RuleVariants(program, null, description, true);
+            var variants = new RuleVariants(program, null, description, true, graph.Root.CurrentLevel);
             var columns = program.Head[0].Inputs;
             var types = new ColumnType[columns.Length];
             var variables = new Term[columns.Length];

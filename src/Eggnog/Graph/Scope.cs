@@ -44,6 +44,7 @@ namespace Eggnog
         int disposed;
         int calls;
         HostBatch? openBatch;
+        volatile ScopeOrigin origin;
         readonly ScopeGuard guard;
 
         /// <summary>
@@ -55,7 +56,7 @@ namespace Eggnog
             Graph = graph;
             IsRoot = true;
             Path = "root";
-            Origin = graph.RootOrigin;
+            origin = graph.RootOrigin;
             guard = new ScopeGuard();
             var engine = new ContextEngineScope(graph, graph.Engine.Root);
             Engine = engine;
@@ -76,7 +77,7 @@ namespace Eggnog
             Graph = parent.Graph;
             Parent = parent;
             Path = path;
-            Origin = new ScopeOrigin(Graph, parent.Origin, path, false);
+            origin = new ScopeOrigin(Graph, parent.Origin, path, false);
             guard = new ScopeGuard();
             Engine = engine;
             ContainerView = Relations.ContainerView.Of(engine.Context.Context.Database);
@@ -214,9 +215,16 @@ namespace Eggnog
         internal ScopeGuard Guard => guard;
 
         /// <summary>
-        /// Gets the origin of the class values the scope returns.
+        /// Gets or sets the origin of the class values the scope returns. A child's is fixed at its creation. The
+        /// root's is the graph's first origin (<see cref="EGraph.RootOrigin"/>) while it holds no push level; only its
+        /// push and pop set it, to the push origin of the level a push opens and back to the origin that push replaced
+        /// (<see cref="ScopeOrigin"/>). Read without locks.
         /// </summary>
-        internal ScopeOrigin Origin { get; }
+        internal ScopeOrigin Origin
+        {
+            get => origin;
+            set => origin = value;
+        }
 
         /// <summary>
         /// Faults the scope; the first cause is kept.

@@ -841,11 +841,13 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Adds a type. Called under the lock, or from the constructor.
+        /// Adds a type, which records the root's innermost open push level (<see cref="ColumnType.Level"/>). Called
+        /// under the lock, or while the graph is constructed; a type added before the root exists records none.
         /// </summary>
         void Add(ColumnType type)
         {
             type.Store = this;
+            type.Level = graph.Root?.CurrentLevel;
             byName.Add(type.Name, type);
             byType[type.ClrType] = type;
         }

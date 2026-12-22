@@ -37,18 +37,26 @@ namespace Eggnog
         /// <param name="description">The base description, unique in the graph; the naive twin of a semi-naive program
         /// appends <c>/naive</c>.</param>
         /// <param name="naive">Whether the program is naive: its default variant is the naive one.</param>
-        public RuleVariants(RuleProgram program, Rule? rule, string description, bool naive)
+        /// <param name="level">The root's innermost open push level (<see cref="Scope.CurrentLevel"/>).</param>
+        public RuleVariants(RuleProgram program, Rule? rule, string description, bool naive, PushLevel? level)
         {
             this.program = program;
             this.rule = rule;
             this.description = description;
             this.naive = naive;
+            Level = level;
         }
 
         /// <summary>
         /// Gets the base description.
         /// </summary>
         public string Description => description;
+
+        /// <summary>
+        /// Gets the push level the variants were made in: the root's innermost open level when their rule, query or
+        /// scheduled form was compiled (<see cref="Scope.CurrentLevel"/>); <c>null</c> when the root held none.
+        /// </summary>
+        public PushLevel? Level { get; }
 
         /// <summary>
         /// Gets every variant lowered and not freed.

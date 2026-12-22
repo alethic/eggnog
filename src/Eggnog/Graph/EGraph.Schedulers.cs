@@ -29,7 +29,7 @@ namespace Eggnog
             ArgumentNullException.ThrowIfNull(scheduler);
             lock (DefinitionLock)
             {
-                var added = new RuleScheduler(this, scheduler, schedulerCount++);
+                var added = new RuleScheduler(this, scheduler, schedulerCount++, Root.CurrentLevel);
                 schedulers.Add(added);
                 return added;
             }
@@ -147,6 +147,7 @@ namespace Eggnog
                 Subsumable = false,
                 Function = function,
                 Columns = columns,
+                Level = Root.CurrentLevel,
             };
             PublishFunction(handle);
             return handle;

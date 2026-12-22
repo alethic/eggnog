@@ -217,7 +217,8 @@ namespace Eggnog
         internal EGraphOptions Options { get; }
 
         /// <summary>
-        /// Gets the root's origin.
+        /// Gets the graph's first origin: the root's while it holds no push level (<see cref="Scope.Origin"/>), and the
+        /// last of every origin's chain of parents.
         /// </summary>
         internal ScopeOrigin RootOrigin { get; }
 
