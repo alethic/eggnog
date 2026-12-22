@@ -22,7 +22,7 @@ namespace Eggnog
         readonly string[] argumentNames;
         readonly bool overClasses;
         readonly PrimitiveAccess context;
-        readonly ConcurrentDictionary<Relations.FunctionId, Relations.TableAction>? actions;
+        readonly ConcurrentDictionary<Relations.FunctionId, CachedTableAction>? actions;
 
         /// <summary>
         /// Initializes a new instance.

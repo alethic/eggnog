@@ -32,7 +32,7 @@ namespace Eggnog
         readonly bool overClasses;
         readonly Relations.UnionAction unionAction;
         readonly PrimitiveAccess context;
-        readonly ConcurrentDictionary<Relations.FunctionId, Relations.TableAction>? actions;
+        readonly ConcurrentDictionary<Relations.FunctionId, CachedTableAction>? actions;
 
         /// <summary>
         /// Initializes a new instance.
