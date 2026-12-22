@@ -34,7 +34,8 @@ namespace Eggnog
         /// <param name="variable">The variable's name, one of <see cref="RuleMatches.Variables"/>.</param>
         /// <returns>The value.</returns>
         /// <exception cref="ArgumentException">No variable of the match has the name.</exception>
-        /// <exception cref="InvalidOperationException">The match is <c>default</c>.</exception>
+        /// <exception cref="InvalidOperationException">The match is <c>default</c>, or the
+        /// <see cref="IRuleScheduler.FilterMatches"/> call it was given to has returned.</exception>
         public object Get(string variable) =>
             (matches ?? throw new InvalidOperationException("A default RuleMatch has no values.")).Get(Index, variable);
 
@@ -46,7 +47,8 @@ namespace Eggnog
         /// <returns>The value.</returns>
         /// <exception cref="ArgumentException">No variable of the match has the name.</exception>
         /// <exception cref="InvalidCastException">The variable is not a <typeparamref name="T"/>.</exception>
-        /// <exception cref="InvalidOperationException">The match is <c>default</c>.</exception>
+        /// <exception cref="InvalidOperationException">The match is <c>default</c>, or the
+        /// <see cref="IRuleScheduler.FilterMatches"/> call it was given to has returned.</exception>
         public T Get<T>(string variable) => (T)Get(variable);
 
     }

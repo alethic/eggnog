@@ -23,7 +23,7 @@ namespace Eggnog.Relations
         public ExtractedTermBuilder(Extractor extractor)
         {
             this.extractor = extractor;
-            source = new ExtractedTermSource(extractor.EGraph, extractor.Containers);
+            source = new ExtractedTermSource(extractor.Containers);
         }
 
         /// <inheritdoc />
@@ -41,22 +41,27 @@ namespace Eggnog.Relations
         }
 
         /// <inheritdoc />
+        /// <remarks>The term keeps its literal's type and text, which its render reads instead of the
+        /// registry.</remarks>
         public ExtractedTerm Base(int sort, uint value)
         {
             var s = extractor.SortAt(sort);
-            var text = s.FormatValue(extractor.EGraph.BaseValues, new Value(value));
+            var literal = s.Literal(extractor.EGraph.BaseValues, new Value(value));
             var cost = extractor.BaseCost(sort, value);
             var leaf = Array.Empty<ExtractedTerm>();
-            return new ExtractedTerm(source, ExtractedTermKind.Base, s, new Value(value), default, text, cost, leaf);
+            return new ExtractedTerm(source, ExtractedTermKind.Base, s, new Value(value), default, literal.Text, cost, leaf, literalType: literal.Type);
         }
 
         /// <inheritdoc />
+        /// <remarks>A function value's term keeps its target's name, which its render reads instead of the
+        /// containers.</remarks>
         public ExtractedTerm Container(int sort, uint value, int container, ReadOnlySpan<ExtractedTerm> elements)
         {
             var s = extractor.SortAt(sort);
             extractor.TryGetContainerCost(container, out var cost);
             var children = elements.ToArray();
-            return new ExtractedTerm(source, ExtractedTermKind.Container, s, new Value(value), default, s.Name, cost, children);
+            var target = s is FunctionSort function ? function.TargetName(extractor.Containers, new Value(value)) : null;
+            return new ExtractedTerm(source, ExtractedTermKind.Container, s, new Value(value), default, s.Name, cost, children, target: target);
         }
 
     }

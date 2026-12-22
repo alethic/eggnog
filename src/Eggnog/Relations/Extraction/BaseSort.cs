@@ -85,12 +85,15 @@ namespace Eggnog.Relations
         }
 
         /// <inheritdoc />
-        internal override string FormatValue(BaseValues baseValues, Value value) => Format(baseValues, value);
+        internal override TermLiteral Literal(BaseValues baseValues, Value value)
+        {
+            return new TermLiteral(baseValues.GetTypeId<TCodec, T>(), value, Format(baseValues, value));
+        }
 
         /// <inheritdoc />
         internal override TermId ReconstructBase(BaseValues baseValues, Value value, TermDag dag)
         {
-            return dag.Lit(new TermLiteral(baseValues.GetTypeId<TCodec, T>(), value, Format(baseValues, value)));
+            return dag.Lit(Literal(baseValues, value));
         }
 
     }

@@ -29,6 +29,12 @@ namespace Eggnog
         readonly int constructorsAtCreation;
 
         /// <summary>
+        /// The engine store's <see cref="Relations.Store.RestoreCount"/> when the extractor was made: every call
+        /// refuses once it moved (<see cref="ThrowIfRestored"/>).
+        /// </summary>
+        readonly long restoresAtCreation;
+
+        /// <summary>
         /// Initializes a new instance.
         /// </summary>
         /// <param name="scope">The scope extracted from.</param>
@@ -40,6 +46,7 @@ namespace Eggnog
             Costs = costs;
             this.engine = engine;
             constructorsAtCreation = scope.Graph.Extraction.ConstructorCount;
+            restoresAtCreation = scope.Graph.Engine.Store.RestoreCount;
         }
 
         /// <summary>
@@ -85,6 +92,7 @@ namespace Eggnog
             ExtractionCatalog.CurrentScope = Scope;
             try
             {
+                ThrowIfRestored();
                 var cell = ClassChecks.Require(Scope, root.Id, nameof(root));
                 lock (sync)
                 {
@@ -137,6 +145,7 @@ namespace Eggnog
             ExtractionCatalog.CurrentScope = Scope;
             try
             {
+                ThrowIfRestored();
                 var cell = ClassChecks.Require(Scope, root.Id, nameof(root));
                 lock (sync)
                 {
@@ -173,6 +182,7 @@ namespace Eggnog
             ExtractionCatalog.CurrentScope = Scope;
             try
             {
+                ThrowIfRestored();
                 var cell = ClassChecks.Require(Scope, root.Id, nameof(root));
                 lock (sync)
                 {
@@ -191,6 +201,20 @@ namespace Eggnog
         /// Gets the extraction sort of a sort of the scope's graph.
         /// </summary>
         Relations.Sort SortOf<TSort>() where TSort : struct, ISort<TSort> => Scope.Graph.Values.TypeOf<TSort>().ExtractionSort;
+
+        /// <summary>
+        /// Throws when the engine has restored its root since the extractor was made
+        /// (<see cref="Relations.EGraph.RestoreRoot"/>), which may have given out again the ids and types it read.
+        /// The first check once a call has entered the scope, before the class, the constructors defined since and the
+        /// sort are checked, so that such an extractor reports the restore whatever root it is passed, with the engine
+        /// extractor's text for one. Called under the scope's guard.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The root was restored.</exception>
+        void ThrowIfRestored()
+        {
+            if (Scope.Graph.Engine.Store.RestoreCount != restoresAtCreation)
+                throw new InvalidOperationException("The e-graph changed since the extractor was created; create a new one.");
+        }
 
         /// <summary>
         /// Throws when a constructor defined after the extractor has rows in the scope's view that extraction may use:
@@ -239,17 +263,15 @@ namespace Eggnog
 
                 var head = Scope.Graph.Extraction.HeadOf(node.Function);
                 var arguments = new object[children.Length];
-                var cells = new uint[children.Length];
                 for (var i = 0; i < children.Length; i++)
                 {
                     var child = children[i];
-                    cells[i] = child.Value.Rep;
                     arguments[i] = child.Kind == Relations.ExtractedTermKind.Node
                         ? wrapped[child]
                         : head.KeyArray[i].DecodeObject(child.Value.Rep, Scope);
                 }
 
-                wrapped.Add(node, new ExtractedTerm(head, new ClassId(node.Value.Rep, Scope.Origin), node.Cost, arguments, cells, Scope, node));
+                wrapped.Add(node, new ExtractedTerm(head, new ClassId(node.Value.Rep, Scope.Origin), node.Cost, arguments, node));
             }
 
             return wrapped[raw];

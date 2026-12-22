@@ -311,6 +311,32 @@ namespace Eggnog.Tests.Scheduling
         }
 
         /// <summary>
+        /// The matches answer only during the <see cref="IRuleScheduler.FilterMatches"/> call they are given to: a
+        /// match kept past it refuses its values, which the step reorders once the call returns.
+        /// </summary>
+        [Fact]
+        public void AMatchKeptPastItsCallRefusesItsValues()
+        {
+            var (graph, test, _, _) = Hundred();
+            RuleMatch kept = default;
+            long inside = -1;
+            var scheduler = graph.AddScheduler(new DelegateScheduler((_, matches) =>
+            {
+                kept = matches[0];
+                inside = kept.Get<long>("x");
+                matches.Choose(0);
+                return false;
+            }));
+
+            graph.Root.Run(Schedule.RunWith(scheduler, test));
+
+            Assert.InRange(inside, 0L, 100L);
+            var refused = Assert.Throws<InvalidOperationException>(() => kept.Get("x"));
+            Assert.Equal("A rule's matches are valid only during the FilterMatches call they were given to.", refused.Message);
+            Assert.Throws<InvalidOperationException>(() => kept.Get<long>("x"));
+        }
+
+        /// <summary>
         /// The worklists are bookkeeping: a step whose chosen matches change nothing changes nothing, and leaves the
         /// scope's <see cref="Scope.Version"/> as it was.
         /// </summary>

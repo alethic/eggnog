@@ -77,10 +77,37 @@ namespace Eggnog.Relations
         /// arguments.</remarks>
         public override TermId Reconstruct(ContainerView containers, Value value, TermDag dag, ReadOnlySpan<TermId> elements)
         {
+            return Reconstruct(TargetName(containers, value), dag, elements);
+        }
+
+        /// <summary>
+        /// Gets the name of the target of the function value <paramref name="value"/>, which its term names.
+        /// </summary>
+        /// <param name="containers">The containers of the context extracted from (<see cref="ContainerView"/>).</param>
+        /// <param name="value">The function value's id.</param>
+        /// <returns>The target's name.</returns>
+        /// <exception cref="InvalidOperationException">No function value of this sort has the id.</exception>
+        internal string TargetName(ContainerView containers, Value value)
+        {
             if (containers.TryGetContainer<FunctionContainer>(value.Rep, out var fn) == false)
                 throw new InvalidOperationException($"No function value of sort {Name} has id {value}.");
 
-            var name = target(fn.Target).Name;
+            return target(fn.Target).Name;
+        }
+
+        /// <summary>
+        /// Adds a function value of the target named <paramref name="name"/> to <paramref name="dag"/>, given the terms
+        /// of its partially applied arguments: <c>(unstable-fn "name" args)</c>, the term
+        /// <see cref="Reconstruct(ContainerView, Value, TermDag, ReadOnlySpan{TermId})"/> adds. An extracted term
+        /// (<see cref="ExtractedTerm"/>) adds it with the name it kept at extraction, so that it renders without
+        /// reading the containers again.
+        /// </summary>
+        /// <param name="name">The target's name (<see cref="TargetName"/>).</param>
+        /// <param name="dag">The term DAG.</param>
+        /// <param name="elements">The terms of the partially applied arguments.</param>
+        /// <returns>The function value's term.</returns>
+        internal TermId Reconstruct(string name, TermDag dag, ReadOnlySpan<TermId> elements)
+        {
             var children = new TermId[elements.Length + 1];
             children[0] = dag.Lit(new TermLiteral(stringType, default, LiteralText.String(name)));
             elements.CopyTo(children.AsSpan(1));

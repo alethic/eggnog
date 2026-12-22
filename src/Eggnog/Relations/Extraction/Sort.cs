@@ -79,12 +79,17 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Renders a value of this sort as text: a base sort's literal text, and the raw value for other sorts.
+        /// Gets the literal a base value of this sort extracts as, the one <see cref="ReconstructBase"/> adds: its base
+        /// value type, the value and its literal text.
         /// </summary>
         /// <param name="baseValues">The registry the value was boxed in.</param>
         /// <param name="value">The value.</param>
-        /// <returns>The text.</returns>
-        internal virtual string FormatValue(BaseValues baseValues, Value value) => value.ToString();
+        /// <returns>The literal.</returns>
+        /// <exception cref="InvalidOperationException">This is not a base sort.</exception>
+        internal virtual TermLiteral Literal(BaseValues baseValues, Value value)
+        {
+            throw new InvalidOperationException($"Sort {Name} is not a base sort.");
+        }
 
         /// <inheritdoc />
         public override string ToString() => Name;

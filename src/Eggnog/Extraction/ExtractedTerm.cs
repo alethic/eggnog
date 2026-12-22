@@ -6,14 +6,13 @@ namespace Eggnog
 
     /// <summary>
     /// One node of an extracted term: its head, its class, its tree cost and its arguments, each a decoded value or, for a
-    /// sort column, a subterm. Shared subterms are the same instance. Renders as egglog's extraction output.
+    /// sort column, a subterm. Shared subterms are the same instance. Renders as egglog's extraction output. It answers
+    /// and renders from what extraction found, whatever the graph does after.
     /// </summary>
     public sealed class ExtractedTerm
     {
 
         readonly object[] arguments;
-        readonly uint[] cells;
-        readonly Scope scope;
         readonly Relations.ExtractedTerm engine;
         string? text;
 
@@ -23,18 +22,15 @@ namespace Eggnog
         /// <param name="head">The constructor.</param>
         /// <param name="class">The node's class, with the extractor scope's origin.</param>
         /// <param name="cost">The tree cost.</param>
-        /// <param name="arguments">Each argument: a subterm for a sort column, the decoded value otherwise.</param>
-        /// <param name="cells">Each argument's cell.</param>
-        /// <param name="scope">The extractor's scope.</param>
+        /// <param name="arguments">Each argument: a subterm for a sort column, the value decoded at extraction
+        /// otherwise.</param>
         /// <param name="engine">The engine's term, which renders it.</param>
-        internal ExtractedTerm(ConstructorHandle head, ClassId @class, ulong cost, object[] arguments, uint[] cells, Scope scope, Relations.ExtractedTerm engine)
+        internal ExtractedTerm(ConstructorHandle head, ClassId @class, ulong cost, object[] arguments, Relations.ExtractedTerm engine)
         {
             Head = head;
             Class = @class;
             Cost = cost;
             this.arguments = arguments;
-            this.cells = cells;
-            this.scope = scope;
             this.engine = engine;
         }
 
@@ -82,7 +78,8 @@ namespace Eggnog
             ArgumentAt(index) as ExtractedTerm ?? throw new InvalidOperationException($"Argument {index} of {Head.Name} is a value, not a subterm.");
 
         /// <summary>
-        /// Gets argument <paramref name="index"/> decoded: the value, or for a sort column the subterm's class.
+        /// Gets argument <paramref name="index"/> as extraction decoded it: the value, or for a sort column the
+        /// subterm's class.
         /// </summary>
         /// <typeparam name="T">The argument's type.</typeparam>
         /// <param name="index">The argument, from 0.</param>
@@ -90,11 +87,11 @@ namespace Eggnog
         /// <exception cref="ArgumentException"><typeparamref name="T"/> is not the argument's type.</exception>
         public T Value<T>(int index)
         {
-            ArgumentAt(index);
+            var argument = ArgumentAt(index);
             if (Head.KeyArray[index] is not ColumnType<T> type)
                 throw new ArgumentException($"Argument {index} of {Head.Name} is a {Head.KeyArray[index].Name}, not a {ValueStore.DisplayName(typeof(T))}.", nameof(T));
 
-            return type.Decode(cells[index], scope);
+            return argument is ExtractedTerm child ? (T)type.Wrap(child.Class) : (T)argument;
         }
 
         /// <summary>
