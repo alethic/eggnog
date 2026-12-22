@@ -23,9 +23,10 @@ namespace Eggnog
         /// end.</param>
         /// <returns>What the run did.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">A ruleset of the schedule belongs to another graph, or an <c>Until</c>
-        /// condition cannot be checked here: it names a table or column type of another graph, or a class this scope
-        /// cannot use. All are refused before any work, so nothing is written.</exception>
+        /// <exception cref="ArgumentException">A ruleset of the schedule belongs to another graph or was defined
+        /// inside a push level that has been popped, or an <c>Until</c> condition cannot be checked here: it names a
+        /// table or column type of another graph or defined inside a push level that has been popped, or a class this
+        /// scope cannot use. All are refused before any work, so nothing is written.</exception>
         /// <exception cref="ArgumentOutOfRangeException">The iteration, time or row limit is negative.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen or faulted; a rule the schedule reaches
         /// writes a function whose merge is not a lattice and would run below the root (before any work); or the call
@@ -64,8 +65,13 @@ namespace Eggnog
                 var conditions = new List<Fact>();
                 schedule.Collect(rulesets, conditions);
                 foreach (var ruleset in rulesets)
+                {
                     if (ReferenceEquals(ruleset.Graph, Graph) == false)
                         throw new ArgumentException($"Ruleset '{ruleset.Name}' belongs to another graph.", nameof(schedule));
+
+                    if (PoppedHandles.IsPopped(ruleset))
+                        throw new ArgumentException(PoppedHandles.Message(ruleset), nameof(schedule));
+                }
 
                 foreach (var fact in conditions)
                     if (TermReader.Validate(this, fact) is { } error)
@@ -125,7 +131,8 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
-        /// <exception cref="ArgumentException">The cost model names a constructor or column type of another graph.</exception>
+        /// <exception cref="ArgumentException">The cost model names a constructor or column type of another graph, or
+        /// one defined inside a push level that has been popped.</exception>
         public Extractor CreateExtractor(CostModel? costs = null)
         {
             costs ??= CostModel.Default;
@@ -154,7 +161,8 @@ namespace Eggnog
         /// writable and in use on another thread, or has a <c>Write</c> batch open; or the call comes from a primitive,
         /// lattice, filter or cost function.</exception>
         /// <exception cref="ArgumentException">The cost model names a constructor or column type of another graph, or
-        /// the class value is not usable in this scope.</exception>
+        /// one defined inside a push level that has been popped; or the class value is not usable in this
+        /// scope.</exception>
         public ExtractedTerm Extract<TSort>(TSort root, CostModel? costs = null) where TSort : struct, ISort<TSort> =>
             CreateExtractor(costs).Extract(root);
 
@@ -174,7 +182,8 @@ namespace Eggnog
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
         /// <exception cref="ArgumentException">The cost model names a constructor or column type of another graph, or
-        /// the class value is not usable in this scope.</exception>
+        /// one defined inside a push level that has been popped; or the class value is not usable in this
+        /// scope.</exception>
         public IReadOnlyList<ExtractedTerm> ExtractVariants<TSort>(TSort root, int count, CostModel? costs = null) where TSort : struct, ISort<TSort>
         {
             ArgumentOutOfRangeException.ThrowIfNegative(count);

@@ -42,15 +42,20 @@ namespace Eggnog
         internal override void CollectSchedulerSteps(ICollection<RunWithSchedule> steps) => steps.Add(this);
 
         /// <summary>
-        /// Checks, before any work, that the step can run in <paramref name="scope"/>: its scheduler is not removed, and
-        /// every rule of the ruleset it reaches there can be scheduled, its head using a variable of its body, under a
-        /// name no other of them has, since a scheduler tells rules apart by name.
+        /// Checks, before any work, that the step can run in <paramref name="scope"/>: its scheduler was not added
+        /// inside a push level that has been popped and is not removed, and every rule of the ruleset it reaches there
+        /// can be scheduled, its head using a variable of its body, under a name no other of them has, since a
+        /// scheduler tells rules apart by name.
         /// </summary>
         /// <param name="scope">The scope the run starts in.</param>
-        /// <exception cref="ArgumentException">The scheduler was removed, a rule cannot be scheduled, or two rules share a
-        /// name.</exception>
+        /// <exception cref="ArgumentException">The scheduler was added inside a push level that has been popped or was
+        /// removed, a rule cannot be scheduled, or two rules share a name.</exception>
         internal void Check(Scope scope)
         {
+            // Before the removal test, which a popped scheduler also fails (RuleScheduler.IsRemoved).
+            if (PoppedHandles.IsPopped(Scheduler))
+                throw new ArgumentException(PoppedHandles.Message(Scheduler));
+
             if (Scheduler.IsRemoved)
                 throw new ArgumentException($"Scheduler {Scheduler.Name} was removed.");
 

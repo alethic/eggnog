@@ -215,7 +215,8 @@ namespace Eggnog
         /// <param name="table">The table.</param>
         /// <returns>The row count.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">The table belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, or was defined inside a push level
+        /// that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
@@ -245,7 +246,8 @@ namespace Eggnog
         /// <param name="table">The table.</param>
         /// <returns>The rows.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">The table belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, or was defined inside a push level
+        /// that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
@@ -317,8 +319,8 @@ namespace Eggnog
         /// </summary>
         /// <param name="query">The query.</param>
         /// <returns>Whether it has a match.</returns>
-        /// <exception cref="ArgumentException">The query belongs to another graph, or holds a class this scope cannot
-        /// use.</exception>
+        /// <exception cref="ArgumentException">The query belongs to another graph or was defined inside a push level
+        /// that has been popped, or holds a class this scope cannot use.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
@@ -339,8 +341,8 @@ namespace Eggnog
         /// </summary>
         /// <param name="query">The query.</param>
         /// <returns>The number of matches.</returns>
-        /// <exception cref="ArgumentException">The query belongs to another graph, or holds a class this scope cannot
-        /// use.</exception>
+        /// <exception cref="ArgumentException">The query belongs to another graph or was defined inside a push level
+        /// that has been popped, or holds a class this scope cannot use.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
@@ -365,8 +367,8 @@ namespace Eggnog
         /// </summary>
         /// <param name="query">The query.</param>
         /// <param name="callback">Receives each match; returns <c>false</c> to stop.</param>
-        /// <exception cref="ArgumentException">The query belongs to another graph, or holds a class this scope cannot
-        /// use.</exception>
+        /// <exception cref="ArgumentException">The query belongs to another graph or was defined inside a push level
+        /// that has been popped, or holds a class this scope cannot use.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
@@ -422,12 +424,16 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Checks that a query belongs to this scope's graph.
+        /// Checks that a query belongs to this scope's graph and was not defined inside a push level that has been
+        /// popped; <see cref="CompiledQuery.Acquire"/> tests the level again under the guard.
         /// </summary>
         void CheckQuery(Query query)
         {
             if (ReferenceEquals(query.Graph, Graph) == false)
                 throw new ArgumentException($"Query '{query.Name}' belongs to another graph.", nameof(query));
+
+            if (PoppedHandles.IsPopped(query.Compiled))
+                throw new ArgumentException(PoppedHandles.Message(query), nameof(query));
         }
 
     }

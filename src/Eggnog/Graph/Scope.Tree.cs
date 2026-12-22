@@ -225,7 +225,8 @@ namespace Eggnog
         /// <param name="name">The rule's name.</param>
         /// <param name="define">Collects the rule.</param>
         /// <returns>The rule.</returns>
-        /// <exception cref="ArgumentException">The ruleset belongs to another graph, or the name is empty.</exception>
+        /// <exception cref="ArgumentException">The ruleset belongs to another graph or was defined inside a push level
+        /// that has been popped, or the name is empty.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen, faulted, or in use on another thread; or the
         /// call comes from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
@@ -248,6 +249,10 @@ namespace Eggnog
             {
                 if (IsFrozen)
                     throw new InvalidOperationException($"Scope '{Path}' is frozen; its local rules are fixed");
+
+                // Tested under the guard: a pop holds the root's, and a child's root is frozen and holds no level.
+                if (PoppedHandles.IsPopped(ruleset))
+                    throw new ArgumentException(PoppedHandles.Message(ruleset), nameof(ruleset));
 
                 if (Guard.InObserver)
                     throw new InvalidOperationException("Not allowed inside a run observer");
@@ -287,7 +292,8 @@ namespace Eggnog
         /// <param name="define">Called once for each rule with its builder: declares the variables, adds the conditions
         /// (When and Where) and returns the two sides, each of which must be a pattern.</param>
         /// <returns>The two rules.</returns>
-        /// <exception cref="ArgumentException">The ruleset belongs to another graph, or the name is empty.</exception>
+        /// <exception cref="ArgumentException">The ruleset belongs to another graph or was defined inside a push level
+        /// that has been popped, or the name is empty.</exception>
         /// <exception cref="InvalidOperationException">As for <see cref="DefineRule"/>.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
         /// <exception cref="RuleDefinitionException">A rule is not valid; nothing is registered.</exception>
@@ -311,6 +317,10 @@ namespace Eggnog
             {
                 if (IsFrozen)
                     throw new InvalidOperationException($"Scope '{Path}' is frozen; its local rules are fixed");
+
+                // Tested under the guard: a pop holds the root's, and a child's root is frozen and holds no level.
+                if (PoppedHandles.IsPopped(ruleset))
+                    throw new ArgumentException(PoppedHandles.Message(ruleset), nameof(ruleset));
 
                 if (Guard.InObserver)
                     throw new InvalidOperationException("Not allowed inside a run observer");

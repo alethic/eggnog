@@ -42,7 +42,8 @@ namespace Eggnog
         /// <param name="scheduler">The scheduler.</param>
         /// <returns>Whether it was not removed before.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="scheduler"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException">The scheduler belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The scheduler belongs to another graph, or was added inside a push level
+        /// that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The call comes from a primitive, lattice, filter, cost function or
         /// scheduler.</exception>
         public bool RemoveScheduler(RuleScheduler scheduler)
@@ -54,6 +55,10 @@ namespace Eggnog
 
             lock (DefinitionLock)
             {
+                // Under the lock, which a pop holds. A popped scheduler's forms went with its level: none is freed.
+                if (PoppedHandles.IsPopped(scheduler))
+                    throw new ArgumentException(PoppedHandles.Message(scheduler), nameof(scheduler));
+
                 schedulers.Remove(scheduler);
                 return scheduler.Remove();
             }

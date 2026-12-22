@@ -109,14 +109,14 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets whether the query is disposed.
+        /// Gets whether the query is disposed, or was defined inside a push level that has been popped.
         /// </summary>
         public bool IsDisposed
         {
             get
             {
                 lock (sync)
-                    return disposed;
+                    return disposed || PoppedHandles.IsPopped(this);
             }
         }
 
@@ -137,11 +137,16 @@ namespace Eggnog
         /// <summary>
         /// Starts a call that uses the query.
         /// </summary>
+        /// <exception cref="ArgumentException">The query was defined inside a push level that has been popped, whether
+        /// or not it is disposed.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         public void Acquire()
         {
             lock (sync)
             {
+                if (PoppedHandles.IsPopped(this))
+                    throw new ArgumentException(PoppedHandles.Message(Query), "query");
+
                 if (disposed)
                     throw new ObjectDisposedException(Query.Name, $"Query '{Query.Name}' is disposed.");
 
@@ -167,14 +172,16 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Marks the query disposed and frees its variants once no call uses it. Never throws.
+        /// Marks the query disposed and frees its variants once no call uses it. Never throws. A query defined inside a
+        /// push level that has been popped frees nothing: its variants went with the level.
         /// </summary>
-        /// <returns><c>true</c> the first time; <c>false</c> when the query was disposed already.</returns>
+        /// <returns><c>true</c> the first time; <c>false</c> when the query was disposed already, or was defined inside
+        /// a popped level.</returns>
         public bool Dispose()
         {
             lock (sync)
             {
-                if (disposed)
+                if (disposed || PoppedHandles.IsPopped(this))
                     return false;
 
                 disposed = true;

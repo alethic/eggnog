@@ -18,7 +18,8 @@ namespace Eggnog
         /// <param name="scope">The scope read.</param>
         /// <param name="table">The table.</param>
         /// <returns>The row count.</returns>
-        /// <exception cref="ArgumentException">The table belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, or was defined inside a push level
+        /// that has been popped.</exception>
         public static long Count(Scope scope, TableHandle table)
         {
             CheckTable(scope, table);
@@ -33,7 +34,8 @@ namespace Eggnog
         /// <param name="scope">The scope read.</param>
         /// <param name="table">The table.</param>
         /// <returns>The rows.</returns>
-        /// <exception cref="ArgumentException">The table belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, or was defined inside a push level
+        /// that has been popped.</exception>
         public static IReadOnlyList<TableRow> Read(Scope scope, TableHandle table)
         {
             var columns = table.Columns;
@@ -61,7 +63,8 @@ namespace Eggnog
         /// <param name="scope">The scope read.</param>
         /// <param name="table">The table.</param>
         /// <returns>The rows: their cells (keys, then the output unless the table is a relation) and subsumption.</returns>
-        /// <exception cref="ArgumentException">The table belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, or was defined inside a push level
+        /// that has been popped.</exception>
         public static List<(uint[] Cells, bool Subsumed)> ReadCells(Scope scope, TableHandle table)
         {
             CheckTable(scope, table);
@@ -139,7 +142,8 @@ namespace Eggnog
         /// <param name="scope">The scope read.</param>
         /// <param name="table">The table.</param>
         /// <returns>The rows: their cells (keys, then the output unless the table is a relation) and subsumption.</returns>
-        /// <exception cref="ArgumentException">The table belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, or was defined inside a push level
+        /// that has been popped.</exception>
         public static List<(uint[] Cells, bool Subsumed)> ReadCellsInTableOrder(Scope scope, TableHandle table)
         {
             CheckTable(scope, table);
@@ -192,14 +196,19 @@ namespace Eggnog
             type.Kind == ColumnKind.Sort ? new ClassId(cell, scope.Origin) : type.DecodeObject(cell, scope);
 
         /// <summary>
-        /// Checks that a table read belongs to the scope's graph.
+        /// Checks that a table read belongs to the scope's graph and was not defined inside a push level that has been
+        /// popped.
         /// </summary>
-        /// <exception cref="ArgumentException">The table belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, or was defined inside a push level
+        /// that has been popped.</exception>
         static void CheckTable(Scope scope, TableHandle table)
         {
             ArgumentNullException.ThrowIfNull(table);
             if (ReferenceEquals(table.Graph, scope.Graph) == false)
                 throw new ArgumentException($"Table '{table.Name}' belongs to another graph.", nameof(table));
+
+            if (PoppedHandles.IsPopped(table))
+                throw new ArgumentException(PoppedHandles.Message(table), nameof(table));
         }
 
     }

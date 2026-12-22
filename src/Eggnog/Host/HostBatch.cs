@@ -101,8 +101,9 @@ namespace Eggnog
         /// </summary>
         /// <param name="term">The term.</param>
         /// <returns>The cell: canonical, or fresh.</returns>
-        /// <exception cref="ArgumentException">The term is not ground, applies a relation, belongs to another graph, or
-        /// holds a class value this scope cannot use.</exception>
+        /// <exception cref="ArgumentException">The term is not ground, applies a relation, belongs to another graph,
+        /// names a table or column type defined inside a push level that has been popped, or holds a class value this
+        /// scope cannot use.</exception>
         /// <exception cref="InvalidOperationException">A function it reads has no value for its keys.</exception>
         /// <exception cref="RuleEvaluationException">A primitive it computes threw, or has no result.</exception>
         public uint PlanTerm(Term term)
@@ -419,7 +420,8 @@ namespace Eggnog
         /// </summary>
         /// <param name="term">The term: an application of a subsumable constructor.</param>
         /// <exception cref="ArgumentException">The constructor is not subsumable, or a subterm reads a function,
-        /// computes, is a variable, belongs to another graph, or holds a class value this scope cannot use.</exception>
+        /// computes, is a variable, belongs to another graph, names a table or column type defined inside a push level
+        /// that has been popped, or holds a class value this scope cannot use.</exception>
         public void PlanSubsume(Term term)
         {
             ArgumentNullException.ThrowIfNull(term);
@@ -999,13 +1001,17 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets the column type of a constant.
+        /// Gets the column type of a constant, checking that it is of the batch's graph and was not registered inside a
+        /// push level that has been popped.
         /// </summary>
         ColumnType TypeOf(TermShape shape)
         {
             var type = shape.ConstantType ?? graph.Values.TypeOf(shape.ClrType);
             if (type.Store is not null && ReferenceEquals(type.Store, graph.Values) == false)
                 throw new ArgumentException($"Column type {type.Name} belongs to another graph.");
+
+            if (PoppedHandles.IsPopped(type))
+                throw new ArgumentException(PoppedHandles.Message(type));
 
             return type;
         }
@@ -1016,12 +1022,16 @@ namespace Eggnog
         ColumnType TypeOf(Type clrType) => graph.Values.TypeOf(clrType);
 
         /// <summary>
-        /// Checks that a table belongs to the scope's graph.
+        /// Checks that a table belongs to the scope's graph and was not defined inside a push level that has been
+        /// popped.
         /// </summary>
         void CheckTable(TableHandle table)
         {
             if (ReferenceEquals(table.Graph, graph) == false)
                 throw new ArgumentException($"Table '{table.Name}' belongs to another graph.");
+
+            if (PoppedHandles.IsPopped(table))
+                throw new ArgumentException(PoppedHandles.Message(table));
         }
 
         /// <summary>

@@ -164,7 +164,8 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Checks that the call has not returned and the table is the read's graph's.
+        /// Checks that the call has not returned and the table is the read's graph's, not defined inside a push level
+        /// that has been popped.
         /// </summary>
         void Check(TableHandle table)
         {
@@ -174,6 +175,9 @@ namespace Eggnog
             ArgumentNullException.ThrowIfNull(table);
             if (ReferenceEquals(table.Graph, Scope.Graph) == false || table.Index < 0)
                 throw Refuse(new ArgumentException($"Table '{table.Name}' belongs to another graph.", nameof(table)));
+
+            if (PoppedHandles.IsPopped(table))
+                throw Refuse(new ArgumentException(PoppedHandles.Message(table), nameof(table)));
         }
 
         /// <summary>

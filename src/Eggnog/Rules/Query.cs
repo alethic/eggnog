@@ -44,14 +44,16 @@ namespace Eggnog
         public IReadOnlyList<Term> Variables { get; }
 
         /// <summary>
-        /// Gets whether <see cref="Dispose"/> has been called.
+        /// Gets whether <see cref="Dispose"/> has been called, or the query was defined inside a push level that has
+        /// been popped.
         /// </summary>
         public bool IsDisposed => Compiled.IsDisposed;
 
         /// <summary>
         /// Disposes the query: never throws. Later use throws <see cref="ObjectDisposedException"/>; the query's
         /// engine rule and call sites are freed once no call is using it, and its name may be defined again. A second
-        /// call does nothing.
+        /// call does nothing, and so does a call on a query defined inside a push level that has been popped, whose
+        /// engine rule went with the level and whose use throws <see cref="ArgumentException"/>.
         /// </summary>
         public void Dispose()
         {

@@ -524,9 +524,9 @@ namespace Eggnog
             DefineTable(() => sort.CreateUntypedConstructor(), name, TableKind.Constructor, Copy(keys), sort ?? throw new ArgumentNullException(nameof(sort)), TableSettings.Of(options), null, cost);
 
         /// <summary>
-        /// Defines a table: validates, then under the definition lock adds the engine function
-        /// (<see cref="AddEngineTable"/>, which enters the root's guard while the root is writable) and publishes the
-        /// handle.
+        /// Defines a table: validates, then under the definition lock checks that no column type was registered inside
+        /// a push level that has been popped, adds the engine function (<see cref="AddEngineTable"/>, which enters the
+        /// root's guard while the root is writable) and publishes the handle.
         /// </summary>
         T DefineTable<T>(Func<T> create, string name, TableKind kind, ColumnType[] keys, ColumnType? output, TableSettings settings, ValueLattice? lattice, ulong cost,
             FunctionMergeDefinition? merge = null)
@@ -574,6 +574,12 @@ namespace Eggnog
 
             lock (DefinitionLock)
             {
+                foreach (var key in keys)
+                    CheckOwnLevel(key);
+
+                if (output is not null)
+                    CheckOwnLevel(output);
+
                 if (tablesByName.ContainsKey(name))
                     throw new ArgumentException($"A table named '{name}' is already defined.", nameof(name));
 
@@ -726,6 +732,16 @@ namespace Eggnog
         {
             if (ReferenceEquals(type.Store, Values) == false)
                 throw new ArgumentException($"Column type {type.Name} belongs to another graph.");
+        }
+
+        /// <summary>
+        /// Checks that a column type of a table being defined was not registered inside a push level that has been
+        /// popped. Called under the definition lock, under which the table records its own level.
+        /// </summary>
+        static void CheckOwnLevel(ColumnType type)
+        {
+            if (PoppedHandles.IsPopped(type))
+                throw new ArgumentException(PoppedHandles.Message(type));
         }
 
         /// <summary>

@@ -47,9 +47,10 @@ namespace Eggnog
         public string Name { get; }
 
         /// <summary>
-        /// Gets whether it was removed (<see cref="EGraph.RemoveScheduler"/>); a run that would step it is refused.
+        /// Gets whether it was removed (<see cref="EGraph.RemoveScheduler"/>), or was added inside a push level that
+        /// has been popped; a run that would step it is refused.
         /// </summary>
-        public bool IsRemoved => removed;
+        public bool IsRemoved => removed || PoppedHandles.IsPopped(this);
 
         /// <inheritdoc />
         public override string ToString() => Name;
@@ -78,12 +79,15 @@ namespace Eggnog
         /// <param name="compiled">The rule.</param>
         /// <returns>The scheduled rule.</returns>
         /// <exception cref="ArgumentException">The head uses no variable of the body.</exception>
-        /// <exception cref="InvalidOperationException">The scheduler was removed, or another thread is using the writable
-        /// root.</exception>
+        /// <exception cref="InvalidOperationException">The scheduler was added inside a push level that has been popped
+        /// or was removed, or another thread is using the writable root.</exception>
         internal ScheduledRule Schedule(CompiledRule compiled)
         {
             lock (Graph.DefinitionLock)
             {
+                if (PoppedHandles.IsPopped(this))
+                    throw new InvalidOperationException(PoppedHandles.Message(this));
+
                 if (removed)
                     throw new InvalidOperationException($"Scheduler {Name} was removed.");
 

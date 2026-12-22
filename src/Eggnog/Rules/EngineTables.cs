@@ -185,8 +185,9 @@ namespace Eggnog
         /// <param name="keys">One value per key column.</param>
         /// <param name="value">The value, when the key has a row.</param>
         /// <returns>Whether the key has a row.</returns>
-        /// <exception cref="ArgumentException">The table is a relation or not of the call's graph, its output is not of the
-        /// type, or a value is not of its column's type.</exception>
+        /// <exception cref="ArgumentException">The table is a relation, not of the call's graph or defined inside a
+        /// push level that has been popped, its output is not of the type, or a value is not of its column's
+        /// type.</exception>
         public bool TryLookup<T>(TableHandle table, ReadOnlySpan<object> keys, out T value)
         {
             value = default!;
@@ -210,7 +211,8 @@ namespace Eggnog
         /// <summary>
         /// Reads the output of a function's row at keys' cells, the class canonical through the state (<see cref="Find"/>).
         /// </summary>
-        /// <exception cref="ArgumentException">The function belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The function belongs to another graph, or was defined inside a push
+        /// level that has been popped.</exception>
         public bool TryLookupCell(FunctionHandle table, ReadOnlySpan<uint> keys, out uint value)
         {
             CheckTable(table, writes: false);
@@ -226,8 +228,8 @@ namespace Eggnog
         /// <summary>
         /// Reads the output of a function's row at keys, as a value.
         /// </summary>
-        /// <exception cref="ArgumentException">The function belongs to another graph, or a key is not of its column's type
-        /// or not usable here.</exception>
+        /// <exception cref="ArgumentException">The function belongs to another graph or was defined inside a push level
+        /// that has been popped, or a key is not of its column's type or not usable here.</exception>
         public bool TryLookupObject(FunctionHandle table, ReadOnlySpan<object> keys, out object? value)
         {
             value = null;
@@ -242,8 +244,8 @@ namespace Eggnog
         /// <summary>
         /// Gets or makes the class of a constructor's term at keys' cells: egglog's <c>lookup_or_insert</c>.
         /// </summary>
-        /// <exception cref="ArgumentException">The constructor belongs to another graph, or may not be written
-        /// here.</exception>
+        /// <exception cref="ArgumentException">The constructor belongs to another graph, was defined inside a push
+        /// level that has been popped, or may not be written here.</exception>
         public uint MakeCell(ConstructorHandle constructor, ReadOnlySpan<uint> keys)
         {
             CheckTable(constructor, writes: true);
@@ -266,8 +268,9 @@ namespace Eggnog
         /// Encodes the keys of a row of <paramref name="table"/>, with <paramref name="extra"/> free cells after them,
         /// checking that the call may use the table.
         /// </summary>
-        /// <exception cref="ArgumentException">The table belongs to another graph or may not be written here, or a value
-        /// is not of its column's type or not usable here.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, was defined inside a push level that
+        /// has been popped or may not be written here, or a value is not of its column's type or not usable
+        /// here.</exception>
         public uint[] Row(TableHandle table, ReadOnlySpan<object> keys, int extra, bool writes)
         {
             if (TryRow(table, keys, extra, writes, out var row) == false)
@@ -332,13 +335,17 @@ namespace Eggnog
         /// <summary>
         /// Checks that the call may read, or with <paramref name="writes"/> write, <paramref name="table"/>.
         /// </summary>
-        /// <exception cref="ArgumentException">The table belongs to another graph, or may not be written here.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, was defined inside a push level that
+        /// has been popped, or may not be written here.</exception>
         public void CheckTable(TableHandle table, bool writes)
         {
             ArgumentNullException.ThrowIfNull(table);
             _ = State;
             if (ReferenceEquals(table.Graph, Scope.Graph) == false || table.Index < 0)
                 throw Refuse(new ArgumentException($"Table '{table.Name}' belongs to another graph.", nameof(table)));
+
+            if (PoppedHandles.IsPopped(table))
+                throw Refuse(new ArgumentException(PoppedHandles.Message(table), nameof(table)));
 
             if (writes && Scope.IsRoot == false && table is FunctionHandle { Merge: not null })
                 throw Refuse(new ArgumentException(

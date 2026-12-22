@@ -43,8 +43,9 @@ namespace Eggnog
         /// <param name="inputs">The function sort's inputs.</param>
         /// <param name="output">The function sort's output.</param>
         /// <returns>The target.</returns>
-        /// <exception cref="ArgumentException">The target is not a table of the graph or a primitive, or its signature
-        /// does not end with the sort's inputs and output.</exception>
+        /// <exception cref="ArgumentException">The target is not a table of the graph or a primitive, is a table
+        /// defined inside a push level that has been popped, or its signature does not end with the sort's inputs and
+        /// output.</exception>
         public FnTarget Resolve(object target, ColumnType[] inputs, ColumnType output)
         {
             ArgumentNullException.ThrowIfNull(target);
@@ -86,6 +87,9 @@ namespace Eggnog
                 {
                     if (ReferenceEquals(table.Graph, graph) == false)
                         throw new ArgumentException($"Table '{table.Name}' belongs to another graph.", nameof(target));
+
+                    if (PoppedHandles.IsPopped(table))
+                        throw new ArgumentException(PoppedHandles.Message(table), nameof(target));
 
                     if (table.IsRelation)
                         throw FnValue.RelationIsNoTarget(table);

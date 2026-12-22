@@ -55,7 +55,8 @@ namespace Eggnog
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
         /// <exception cref="RuleDefinitionException">The rule is not valid; nothing is registered.</exception>
-        /// <exception cref="InvalidOperationException">Called from a primitive, lattice, filter or cost function.</exception>
+        /// <exception cref="InvalidOperationException">Called from a primitive, lattice, filter or cost function; or
+        /// the ruleset was defined inside a push level that has been popped.</exception>
         public Rule DefineRule(string name, Action<RuleBuilder> define)
         {
             EngineCallMarker.ThrowIfActive();
@@ -73,6 +74,7 @@ namespace Eggnog
 
             lock (Graph.DefinitionLock)
             {
+                ThrowIfPopped();
                 var rule = RuleCompiler.Compile(Graph, builder.Draft, this, null);
                 Add(rule);
                 return rule.Rule;
@@ -103,6 +105,7 @@ namespace Eggnog
             var (forward, backward) = BiRewrite.Draft(Graph, name, define);
             lock (Graph.DefinitionLock)
             {
+                ThrowIfPopped();
                 var (first, second) = BiRewrite.Compile(Graph, forward, backward, this, null);
                 Add(first, second);
                 return (first.Rule, second.Rule);
@@ -131,6 +134,17 @@ namespace Eggnog
         /// (<see cref="Scope.CurrentLevel"/>); <c>null</c> when the root held none.
         /// </summary>
         internal PushLevel? Level { get; }
+
+        /// <summary>
+        /// Refuses a global rule of a ruleset defined inside a push level that has been popped. Called under the
+        /// definition lock, which a pop holds.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The ruleset was defined inside a popped level.</exception>
+        void ThrowIfPopped()
+        {
+            if (PoppedHandles.IsPopped(this))
+                throw new InvalidOperationException(PoppedHandles.Message(this));
+        }
 
         /// <summary>
         /// Appends compiled rules in one copy-on-write publication, so that a run sees all of them or none. Called under

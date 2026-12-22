@@ -109,7 +109,8 @@ namespace Eggnog
 
         /// <inheritdoc />
         /// <exception cref="ArgumentException">The expression holds a variable other than the old and the new value, a
-        /// class constant the root may not use, or a table of another graph.</exception>
+        /// class constant the root may not use, a table of another graph, or a table or column type defined inside a
+        /// push level that has been popped.</exception>
         public override Relations.MergeFn CreateMergeFn(EGraph graph, string functionName, ColumnType type, List<Relations.ExternalFunctionId> registered) =>
             Lower(graph, functionName, body, registered);
 
@@ -218,6 +219,9 @@ namespace Eggnog
                     if (ReferenceEquals(table.Graph, graph) == false)
                         throw new ArgumentException($"The merge {Name} of '{functionName}' calls '{table.Name}', a table of another graph.", "merge");
 
+                    if (PoppedHandles.IsPopped(table))
+                        throw new ArgumentException($"The merge {Name} of '{functionName}': {PoppedHandles.Clause(table)}.", "merge");
+
                     return Relations.MergeFn.Function(table.Function, LowerAll(graph, functionName, shape.Arguments, registered));
                 }
                 default:
@@ -279,6 +283,9 @@ namespace Eggnog
             var type = constantType ?? graph.Values.TypeOf(clrType);
             if (type.Store is not null && ReferenceEquals(type.Store, graph.Values) == false)
                 throw new ArgumentException($"Column type {type.Name} belongs to another graph.", "merge");
+
+            if (PoppedHandles.IsPopped(type))
+                throw new ArgumentException(PoppedHandles.Message(type), "merge");
 
             return type;
         }

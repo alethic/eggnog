@@ -86,7 +86,8 @@ namespace Eggnog
         /// </summary>
         /// <param name="costs">The cost model.</param>
         /// <returns>The schema.</returns>
-        /// <exception cref="ArgumentException">The model marks a constructor of another graph.</exception>
+        /// <exception cref="ArgumentException">The model marks a constructor of another graph, or one defined inside a
+        /// push level that has been popped.</exception>
         public Relations.ExtractionSchema SchemaFor(CostModel costs)
         {
             var marked = new HashSet<ConstructorHandle>(ReferenceEqualityComparer.Instance);
@@ -118,7 +119,8 @@ namespace Eggnog
         /// </summary>
         /// <param name="costs">The cost model.</param>
         /// <returns>The engine cost model.</returns>
-        /// <exception cref="ArgumentException">The model names a constructor or column type of another graph.</exception>
+        /// <exception cref="ArgumentException">The model names a constructor or column type of another graph, or one
+        /// defined inside a push level that has been popped.</exception>
         public Relations.CostModel EngineCosts(CostModel costs) => engineCosts.GetValue(costs, Convert);
 
         /// <summary>
@@ -225,21 +227,28 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Checks that a constructor belongs to the graph.
+        /// Checks that a constructor belongs to the graph and was not defined inside a push level that has been popped.
         /// </summary>
         void CheckHead(ConstructorHandle head)
         {
             if (ReferenceEquals(head.Graph, graph) == false)
                 throw new ArgumentException($"Constructor '{head.Name}' of the cost model belongs to another graph.");
+
+            if (PoppedHandles.IsPopped(head))
+                throw new ArgumentException(PoppedHandles.Message(head));
         }
 
         /// <summary>
-        /// Checks that a column type belongs to the graph.
+        /// Checks that a column type belongs to the graph and was not registered inside a push level that has been
+        /// popped.
         /// </summary>
         void CheckType(ColumnType type)
         {
             if (ReferenceEquals(type.Store, graph.Values) == false)
                 throw new ArgumentException($"Column type {type.Name} of the cost model belongs to another graph.");
+
+            if (PoppedHandles.IsPopped(type))
+                throw new ArgumentException(PoppedHandles.Message(type));
         }
 
     }

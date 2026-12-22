@@ -342,6 +342,34 @@ namespace Eggnog.Tests.Rules
             Assert.Throws<ArgumentException>(() => run.Graph.Engine.GetRuleInfo(variant.Id));
         }
 
+        /// <summary>
+        /// A disposed query run on a root that another thread's run holds reports the busy root, not the disposal: a
+        /// call enters the scope's guard before it acquires the query, so every acquisition at the writable root is
+        /// made under its guard.
+        /// </summary>
+        [Fact]
+        public void ADisposedQueryOnABusyRootReportsTheBusyRoot()
+        {
+            using var run = new BlockingRun();
+            var seeds = run.Graph.DefineQuery("seeds", q =>
+            {
+                var x = q.Var<long>("x");
+                q.When(run.Seed.Of(x));
+            });
+            seeds.Dispose();
+            run.Start();
+
+            const string Busy = "Scope 'root' is in use on another thread; only children of a frozen scope may run concurrently";
+            Assert.Equal(Busy, Assert.Throws<InvalidOperationException>(() => run.Graph.Root.Any(seeds)).Message);
+            Assert.Equal(Busy, Assert.Throws<InvalidOperationException>(() => run.Graph.Root.Count(seeds)).Message);
+            Assert.Equal(Busy, Assert.Throws<InvalidOperationException>(() => run.Graph.Root.ForEachMatch(seeds, _ => true)).Message);
+            Assert.Equal(0, seeds.Compiled.Users);
+
+            run.Finish();
+            Assert.Throws<ObjectDisposedException>(() => run.Graph.Root.Any(seeds));
+            Assert.Throws<ObjectDisposedException>(() => run.Graph.Root.ForEachMatch(seeds, _ => true));
+        }
+
         [Fact]
         public void DisposalFromAPrimitiveIsDeferredToTheNextEngineCall()
         {

@@ -259,18 +259,22 @@ namespace Eggnog
             ConstantTypeOf(shape) is { } type ? LiteralOrder.Parts(type, shape.Constant!, graph.Values) : null;
 
         /// <summary>
-        /// Gets a constant's column type, or <c>null</c> when it is not registered or belongs to another graph, which the
-        /// lowering refuses.
+        /// Gets a constant's column type, or <c>null</c> when it is not registered, belongs to another graph or was
+        /// registered inside a push level that has been popped, which the lowering refuses.
         /// </summary>
         ColumnType? ConstantTypeOf(TermShape shape)
         {
             var type = shape.ConstantType ?? (graph.Values.TryGetType(shape.ClrType, out var known) ? known : null);
-            return type is null || (type.Store is not null && ReferenceEquals(type.Store, graph.Values) == false) ? null : type;
+            if (type is null || (type.Store is not null && ReferenceEquals(type.Store, graph.Values) == false))
+                return null;
+
+            return PoppedHandles.IsPopped(type) ? null : type;
         }
 
         /// <summary>
         /// Interns a constant's value ahead of the lowering. A constant the lowering refuses, of a type that is not
-        /// registered or belongs to another graph, or that holds classes, is left to it, as is one its type refuses.
+        /// registered, belongs to another graph or was registered inside a push level that has been popped, or that
+        /// holds classes, is left to it, as is one its type refuses.
         /// </summary>
         void InternConstant(TermShape shape)
         {
@@ -1057,21 +1061,28 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Checks that a table belongs to the graph.
+        /// Checks that a table belongs to the graph and was not defined inside a push level that has been popped.
         /// </summary>
         void CheckTable(TableHandle table)
         {
             if (ReferenceEquals(table.Graph, graph) == false)
                 throw Error($"table '{table.Name}' belongs to another graph");
+
+            if (PoppedHandles.IsPopped(table))
+                throw Error(PoppedHandles.Clause(table));
         }
 
         /// <summary>
-        /// Checks that a column type belongs to the graph.
+        /// Checks that a column type belongs to the graph and was not registered inside a push level that has been
+        /// popped.
         /// </summary>
         void CheckStore(ColumnType type)
         {
             if (type.Store is not null && ReferenceEquals(type.Store, graph.Values) == false)
                 throw Error($"column type {type.Name} belongs to another graph");
+
+            if (PoppedHandles.IsPopped(type))
+                throw Error(PoppedHandles.Clause(type));
         }
 
         /// <summary>
