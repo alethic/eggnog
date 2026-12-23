@@ -294,7 +294,7 @@ namespace Eggnog.Tests.Scheduling
 
         /// <summary>
         /// A rule whose head uses no variable of its body cannot be scheduled, where egglog at 5e655cae panics: refused
-        /// before any work.
+        /// before any work, the refusal naming the run's parameter <c>schedule</c>.
         /// </summary>
         [Fact]
         public void ARuleWhoseHeadUsesNoVariableIsRefused()
@@ -312,6 +312,7 @@ namespace Eggnog.Tests.Scheduling
             var e = Assert.Throws<ArgumentException>(() => graph.Root.Run(Schedule.RunWith(scheduler, test)));
 
             Assert.Contains("cannot be scheduled", e.Message, StringComparison.Ordinal);
+            Assert.Equal("schedule", e.ParamName);
             Assert.Equal(0, graph.Root.CountRows(flag));
         }
 
@@ -350,7 +351,7 @@ namespace Eggnog.Tests.Scheduling
             Assert.True(scheduler.IsRemoved);
             Assert.NotEmpty(graph.DeferredFrees);
             var removed = Assert.Throws<ArgumentException>(() => graph.Root.Run(Schedule.RunWith(scheduler, test)));
-            Assert.Equal("Scheduler scheduler0 was removed.", removed.Message);
+            Assert.Equal(ArgumentRefusal.Message("Scheduler scheduler0 was removed.", "schedule"), removed.Message);
             graph.Root.Run(test);
             Assert.Empty(graph.DeferredFrees);
             Assert.Equal(101, graph.Root.CountRows(s));
@@ -394,10 +395,10 @@ namespace Eggnog.Tests.Scheduling
             const string Popped = "Scheduler scheduler1 was added inside a push level that has been popped.";
             Assert.Equal("scheduler1", inside.Name);
             Assert.True(inside.IsRemoved);
-            Assert.Equal(Refused(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => Schedule.RunWith(inside, test)).Message);
-            Assert.Equal(Popped, Assert.Throws<ArgumentException>(() => graph.Root.Run(step)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => Schedule.RunWith(inside, test)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "schedule"), Assert.Throws<ArgumentException>(() => graph.Root.Run(step)).Message);
             Assert.Equal(Popped, Assert.Throws<InvalidOperationException>(() => inside.Schedule(test.Compiled[0])).Message);
-            Assert.Equal(Refused(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => graph.RemoveScheduler(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => graph.RemoveScheduler(inside)).Message);
             Assert.Equal(0, graph.Root.CountRows(s));
             Assert.False(before.IsRemoved);
 
@@ -539,14 +540,6 @@ namespace Eggnog.Tests.Scheduling
 
             return (graph, test, s, rule);
         }
-
-        /// <summary>
-        /// The message of an <see cref="ArgumentException"/> of <paramref name="message"/> for a parameter.
-        /// </summary>
-        /// <param name="message">The exception's own message.</param>
-        /// <param name="parameter">The parameter's name.</param>
-        /// <returns>The message with the parameter's name.</returns>
-        static string Refused(string message, string parameter) => new ArgumentException(message, parameter).Message;
 
     }
 

@@ -18,11 +18,13 @@ namespace Eggnog.Tests.Graph
     /// again, so that a run after the pop is the run of a graph that never pushed, and the root's chain of origins
     /// stays one origin per open level and its first. Both are refused from a user delegate the engine runs or a
     /// definition runs under its locks, from a run observer, from inside another call of the root, and on a frozen or
-    /// faulted root, and a root that holds a level does not freeze. A merge failure that a push's catch-up records, or
-    /// one recorded before the push, stays recorded, and the root's next call that reports one reports it, inside the
-    /// level or after its pop: with the library's detail, or with the engine's message where the library recorded none.
-    /// A table, column type, ruleset, scheduler or query defined inside a push level is refused wherever it is used
-    /// once the level is popped, with a message that names it and the popped level; a popped scheduler reports
+    /// faulted root, and a root that holds a level does not freeze. A push that fails closes the levels it opened; when
+    /// it cannot, the root is faulted, with the levels it did not close left open. A pop that fails once the engine has
+    /// put back its copy of the level faults the root as well. A merge failure that a push's catch-up records, or one
+    /// recorded before the push, stays recorded, and the root's next call that reports one reports it, inside the level
+    /// or after its pop: with the library's detail, or with the engine's message where the library recorded none. A
+    /// table, column type, ruleset, scheduler or query defined inside a push level is refused wherever it is used once
+    /// the level is popped, with a message that names it and the popped level; a popped scheduler reports
     /// <see cref="RuleScheduler.IsRemoved"/> and a popped query <see cref="Query.IsDisposed"/>. A set, pair, vector,
     /// map or multiset type registration that another thread starts while a pop holds the graph waits for the pop and
     /// registers over the types and the container environment it leaves.
@@ -84,8 +86,8 @@ namespace Eggnog.Tests.Graph
             var tables = t.Graph.Tables.Count;
 
             // Host reads and writes.
-            Assert.Equal(Refused(Table("inside"), "table"), Assert.Throws<ArgumentException>(() => t.Root.Rows(inside)).Message);
-            Assert.Equal(Refused(Table("inside"), "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Table("inside"), "table"), Assert.Throws<ArgumentException>(() => t.Root.Rows(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Table("inside"), "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(inside)).Message);
             Assert.Equal(Table("inside"), Assert.Throws<ArgumentException>(() => t.Root.Check(inside.Of(1L))).Message);
             Assert.Equal(Table("lookup"), Assert.Throws<ArgumentException>(() => t.Root.TryGet(lookup.Of(1L), out _)).Message);
             Assert.Equal(Table("inside"), Assert.Throws<ArgumentException>(() => t.Root.Assume(inside.Of(2L))).Message);
@@ -102,13 +104,13 @@ namespace Eggnog.Tests.Graph
                 return true;
             });
             var reading = Assert.Throws<RuleEvaluationException>(() => t.Root.Check(read.Of(1L).Is(2L)));
-            Assert.Equal("primitive 'read' threw ArgumentException: " + Refused(Table("lookup"), "table"), reading.Message);
+            Assert.Equal("primitive 'read' threw ArgumentException: " + ArgumentRefusal.Message(Table("lookup"), "table"), reading.Message);
             var writing = Assert.Throws<RuleEvaluationException>(() => t.Root.Assume(output.Of(0L).Is(put.Of(3L))));
-            Assert.Equal("primitive 'put' threw ArgumentException: " + Refused(Table("lookup"), "table"), writing.Message);
+            Assert.Equal("primitive 'put' threw ArgumentException: " + ArgumentRefusal.Message(Table("lookup"), "table"), writing.Message);
             var puts = t.Graph.DefineRuleset("puts");
             puts.DefineRule("put", r => r.Then(output.Of(1L).Is(put.Of(4L))));
             var running = Assert.Throws<RuleEvaluationException>(() => t.Root.Run(puts));
-            Assert.Contains(Refused(Table("lookup"), "table"), running.Message, StringComparison.Ordinal);
+            Assert.Contains(ArgumentRefusal.Message(Table("lookup"), "table"), running.Message, StringComparison.Ordinal);
             Assert.False(t.Root.TryGet(output.Of(0L), out _));
             Assert.False(t.Root.TryGet(output.Of(1L), out _));
 
@@ -133,14 +135,14 @@ namespace Eggnog.Tests.Graph
                 var until = Assert.Throws<ArgumentException>(() => t.Root.Run(Schedule.Until(t.Rules, condition)));
                 var why = $"table '{table}' was defined inside a push level that has been popped";
                 var refusal = $"An until condition cannot be checked in scope 'root': {why}: {condition}.";
-                Assert.Equal(Refused(refusal, "schedule"), until.Message);
+                Assert.Equal(ArgumentRefusal.Message(refusal, "schedule"), until.Message);
             }
 
             // A merge and a cost model.
             var merge = FunctionMerge.Expression<long>((old, @new) => lookup.Of(old));
             var merging = Assert.Throws<ArgumentException>(() => t.Graph.DefineFunction<long, long>("merging", merge));
             var lowering = $"The merge {merge.Name} of 'merging': table 'lookup' was defined inside a push level that has been popped.";
-            Assert.Equal(Refused(lowering, "merge"), merging.Message);
+            Assert.Equal(ArgumentRefusal.Message(lowering, "merge"), merging.Message);
             Assert.Equal(tables, t.Graph.Tables.Count);
             var costed = Assert.Throws<ArgumentException>(() => t.Root.CreateExtractor(CostModel.Default.With(made, 2)));
             Assert.Equal(Table("Made"), costed.Message);
@@ -176,10 +178,10 @@ namespace Eggnog.Tests.Graph
             var condition = shaded.Of(Shade.Dark);
             var until = Assert.Throws<ArgumentException>(() => t.Root.Run(Schedule.Until(t.Rules, condition)));
             var refusal = $"An until condition cannot be checked in scope 'root': {Popped}: {condition}.";
-            Assert.Equal(Refused(refusal, "schedule"), until.Message);
+            Assert.Equal(ArgumentRefusal.Message(refusal, "schedule"), until.Message);
             var merge = FunctionMerge.Expression<long>((old, @new) => rank.Of(Shade.Dark, old));
             var merging = Assert.Throws<ArgumentException>(() => t.Graph.DefineFunction<long, long>("ranked", merge));
-            Assert.Equal(Refused(Popped, "merge"), merging.Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "merge"), merging.Message);
             Assert.Equal(tables, t.Graph.Tables.Count);
             var costed = Assert.Throws<ArgumentException>(() => t.Root.CreateExtractor(CostModel.Default.WithValueCost(shade, 3)));
             Assert.Equal(Popped, costed.Message);
@@ -277,9 +279,9 @@ namespace Eggnog.Tests.Graph
             var version = t.Root.Version;
             const string Popped = "Ruleset 'inside' was defined inside a push level that has been popped.";
 
-            Assert.Equal(Refused(Popped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(inside)).Message);
             var sequence = Assert.Throws<ArgumentException>(() => t.Root.Run(Schedule.Sequence(t.Rules, inside)));
-            Assert.Equal(Refused(Popped, "schedule"), sequence.Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "schedule"), sequence.Message);
             Assert.Equal(version, t.Root.Version);
 
             // The ruleset is the receiver of a global rule, and the argument of a local one.
@@ -288,9 +290,9 @@ namespace Eggnog.Tests.Graph
             Assert.Equal(Popped, global.Message);
             Assert.Single(inside.Rules);
             var local = Assert.Throws<ArgumentException>(() => t.Root.DefineRule(inside, "local", Echo(t)));
-            Assert.Equal(Refused(Popped, "ruleset"), local.Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "ruleset"), local.Message);
             var both = Assert.Throws<ArgumentException>(() => t.Root.DefineBiRewrite<Node>(inside, "both", r => (t.A.Of(), t.B.Of())));
-            Assert.Equal(Refused(Popped, "ruleset"), both.Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "ruleset"), both.Message);
             Assert.Empty(t.Root.LocalRules);
 
             // A ruleset defined after the level closed records no level.
@@ -322,13 +324,13 @@ namespace Eggnog.Tests.Graph
             const string Popped = "Scheduler scheduler0 was added inside a push level that has been popped.";
 
             Assert.True(scheduler.IsRemoved);
-            Assert.Equal(Refused(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => Schedule.RunWith(scheduler, t.Rules)).Message);
-            Assert.Equal(Popped, Assert.Throws<ArgumentException>(() => t.Root.Run(step)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => Schedule.RunWith(scheduler, t.Rules)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(step)).Message);
             Assert.Equal(version, t.Root.Version);
             Assert.Equal(Popped, Assert.Throws<InvalidOperationException>(() => scheduler.Schedule(t.Rules.Compiled[0])).Message);
 
             // A removal frees nothing: the scheduled forms went with the level.
-            Assert.Equal(Refused(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => t.Graph.RemoveScheduler(scheduler)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => t.Graph.RemoveScheduler(scheduler)).Message);
             Assert.Equal(scheduled, scheduler.ScheduledRuleCount);
 
             // A scheduler added after the level closed records no level.
@@ -354,10 +356,10 @@ namespace Eggnog.Tests.Graph
             const string Popped = "Query 'inside' is not defined: it was defined inside a push level that has been popped.";
 
             Assert.True(inside.IsDisposed);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(inside)).Message);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(inside)).Message);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.ForEachMatch(inside, _ => true)).Message);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => inside.Compiled.Acquire()).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.ForEachMatch(inside, _ => true)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => inside.Compiled.Acquire()).Message);
             Assert.Equal(0, inside.Compiled.Users);
 
             // Disposing it frees nothing and queues nothing: its variant went with the level.
@@ -370,8 +372,8 @@ namespace Eggnog.Tests.Graph
 
             // One disposed inside the level reports the level, not the disposal.
             var gonePopped = "Query 'gone' is not defined: it was defined inside a push level that has been popped.";
-            Assert.Equal(Refused(gonePopped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(gone)).Message);
-            Assert.Equal(Refused(gonePopped, "query"), Assert.Throws<ArgumentException>(() => gone.Compiled.Acquire()).Message);
+            Assert.Equal(ArgumentRefusal.Message(gonePopped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(gone)).Message);
+            Assert.Equal(ArgumentRefusal.Message(gonePopped, "query"), Assert.Throws<ArgumentException>(() => gone.Compiled.Acquire()).Message);
 
             // A query defined after the level closed records no level.
             var after = t.Graph.DefineQuery("after", q => q.When(t.Num.Of(q.Var<long>("x"))));
@@ -394,14 +396,14 @@ namespace Eggnog.Tests.Graph
             run.Start();
             const string Popped = "Query 'seeds' is not defined: it was defined inside a push level that has been popped.";
 
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => run.Graph.Root.Any(seeds)).Message);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => run.Graph.Root.Count(seeds)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => run.Graph.Root.Any(seeds)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => run.Graph.Root.Count(seeds)).Message);
             var matching = Assert.Throws<ArgumentException>(() => run.Graph.Root.ForEachMatch(seeds, _ => true));
-            Assert.Equal(Refused(Popped, "query"), matching.Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), matching.Message);
             Assert.Equal(0, seeds.Compiled.Users);
 
             run.Finish();
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => run.Graph.Root.Any(seeds)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => run.Graph.Root.Any(seeds)).Message);
         }
 
         /// <summary>
@@ -491,9 +493,9 @@ namespace Eggnog.Tests.Graph
             Assert.True(query.IsDisposed);
             Assert.True(scheduler.IsRemoved);
             Assert.False(t.Graph.Values.TryGetType<Opaque>(out _));
-            Assert.Equal(Refused(Table("inside"), "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Table("inside"), "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(inside)).Message);
             var popped = "Ruleset 'inside rules' was defined inside a push level that has been popped.";
-            Assert.Equal(Refused(popped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(insideRules)).Message);
+            Assert.Equal(ArgumentRefusal.Message(popped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(insideRules)).Message);
 
             // The names are free again.
             var again = t.Graph.DefineRelation<long>("inside");
@@ -526,11 +528,11 @@ namespace Eggnog.Tests.Graph
             t.Root.Assume(seen.Of(1L), size.Of(a).Is(2L), x.Of().Is(1L));
             t.Root.Make(leaf.Of(3L));
             var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineFunction<long>("x"));
-            Assert.Equal(Refused("A table named 'x' is already defined.", "name"), taken.Message);
+            Assert.Equal(ArgumentRefusal.Message("A table named 'x' is already defined.", "name"), taken.Message);
             t.Graph.Pop();
 
             Assert.Equal(tables, t.Graph.Tables);
-            Assert.Equal(Refused(Table("seen"), "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(seen)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Table("seen"), "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(seen)).Message);
             Assert.Equal(Table("seen"), Assert.Throws<ArgumentException>(() => t.Root.Check(seen.Of(1L))).Message);
             Assert.Equal(Table("size"), Assert.Throws<ArgumentException>(() => t.Root.TryGet(size.Of(a), out _)).Message);
             Assert.Equal(Table("Leaf"), Assert.Throws<ArgumentException>(() => t.Root.Make(leaf.Of(3L))).Message);
@@ -635,7 +637,7 @@ namespace Eggnog.Tests.Graph
             var inside = t.Graph.DefineRuleset("inside");
             inside.DefineRule("echo", Echo(t));
             var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineRuleset("inside"));
-            Assert.Equal(Refused("A ruleset named 'inside' is already defined.", "name"), taken.Message);
+            Assert.Equal(ArgumentRefusal.Message("A ruleset named 'inside' is already defined.", "name"), taken.Message);
             Assert.Equal(3, t.Rules.Rules.Count);
             Assert.Equal(3, t.Root.LocalRules.Count);
             t.Root.Run(t.Rules);
@@ -649,9 +651,9 @@ namespace Eggnog.Tests.Graph
             t.Root.Run(t.Rules);
             AssertFired(false);
             const string Popped = "Ruleset 'inside' was defined inside a push level that has been popped.";
-            Assert.Equal(Refused(Popped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(inside)).Message);
             Assert.Equal(Popped, Assert.Throws<InvalidOperationException>(() => inside.DefineRule("echo", Echo(t))).Message);
-            Assert.Equal(Refused(Popped, "ruleset"), Assert.Throws<ArgumentException>(() => t.Root.DefineRule(inside, "local", Echo(t))).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "ruleset"), Assert.Throws<ArgumentException>(() => t.Root.DefineRule(inside, "local", Echo(t))).Message);
             Assert.Single(inside.Rules);
 
             // Defined again, the rules fire, and the ruleset's name is free.
@@ -683,9 +685,9 @@ namespace Eggnog.Tests.Graph
             t.Root.Assume(t.Graph.DefineRelation<Vec<Node>>("bag").Of(Vec.Of([a])), t.Graph.DefineRelation<Opaque>("held").Of(new Opaque(1)));
             Assert.True(containers.TryGetEnvironment<Relations.VecContainer>(out _));
             var sort = Assert.Throws<ArgumentException>(() => t.Graph.DefineSort<NodeList>("Lists"));
-            Assert.Equal(Refused("Type NodeList is already registered, as 'NodeList'.", "name"), sort.Message);
+            Assert.Equal(ArgumentRefusal.Message("Type NodeList is already registered, as 'NodeList'.", "name"), sort.Message);
             var name = Assert.Throws<ArgumentException>(() => t.Graph.Values.Register<Point>("Opaque"));
-            Assert.Equal(Refused("A type named 'Opaque' is already registered.", "name"), name.Message);
+            Assert.Equal(ArgumentRefusal.Message("A type named 'Opaque' is already registered.", "name"), name.Message);
             t.Graph.Pop();
 
             Assert.False(t.Graph.Values.TryGetType<NodeList>(out _));
@@ -1136,6 +1138,189 @@ namespace Eggnog.Tests.Graph
         }
 
         /// <summary>
+        /// A push whose own rollback fails faults the root. A push of three levels fails at its second or its third
+        /// level, once the engine has saved it; its rollback closes that level and any level linked inside the first,
+        /// then fails as it closes the first, before anything of it is put back. The push throws with the rollback's
+        /// failure in its message and the push's failure as its inner exception, and the root is faulted with what it
+        /// threw: the levels the rollback closed stay closed, the first stays open in the root and in the engine, and
+        /// push and pop are refused with the fault as their inner exception.
+        /// </summary>
+        /// <param name="failing">The depth of the level the push fails at.</param>
+        [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void APushWhoseRollbackFailsFaultsTheRootWithItsFirstLevelOpen(int failing)
+        {
+            var t = new NodeTheory();
+            t.Root.Assume(t.Num.Of(1L));
+            var injected = new InvalidOperationException("injected push");
+            var pushes = new List<int>();
+            var pops = new List<int>();
+            t.Root.PushHook = depth =>
+            {
+                pushes.Add(depth);
+                if (depth == failing)
+                    throw injected;
+            };
+            t.Root.PopHook = depth =>
+            {
+                pops.Add(depth);
+                if (depth == 1)
+                    throw new InvalidOperationException("injected pop");
+            };
+
+            var failure = Assert.Throws<InvalidOperationException>(() => t.Graph.Push(3));
+            t.Root.PushHook = null;
+            t.Root.PopHook = null;
+
+            const string Fault = "Scope 'root' could not close the push levels of a push that failed: InvalidOperationException: injected pop";
+            Assert.Equal(Fault, failure.Message);
+            Assert.Same(injected, failure.InnerException);
+            Assert.Equal(Enumerable.Range(1, failing), pushes);
+            Assert.Equal(Enumerable.Range(1, failing - 1).Reverse(), pops);
+            Assert.True(t.Root.IsFaulted);
+            Assert.Same(failure, t.Root.Failure);
+            Assert.Equal(1, Depth(t));
+            Assert.Equal(1, t.Graph.Engine.Store.OpenLevels);
+            foreach (var refused in new Action[] { () => t.Graph.Push(), () => t.Graph.Pop() })
+            {
+                var e = Assert.Throws<InvalidOperationException>(refused);
+                Assert.Equal($"Scope 'root' is faulted: {Fault}", e.Message);
+                Assert.Same(failure, e.InnerException);
+            }
+
+            Assert.Equal(1, Depth(t));
+            Assert.Equal(1, t.Graph.Engine.Store.OpenLevels);
+        }
+
+        /// <summary>
+        /// A pop that fails once the engine has put back its copy of the level faults the root, since the graph's
+        /// catalogs are then only partly put back. The pop waits for the lock of a query its push captured, held here
+        /// as a call on another thread would hold it, and is interrupted there, after the engine's restore: it throws
+        /// the interrupt, and the root is faulted with it, with no level open in the root or in the engine, and push
+        /// and pop are refused with the interrupt as their inner exception.
+        /// </summary>
+        [Fact]
+        public void APopThatFailsAfterTheEnginesRestoreFaultsTheRoot()
+        {
+            var t = new NodeTheory();
+            t.Root.Assume(t.Num.Of(1L));
+            var all = t.Graph.DefineQuery("all", q => q.When(t.Num.Of(q.Var<long>("x"))));
+            t.Graph.Push();
+            t.Root.Assume(t.Num.Of(2L));
+            Exception? thrown = null;
+            var popper = new Thread(() =>
+            {
+                try
+                {
+                    t.Graph.Pop();
+                }
+                catch (Exception exception)
+                {
+                    thrown = exception;
+                }
+            })
+            { IsBackground = true };
+            bool waited;
+            bool joined;
+
+            lock (QueryLock.Of(all))
+            {
+                popper.Start();
+                waited = SpinWait.SpinUntil(() => ThreadProbe.Waits(popper) && Depth(t) == 0, Patience);
+                popper.Interrupt();
+                joined = popper.Join(Patience);
+            }
+
+            Assert.True(waited);
+            Assert.True(joined);
+            var interrupt = Assert.IsType<ThreadInterruptedException>(thrown);
+            Assert.True(t.Root.IsFaulted);
+            Assert.Same(interrupt, t.Root.Failure);
+            Assert.Equal(0, Depth(t));
+            Assert.Equal(0, t.Graph.Engine.Store.OpenLevels);
+            foreach (var refused in new Action[] { () => t.Graph.Push(), () => t.Graph.Pop() })
+            {
+                var e = Assert.Throws<InvalidOperationException>(refused);
+                Assert.Equal($"Scope 'root' is faulted: {interrupt.Message}", e.Message);
+                Assert.Same(interrupt, e.InnerException);
+            }
+        }
+
+        /// <summary>
+        /// A failed push whose rollback fails once the engine has put back its copy of a level faults the root with
+        /// what the push throws, not with the rollback's failure. A push of two levels fails at its second, and its
+        /// rollback, closing the first, waits for the lock of a query the push captured, held here as a call on another
+        /// thread would hold it, and is interrupted there, after the engine's restore. The push throws with the
+        /// interrupt in its message and the push's failure as its inner exception, and the root is faulted with what it
+        /// threw, with no level open in the root or in the engine; push and pop are refused with it as their inner
+        /// exception.
+        /// </summary>
+        [Fact]
+        public void APushWhoseRollbackFailsAfterTheEnginesRestoreFaultsTheRootWithWhatThePushThrew()
+        {
+            var t = new NodeTheory();
+            t.Root.Assume(t.Num.Of(1L));
+            var all = t.Graph.DefineQuery("all", q => q.When(t.Num.Of(q.Var<long>("x"))));
+            var injected = new InvalidOperationException("injected push");
+            using var reached = new ManualResetEventSlim();
+            using var locked = new ManualResetEventSlim();
+            t.Root.PushHook = depth =>
+            {
+                if (depth == 2)
+                {
+                    reached.Set();
+                    locked.Wait(Patience);
+                    throw injected;
+                }
+            };
+            Exception? thrown = null;
+            var pusher = new Thread(() =>
+            {
+                try
+                {
+                    t.Graph.Push(2);
+                }
+                catch (Exception exception)
+                {
+                    thrown = exception;
+                }
+            })
+            { IsBackground = true };
+            bool waited;
+            bool joined;
+
+            pusher.Start();
+            var arrived = reached.Wait(Patience);
+            lock (QueryLock.Of(all))
+            {
+                locked.Set();
+                waited = SpinWait.SpinUntil(() => ThreadProbe.Waits(pusher) && Depth(t) == 0, Patience);
+                pusher.Interrupt();
+                joined = pusher.Join(Patience);
+            }
+
+            t.Root.PushHook = null;
+            Assert.True(arrived);
+            Assert.True(waited);
+            Assert.True(joined);
+            var fault = Assert.IsType<InvalidOperationException>(thrown);
+            var interrupt = $"ThreadInterruptedException: {new ThreadInterruptedException().Message}";
+            Assert.Equal($"Scope 'root' could not close the push levels of a push that failed: {interrupt}", fault.Message);
+            Assert.Same(injected, fault.InnerException);
+            Assert.True(t.Root.IsFaulted);
+            Assert.Same(fault, t.Root.Failure);
+            Assert.Equal(0, Depth(t));
+            Assert.Equal(0, t.Graph.Engine.Store.OpenLevels);
+            foreach (var refused in new Action[] { () => t.Graph.Push(), () => t.Graph.Pop() })
+            {
+                var e = Assert.Throws<InvalidOperationException>(refused);
+                Assert.Equal($"Scope 'root' is faulted: {fault.Message}", e.Message);
+                Assert.Same(fault, e.InnerException);
+            }
+        }
+
+        /// <summary>
         /// A merge that fails while a push brings the root up to date does not fail the push, as egglog's push takes no
         /// panic: the level opens, what the catch-up merged stands, and the failed merge keeps the old value. The
         /// failure stays recorded, with the library's record of it, and the root's next call that reports one, a query
@@ -1535,7 +1720,7 @@ namespace Eggnog.Tests.Graph
             {
                 t.Root.PopHook = null;
                 registrar.Start();
-                waited = SpinWait.SpinUntil(() => Waits(registrar), Patience);
+                waited = SpinWait.SpinUntil(() => ThreadProbe.Waits(registrar), Patience);
             };
 
             t.Graph.Pop();
@@ -1660,7 +1845,7 @@ namespace Eggnog.Tests.Graph
                 t.Root.PopHook = null;
                 registrar.Start();
                 refused.Start();
-                waited = SpinWait.SpinUntil(() => Waits(registrar) && Waits(refused), Patience);
+                waited = SpinWait.SpinUntil(() => ThreadProbe.Waits(registrar) && ThreadProbe.Waits(refused), Patience);
             };
 
             t.Graph.Pop();
@@ -1765,14 +1950,6 @@ namespace Eggnog.Tests.Graph
         }
 
         /// <summary>
-        /// The message of an <see cref="ArgumentException"/> of <paramref name="message"/> for a parameter.
-        /// </summary>
-        /// <param name="message">The exception's own message.</param>
-        /// <param name="parameter">The parameter's name.</param>
-        /// <returns>The message with the parameter's name.</returns>
-        static string Refused(string message, string parameter) => new ArgumentException(message, parameter).Message;
-
-        /// <summary>
         /// Opens a push level on the root by hand: only the link each handle defined meanwhile records its level from.
         /// Nothing of the graph is saved.
         /// </summary>
@@ -1807,13 +1984,6 @@ namespace Eggnog.Tests.Graph
             level.MarkPopped();
             return level;
         }
-
-        /// <summary>
-        /// Gets whether a thread waits: blocked on a lock, or in a wait, a sleep or a join.
-        /// </summary>
-        /// <param name="thread">The thread.</param>
-        /// <returns>Whether it waits.</returns>
-        static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
 
     }
 

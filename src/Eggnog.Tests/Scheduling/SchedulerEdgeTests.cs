@@ -9,9 +9,9 @@ namespace Eggnog.Tests.Scheduling
 
     /// <summary>
     /// Schedulers at their edges: matches that agree on the head's variables, the engine's invariants in a child and in
-    /// a push level of the root that continue their parent's queries, nested saturations and repeats, refusals before
-    /// any work, steps with no rule, runs a limit stopped, calls into a graph from a scheduler, and the scheduled forms
-    /// of released local rules.
+    /// a push level of the root that continue their parent's queries, the pool of free worklists and the worklist flags
+    /// that a pop of the root puts back, nested saturations and repeats, refusals before any work, steps with no rule,
+    /// runs a limit stopped, calls into a graph from a scheduler, and the scheduled forms of released local rules.
     /// </summary>
     public sealed class SchedulerEdgeTests
     {
@@ -96,47 +96,79 @@ namespace Eggnog.Tests.Scheduling
         [Fact]
         public void AWorklistAFailedStepLeftRowsInIsNotReused()
         {
-            var graph = new EGraph();
-            var r = graph.DefineRelation<long>("R");
-            var output = graph.DefineRelation<long>("out");
-            var t = graph.DefineRelation<long>("T");
-            var u = graph.DefineRelation<long>("U");
-            var first = graph.DefineRuleset("first");
-            first.DefineRule("a", rule =>
-            {
-                var x = rule.Var<long>("x");
-                rule.When(r.Of(x));
-                rule.Then(output.Of(Int64Primitives.Divide.Of(10L, Int64Primitives.Subtract.Of(x, 3L))));
-            });
-            var second = graph.DefineRuleset("second");
-            second.DefineRule("b", rule =>
-            {
-                var y = rule.Var<long>("y");
-                rule.When(t.Of(y));
-                rule.Then(u.Of(y));
-            });
+            var (graph, r, output, u, first, second) = TwoRulesets();
             graph.Root.Write(w =>
             {
                 for (var x = 1L; x <= 5; x++)
                     w.Assume(r.Of(x));
             });
-            var a = graph.AddScheduler(new DelegateScheduler((_, matches) =>
-            {
-                matches.ChooseAll();
-                return true;
-            }));
+            var a = AddChoosingAll(graph);
             Assert.Throws<RuleEvaluationException>(() => graph.Root.Run(Schedule.RunWith(a, first)));
             Assert.Equal(4, graph.Root.CountRows(output));
             Assert.True(graph.RemoveScheduler(a));
 
-            var b = graph.AddScheduler(new DelegateScheduler((_, matches) =>
-            {
-                matches.ChooseAll();
-                return true;
-            }));
+            var b = AddChoosingAll(graph);
             graph.Root.Run(Schedule.RunWith(b, second));
 
             Assert.Equal(0, graph.Root.CountRows(u));
+        }
+
+        /// <summary>
+        /// A pop puts back the pool of free worklists as its push found it. A scheduler removed inside the level gives
+        /// its worklist back to the pool, and the pop brings the scheduler back with that worklist and takes it out of
+        /// the pool again: a scheduler added after the pop takes a worklist of its own, so the match that a failed step
+        /// of the first scheduler leaves in its worklist is not applied by the second's action rule.
+        /// </summary>
+        [Fact]
+        public void APopPutsBackThePoolOfFreeWorklistsAsItsPushFoundIt()
+        {
+            var (graph, r, _, u, first, second) = TwoRulesets();
+            graph.Root.Assume(r.Of(1L));
+            var a = AddChoosingAll(graph);
+            graph.Root.Run(Schedule.RunWith(a, first));
+            graph.Push();
+            Assert.True(graph.RemoveScheduler(a));
+            graph.Pop();
+            Assert.False(a.IsRemoved);
+
+            var b = AddChoosingAll(graph);
+            graph.Root.Run(Schedule.RunWith(b, second));
+            graph.Root.Assume(r.Of(3L));
+            Assert.Throws<RuleEvaluationException>(() => graph.Root.Run(Schedule.RunWith(a, first)));
+            graph.Root.Run(Schedule.RunWith(b, second));
+
+            Assert.Equal(0, graph.Root.CountRows(u));
+        }
+
+        /// <summary>
+        /// A pop puts back the worklist flag of each scheduled rule as its push found it. A step inside the level that
+        /// fails after it chose a match marks its rule's worklist as one that may still hold rows, which a removal does
+        /// not give back; the pop puts back the worklist's rows, none at the push, and clears the mark. So a removal
+        /// after the pop gives the worklist back, and the next scheduler of the rule takes it and defines no table.
+        /// </summary>
+        [Fact]
+        public void APopPutsBackTheWorklistFlagThatAFailedStepInsideTheLevelSet()
+        {
+            var (graph, r, _, _, first, _) = TwoRulesets();
+            graph.Root.Assume(r.Of(1L));
+            var a = AddChoosingAll(graph);
+            graph.Root.Run(Schedule.RunWith(a, first));
+            var scheduled = a.Schedule(first.Compiled[0]);
+            Assert.False(scheduled.WorklistMayHoldRows);
+            graph.Push();
+            graph.Root.Assume(r.Of(3L));
+            Assert.Throws<RuleEvaluationException>(() => graph.Root.Run(Schedule.RunWith(a, first)));
+            Assert.True(scheduled.WorklistMayHoldRows);
+            graph.Pop();
+
+            Assert.Same(scheduled, a.Schedule(first.Compiled[0]));
+            Assert.False(scheduled.WorklistMayHoldRows);
+            var tables = graph.Engine.FunctionCount;
+            Assert.True(graph.RemoveScheduler(a));
+            var b = AddChoosingAll(graph);
+            graph.Root.Run(Schedule.RunWith(b, first));
+            Assert.Same(scheduled.Worklist, b.Schedule(first.Compiled[0]).Worklist);
+            Assert.Equal(tables, graph.Engine.FunctionCount);
         }
 
         /// <summary>
@@ -274,7 +306,8 @@ namespace Eggnog.Tests.Scheduling
         }
 
         /// <summary>
-        /// A local rule that cannot be scheduled, and two rules of one name, are refused before any work.
+        /// A local rule that cannot be scheduled, and two rules of one name, are refused before any work, each refusal
+        /// naming the run's parameter <c>schedule</c>.
         /// </summary>
         [Fact]
         public void LocalRulesAndSharedNamesAreCheckedBeforeAnyWork()
@@ -302,7 +335,9 @@ namespace Eggnog.Tests.Scheduling
             var shared = Assert.Throws<ArgumentException>(() => other.Run(Schedule.Sequence(test, Schedule.RunWith(scheduler, test))));
 
             Assert.Contains("cannot be scheduled", free.Message, StringComparison.Ordinal);
+            Assert.Equal("schedule", free.ParamName);
             Assert.Contains("two rules named 'test-rule'", shared.Message, StringComparison.Ordinal);
+            Assert.Equal("schedule", shared.ParamName);
             Assert.Equal(0, child.CountRows(s));
         }
 
@@ -429,6 +464,47 @@ namespace Eggnog.Tests.Scheduling
 
             return (graph, test, r, s);
         }
+
+        /// <summary>
+        /// A graph with the relations <c>R</c>, <c>out</c>, <c>T</c> and <c>U</c> of numbers and two rulesets of one
+        /// rule each, whose matches hold one number, so that a worklist one rule gives back can serve the other:
+        /// <c>first</c>, whose rule <c>a</c> writes <c>out(10 / (x - 3))</c> for each <c>R(x)</c> and fails on
+        /// <c>R(3)</c>, and <c>second</c>, whose rule <c>b</c> copies <c>T</c> into <c>U</c>.
+        /// </summary>
+        static (EGraph Graph, Relation<long> R, Relation<long> Output, Relation<long> U, Ruleset First, Ruleset Second) TwoRulesets()
+        {
+            var graph = new EGraph();
+            var r = graph.DefineRelation<long>("R");
+            var output = graph.DefineRelation<long>("out");
+            var t = graph.DefineRelation<long>("T");
+            var u = graph.DefineRelation<long>("U");
+            var first = graph.DefineRuleset("first");
+            first.DefineRule("a", rule =>
+            {
+                var x = rule.Var<long>("x");
+                rule.When(r.Of(x));
+                rule.Then(output.Of(Int64Primitives.Divide.Of(10L, Int64Primitives.Subtract.Of(x, 3L))));
+            });
+            var second = graph.DefineRuleset("second");
+            second.DefineRule("b", rule =>
+            {
+                var y = rule.Var<long>("y");
+                rule.When(t.Of(y));
+                rule.Then(u.Of(y));
+            });
+            return (graph, r, output, u, first, second);
+        }
+
+        /// <summary>
+        /// Adds a scheduler whose every step chooses every match it is offered.
+        /// </summary>
+        /// <param name="graph">The graph.</param>
+        /// <returns>The scheduler's handle.</returns>
+        static RuleScheduler AddChoosingAll(EGraph graph) => graph.AddScheduler(new DelegateScheduler((_, matches) =>
+        {
+            matches.ChooseAll();
+            return true;
+        }));
 
     }
 

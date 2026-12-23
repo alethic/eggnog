@@ -22,11 +22,6 @@ namespace Eggnog.Tests.Values
         static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
 
         /// <summary>
-        /// Gets whether a thread waits: blocked on a lock, or in a wait, a sleep or a join.
-        /// </summary>
-        static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
-
-        /// <summary>
         /// Asserts that a function sort's element types are the types given, in their order, and that its sort's inner
         /// sorts are their sorts, in the same order.
         /// </summary>
@@ -844,7 +839,7 @@ namespace Eggnog.Tests.Values
             var resolved = ((IFnColumnType)type).Resolve(before);
             graph.Pop();
 
-            var refusal = new ArgumentException("Table 'lookup' was defined inside a push level that has been popped.", "target").Message;
+            var refusal = ArgumentRefusal.Message("Table 'lookup' was defined inside a push level that has been popped.", "target");
             Assert.Equal(refusal, Assert.Throws<ArgumentException>(() => root.Assume(held.Of().Is(gone))).Message);
             Assert.Equal(refusal, Assert.Throws<ArgumentException>(() => root.TryGet(keyed.Of(gone), out _)).Message);
             Assert.Equal(refusal, Assert.Throws<ArgumentException>(() => root.Check(held.Of().Is(gone))).Message);
@@ -1300,7 +1295,7 @@ namespace Eggnog.Tests.Values
             {
                 graph.Root.PopHook = null;
                 registrar.Start();
-                waited = SpinWait.SpinUntil(() => Waits(registrar), Patience);
+                waited = SpinWait.SpinUntil(() => ThreadProbe.Waits(registrar), Patience);
             };
 
             graph.Pop();
@@ -1419,7 +1414,7 @@ namespace Eggnog.Tests.Values
                 graph.Root.PopHook = null;
                 registrar.Start();
                 refused.Start();
-                waited = SpinWait.SpinUntil(() => Waits(registrar) && Waits(refused), Patience);
+                waited = SpinWait.SpinUntil(() => ThreadProbe.Waits(registrar) && ThreadProbe.Waits(refused), Patience);
             };
 
             graph.Pop();

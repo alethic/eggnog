@@ -789,7 +789,7 @@ namespace Eggnog.Tests.Rules
             Assert.Equal(2, t.Root.Count(edges));
             Assert.True(t.Root.Any(edges));
             var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineQuery("edges", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y")))));
-            Assert.Equal(Refused("A query named 'edges' is already defined.", "name"), taken.Message);
+            Assert.Equal(ArgumentRefusal.Message("A query named 'edges' is already defined.", "name"), taken.Message);
 
             edges.Dispose();
             Assert.True(edges.IsDisposed);
@@ -812,15 +812,15 @@ namespace Eggnog.Tests.Rules
             var inside = t.Graph.DefineQuery("inside", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
             Assert.Equal(1, t.Root.Count(inside));
             var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineQuery("inside", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y")))));
-            Assert.Equal(Refused("A query named 'inside' is already defined.", "name"), taken.Message);
+            Assert.Equal(ArgumentRefusal.Message("A query named 'inside' is already defined.", "name"), taken.Message);
             t.Graph.Pop();
 
             const string Popped = "Query 'inside' is not defined: it was defined inside a push level that has been popped.";
             Assert.True(inside.IsDisposed);
             Assert.DoesNotContain(inside, t.Graph.Queries);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(inside)).Message);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(inside)).Message);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.ForEachMatch(inside, _ => true)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(inside)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.ForEachMatch(inside, _ => true)).Message);
             inside.Dispose();
             Assert.True(inside.IsDisposed);
 
@@ -903,14 +903,14 @@ namespace Eggnog.Tests.Rules
 
             const string Popped = "Query 'edges' is not defined: it was defined inside a push level that has been popped.";
             Assert.True(shadow.IsDisposed);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(shadow)).Message);
-            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(shadow)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(shadow)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(shadow)).Message);
             Assert.DoesNotContain(shadow, t.Graph.Queries);
             Assert.False(edges.IsDisposed);
             Assert.Contains(edges, t.Graph.Queries);
             Assert.Equal(1, t.Root.Count(edges));
             var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineQuery("edges", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y")))));
-            Assert.Equal(Refused("A query named 'edges' is already defined.", "name"), taken.Message);
+            Assert.Equal(ArgumentRefusal.Message("A query named 'edges' is already defined.", "name"), taken.Message);
         }
 
 #if DEBUG
@@ -1024,14 +1024,6 @@ namespace Eggnog.Tests.Rules
             lock (t.Graph.DefinitionLock)
                 return variants.Get(t.Graph, false);
         }
-
-        /// <summary>
-        /// The message of an <see cref="ArgumentException"/> of <paramref name="message"/> for a parameter.
-        /// </summary>
-        /// <param name="message">The exception's own message.</param>
-        /// <param name="parameter">The parameter's name.</param>
-        /// <returns>The message with the parameter's name.</returns>
-        static string Refused(string message, string parameter) => new ArgumentException(message, parameter).Message;
 
         [Fact]
         public void AClassConstantThatLostAUnionIsMatchedCanonically()

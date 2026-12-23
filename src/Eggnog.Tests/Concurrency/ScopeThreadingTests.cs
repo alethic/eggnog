@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading;
 
 using Eggnog.Tests.Predicates;
@@ -51,18 +50,6 @@ namespace Eggnog.Tests.Concurrency
             thread.Start();
             return thread;
         }
-
-        /// <summary>
-        /// Gets a query's private lock: holding it stands for a concurrent call that starts or ends a use of the query,
-        /// and stops a freeze that lists the query to plan there, after it has listed the schedulers' rules.
-        /// </summary>
-        static object QueryLockOf(Query query) =>
-            typeof(CompiledQuery).GetField("sync", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(query.Compiled)!;
-
-        /// <summary>
-        /// Gets whether a thread waits: blocked on a lock, or in a wait, a sleep or a join.
-        /// </summary>
-        static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
 
         /// <summary>
         /// A thread calls <c>CreateChild</c> while another freezes the parent, and each call is either refused, while
@@ -341,7 +328,7 @@ namespace Eggnog.Tests.Concurrency
             Assert.Equal(1, scheduler.ScheduledRuleCount);
             var child = t.Root.CreateChild();
             child.Assume(t.Fact.Of("b"));
-            var queryLock = QueryLockOf(all);
+            var queryLock = QueryLock.Of(all);
             var errors = new Exception?[2];
             Thread freezer;
             Thread releaser;
@@ -350,12 +337,12 @@ namespace Eggnog.Tests.Concurrency
             try
             {
                 freezer = Spawn(child.Freeze, errors, 0);
-                Assert.True(SpinWait.SpinUntil(() => Waits(freezer), Patience));
+                Assert.True(SpinWait.SpinUntil(() => ThreadProbe.Waits(freezer), Patience));
 
                 // The release waits for the freeze to plan; were the freeze to list without the lock, the release would
                 // free the scheduled form the freeze listed, and the engine would refuse the freeze's list.
                 releaser = Spawn(sibling.Dispose, errors, 1);
-                Assert.True(SpinWait.SpinUntil(() => releaser.IsAlive == false || Waits(releaser), Patience));
+                Assert.True(SpinWait.SpinUntil(() => releaser.IsAlive == false || ThreadProbe.Waits(releaser), Patience));
             }
             finally
             {

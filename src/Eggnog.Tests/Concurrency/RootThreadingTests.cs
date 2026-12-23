@@ -451,10 +451,10 @@ namespace Eggnog.Tests.Concurrency
             const string TablePopped = "Table 'seen' was defined inside a push level that has been popped.";
             const string RulesetPopped = "Ruleset 'late' was defined inside a push level that has been popped.";
             const string QueryPopped = "Query 'found' is not defined: it was defined inside a push level that has been popped.";
-            Assert.Equal(Refused(TablePopped, "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(seen!)).Message);
-            Assert.Equal(Refused(RulesetPopped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(late!)).Message);
+            Assert.Equal(ArgumentRefusal.Message(TablePopped, "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(seen!)).Message);
+            Assert.Equal(ArgumentRefusal.Message(RulesetPopped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(late!)).Message);
             Assert.True(found!.IsDisposed);
-            Assert.Equal(Refused(QueryPopped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(found)).Message);
+            Assert.Equal(ArgumentRefusal.Message(QueryPopped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(found)).Message);
 
             var again = t.Graph.DefineRelation<long>("seen");
             t.Graph.DefineRuleset("late");
@@ -638,10 +638,7 @@ namespace Eggnog.Tests.Concurrency
             Assert.Contains("in use on another thread", pop.Message);
             Assert.Equal(1, run.Graph.Root.CurrentLevel?.Depth);
 
-            // Finish waits for the run without a bound: on a thread of its own, a run that never ends fails the test.
-            var finished = DedicatedThread.Run(run.Finish);
-            Assert.True(finished.Wait(Patience));
-            Assert.Equal(RunStopReason.Completed, finished.Result.StopReason);
+            Assert.Equal(RunStopReason.Completed, run.Finish().StopReason);
             Assert.Equal(1, run.Graph.Root.CurrentLevel?.Depth);
             Assert.True(run.Graph.Root.Check(run.Done.Of(1L)));
             run.Graph.Pop();
@@ -930,7 +927,7 @@ namespace Eggnog.Tests.Concurrency
             {
                 Assert.True(held.Wait(Patience), "the other thread did not take the lock");
                 caller.Start();
-                Assert.True(SpinWait.SpinUntil(() => Waits(caller) || caller.IsAlive == false, Patience));
+                Assert.True(SpinWait.SpinUntil(() => ThreadProbe.Waits(caller) || caller.IsAlive == false, Patience));
                 Assert.True(caller.IsAlive, "the call did not wait for the lock");
                 Assert.Equal(depth, t.Root.CurrentLevel?.Depth ?? 0);
             }
@@ -952,21 +949,6 @@ namespace Eggnog.Tests.Concurrency
         static Relations.ContainerEnvBase? EnvironmentOf<TContainer>(Relations.ContainerValues containers)
             where TContainer : struct, Relations.IContainerValue<TContainer> =>
             containers.TryGetEnvironment<TContainer>(out var env) ? env : null;
-
-        /// <summary>
-        /// The message of an <see cref="ArgumentException"/> of <paramref name="message"/> for a parameter.
-        /// </summary>
-        /// <param name="message">The exception's own message.</param>
-        /// <param name="parameter">The parameter's name.</param>
-        /// <returns>The message with the parameter's name.</returns>
-        static string Refused(string message, string parameter) => new ArgumentException(message, parameter).Message;
-
-        /// <summary>
-        /// Gets whether a thread waits: blocked on a lock, or in a wait, a sleep or a join.
-        /// </summary>
-        /// <param name="thread">The thread.</param>
-        /// <returns>Whether it waits.</returns>
-        static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
 
     }
 

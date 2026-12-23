@@ -215,7 +215,7 @@ namespace Eggnog.Tests.Extraction
             Assert.Equal(made, next);
             t.Root.Assume(bag.Of(Vec.Of([a])), bag.Of(Vec.Of([a, a])), bag.Of(Vec.Of([next, a])));
 
-            var popped = Refused($"class {made.Id} was made inside a push level that has been popped, which gives its id out again", "a");
+            var popped = ArgumentRefusal.Message($"class {made.Id} was made inside a push level that has been popped, which gives its id out again", "a");
             Assert.Equal(popped, Assert.Throws<ArgumentException>(() => t.Root.Union(term.Value<Node>(0), a)).Message);
             Assert.True(term.TryMatch(boxed, out ExtractedArgument<Node> first, out ExtractedArgument<Vec<Node>> second, out ExtractedArgument<Opaque> third));
             Assert.Equal(popped, Assert.Throws<ArgumentException>(() => t.Root.Union(first.Value, a)).Message);
@@ -226,14 +226,6 @@ namespace Eggnog.Tests.Extraction
             Assert.Equal(new Opaque(5), third.Value);
             Assert.Equal(text, term.ToString());
         }
-
-        /// <summary>
-        /// The message of an <see cref="ArgumentException"/> of <paramref name="message"/> for a parameter.
-        /// </summary>
-        /// <param name="message">The exception's own message.</param>
-        /// <param name="parameter">The parameter's name.</param>
-        /// <returns>The message with the parameter's name.</returns>
-        static string Refused(string message, string parameter) => new ArgumentException(message, parameter).Message;
 
     }
 
