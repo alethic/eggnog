@@ -13,23 +13,26 @@ namespace Eggnog.Tests.Graph
 
     /// <summary>
     /// Push levels of the root (<see cref="EGraph.Push"/>, <see cref="EGraph.Pop"/>). Push and Pop open and close the
-    /// levels they are asked for, all or none for a push, and a pop puts back what its push saved; both are refused
-    /// from a user delegate the engine runs or a definition runs under its locks, from a run observer, from inside
-    /// another call of the root, and on a frozen or faulted root, and a root that holds a level does not freeze. A
-    /// merge failure that a push's catch-up records, or one recorded before the push, stays recorded, and the root's
-    /// next call that reports one reports it, inside the level or after its pop: with the library's detail, or with
-    /// the engine's message where the library recorded none. A table, column type, ruleset, scheduler or query defined
-    /// inside a push level is refused wherever it is used once the level is popped, with a message that names it and
-    /// the popped level; a popped scheduler reports <see cref="RuleScheduler.IsRemoved"/> and a popped query
-    /// <see cref="Query.IsDisposed"/>. A set, pair, vector, map or multiset type registration that another thread
-    /// starts while a pop holds the graph waits for the pop and registers over the types and the container environment
-    /// it leaves.
+    /// levels they are asked for, all or none for a push, and a pop puts back what its push saved: the rows, unions and
+    /// definitions made inside the level go, their names free again, and the ids the level gave out are given out
+    /// again, so that a run after the pop is the run of a graph that never pushed, and the root's chain of origins
+    /// stays one origin per open level and its first. Both are refused from a user delegate the engine runs or a
+    /// definition runs under its locks, from a run observer, from inside another call of the root, and on a frozen or
+    /// faulted root, and a root that holds a level does not freeze. A merge failure that a push's catch-up records, or
+    /// one recorded before the push, stays recorded, and the root's next call that reports one reports it, inside the
+    /// level or after its pop: with the library's detail, or with the engine's message where the library recorded none.
+    /// A table, column type, ruleset, scheduler or query defined inside a push level is refused wherever it is used
+    /// once the level is popped, with a message that names it and the popped level; a popped scheduler reports
+    /// <see cref="RuleScheduler.IsRemoved"/> and a popped query <see cref="Query.IsDisposed"/>. A set, pair, vector,
+    /// map or multiset type registration that another thread starts while a pop holds the graph waits for the pop and
+    /// registers over the types and the container environment it leaves.
     /// </summary>
     /// <remarks>
-    /// Most tests of popped handles open and close their levels by hand, by the link a handle records its level from
-    /// (<see cref="Scope.SetPushedFrame"/>), and mark them popped by hand, with nothing of the graph saved or restored,
-    /// so the handles defined inside stay in the graph. The others call Push and Pop, among them the test of a column
-    /// type's own handle, whose type is registered again after the pop.
+    /// The tests of the places a popped handle is refused open and close their levels by hand, by the link a handle
+    /// records its level from (<see cref="Scope.SetPushedFrame"/>), and mark them popped by hand, with nothing of the
+    /// graph saved or restored, so the handles defined inside stay in the graph. The others call Push and Pop, among
+    /// them the tests of the definitions a pop takes away, whose handles are refused as those of the levels made by
+    /// hand are, and the test of a column type's own handle, whose type is registered again after the pop.
     /// </remarks>
     public sealed class PushPopTests
     {
@@ -41,6 +44,11 @@ namespace Eggnog.Tests.Graph
         const string TooMuch = "Tried to pop too much";
 
         const string Unregistered = "Type Point is not registered; call ValueStore.Register.";
+
+        /// <summary>
+        /// The refusal of a class made inside a popped level, after its id.
+        /// </summary>
+        const string ClassPopped = "was made inside a push level that has been popped, which gives its id out again";
 
         static readonly Type[] Long = [typeof(long)];
 
@@ -494,6 +502,275 @@ namespace Eggnog.Tests.Graph
             t.Graph.Values.Register<Opaque>("Opaque");
             t.Root.Assume(again.Of(4L));
             Assert.Equal(1, t.Root.CountRows(again));
+        }
+
+        /// <summary>
+        /// The tables defined inside a push level go at its pop, as egglog's pop puts back the clone its push kept: a
+        /// relation, a function, a constructor and a nullary function. The graph's tables are those of the push, each
+        /// handle defined inside is refused with the message that names it and the popped level, and each name, taken
+        /// inside the level, is free again after it, the nullary function's as in egglog's
+        /// <c>(push) (let x 1) (pop) (let x 1)</c> (tests/integration_test.rs, <c>test_shadowing_push</c>).
+        /// </summary>
+        [Fact]
+        public void TablesDefinedInsideALevelGoAtItsPopAndTheirNamesAreFreeAgain()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            var tables = t.Graph.Tables.ToArray();
+
+            t.Graph.Push();
+            var seen = t.Graph.DefineRelation<long>("seen");
+            var size = t.Graph.DefineFunction<Node, long>("size");
+            var leaf = t.Graph.DefineConstructor<long, Node>("Leaf");
+            var x = t.Graph.DefineFunction<long>("x");
+            t.Root.Assume(seen.Of(1L), size.Of(a).Is(2L), x.Of().Is(1L));
+            t.Root.Make(leaf.Of(3L));
+            var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineFunction<long>("x"));
+            Assert.Equal(Refused("A table named 'x' is already defined.", "name"), taken.Message);
+            t.Graph.Pop();
+
+            Assert.Equal(tables, t.Graph.Tables);
+            Assert.Equal(Refused(Table("seen"), "table"), Assert.Throws<ArgumentException>(() => t.Root.CountRows(seen)).Message);
+            Assert.Equal(Table("seen"), Assert.Throws<ArgumentException>(() => t.Root.Check(seen.Of(1L))).Message);
+            Assert.Equal(Table("size"), Assert.Throws<ArgumentException>(() => t.Root.TryGet(size.Of(a), out _)).Message);
+            Assert.Equal(Table("Leaf"), Assert.Throws<ArgumentException>(() => t.Root.Make(leaf.Of(3L))).Message);
+            Assert.Equal(Table("x"), Assert.Throws<ArgumentException>(() => t.Root.TryGet(x.Of(), out _)).Message);
+            Assert.Equal(Table("x"), Assert.Throws<ArgumentException>(() => t.Root.Assume(x.Of().Is(1L))).Message);
+
+            // Each name is defined again, the nullary function's as egglog's second let.
+            var seenAgain = t.Graph.DefineRelation<long>("seen");
+            var sizeAgain = t.Graph.DefineFunction<Node, long>("size");
+            var leafAgain = t.Graph.DefineConstructor<long, Node>("Leaf");
+            var xAgain = t.Graph.DefineFunction<long>("x");
+            t.Root.Assume(seenAgain.Of(1L), sizeAgain.Of(a).Is(2L), xAgain.Of().Is(1L));
+            t.Root.Make(leafAgain.Of(3L));
+            Assert.Equal(tables.Concat(new TableHandle[] { seenAgain, sizeAgain, leafAgain, xAgain }), t.Graph.Tables);
+            Assert.True(t.Root.Check(seenAgain.Of(1L)));
+            Assert.True(t.Root.TryGet(sizeAgain.Of(a), out var two));
+            Assert.Equal(2L, two);
+            Assert.True(t.Root.TryGet(xAgain.Of(), out var one));
+            Assert.Equal(1L, one);
+            Assert.Equal(1, t.Root.CountRows(leafAgain));
+        }
+
+        /// <summary>
+        /// The ids a push level gave out are given out again after its pop, which puts back the counters its push
+        /// saved: a table defined after the pop is the engine function, at the place in declaration order, that the
+        /// level's table was, and the next class made takes the cell of the class the level made. That class is refused
+        /// after the pop, before and after its cell is given out again, though it equals the new class, as a value
+        /// compares by its graph and cell alone.
+        /// </summary>
+        [Fact]
+        public void IdsGivenOutInsideALevelAreGivenOutAgainAfterItsPop()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+
+            t.Graph.Push();
+            var inside = t.Graph.DefineRelation<long>("inside");
+            var made = t.Root.Make(t.B.Of());
+            t.Graph.Pop();
+
+            var after = t.Graph.DefineRelation<long>("after");
+            Assert.Equal(inside.Function, after.Function);
+            Assert.Equal(inside.Index, after.Index);
+            var popped = $"class {made.Id} {ClassPopped}";
+            Assert.StartsWith(popped, Assert.Throws<ArgumentException>(() => t.Root.Find(made)).Message, StringComparison.Ordinal);
+
+            var next = t.Root.Make(t.Lit.Of(1L));
+            Assert.Equal(made, next);
+            Assert.Equal(made.Id.ToString(), next.Id.ToString());
+            Assert.Equal(next, t.Root.Find(next));
+            Assert.True(t.Root.AreEqual(next, t.Lit.Of(1L)));
+            Assert.StartsWith(popped, Assert.Throws<ArgumentException>(() => t.Root.Find(made)).Message, StringComparison.Ordinal);
+            Assert.Equal(a, t.Root.Find(a));
+        }
+
+        /// <summary>
+        /// The rules defined inside a push level go at its pop, with the rulesets defined there: a global rule and a
+        /// birewrite of a ruleset defined before the push, and a rule and a birewrite local to the root. The ruleset's
+        /// rules, the root's local rules and the graph's rulesets are those of the push, so a run after the pop fires
+        /// none of them; a ruleset defined inside is refused with the message that names it and the popped level, and
+        /// its name, taken inside, is free again. The same rules defined again after the pop fire.
+        /// </summary>
+        [Fact]
+        public void RulesAndRulesetsDefinedInsideALevelGoAtItsPop()
+        {
+            var t = new NodeTheory();
+            var hit = t.Graph.DefineRelation<long>("hit");
+            t.Root.Assume(t.Num.Of(1L));
+            var a = t.Root.Make(t.A.Of());
+            var b = t.Root.Make(t.B.Of());
+            var one = t.Root.Make(t.Lit.Of(1L));
+            var two = t.Root.Make(t.Lit.Of(2L));
+            var rulesets = t.Graph.Rulesets.ToArray();
+            void Define()
+            {
+                t.Rules.DefineRule("hit", r =>
+                {
+                    var x = r.Var<long>("x");
+                    r.When(t.Num.Of(x));
+                    r.Then(hit.Of(x));
+                });
+                t.Rules.DefineBiRewrite<Node>("ab", r => (t.A.Of(), t.B.Of()));
+                t.Root.DefineRule(t.Rules, "local", r =>
+                {
+                    var x = r.Var<long>("x");
+                    r.When(t.Num.Of(x));
+                    r.Then(t.Tag.Of(t.Lit.Of(x)));
+                });
+                t.Root.DefineBiRewrite<Node>(t.Rules, "lits", r => (t.Lit.Of(1L), t.Lit.Of(2L)));
+            }
+
+            void AssertFired(bool fired)
+            {
+                Assert.Equal(fired, t.Root.Check(hit.Of(1L)));
+                Assert.Equal(fired, t.Root.Check(t.Tag.Of(one)));
+                Assert.Equal(fired, t.Root.AreEqual(a, b));
+                Assert.Equal(fired, t.Root.AreEqual(one, two));
+            }
+
+            t.Graph.Push();
+            Define();
+            var inside = t.Graph.DefineRuleset("inside");
+            inside.DefineRule("echo", Echo(t));
+            var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineRuleset("inside"));
+            Assert.Equal(Refused("A ruleset named 'inside' is already defined.", "name"), taken.Message);
+            Assert.Equal(3, t.Rules.Rules.Count);
+            Assert.Equal(3, t.Root.LocalRules.Count);
+            t.Root.Run(t.Rules);
+            AssertFired(true);
+            t.Graph.Pop();
+
+            Assert.Equal(rulesets, t.Graph.Rulesets);
+            Assert.Empty(t.Rules.Rules);
+            Assert.Empty(t.Root.LocalRules);
+            AssertFired(false);
+            t.Root.Run(t.Rules);
+            AssertFired(false);
+            const string Popped = "Ruleset 'inside' was defined inside a push level that has been popped.";
+            Assert.Equal(Refused(Popped, "schedule"), Assert.Throws<ArgumentException>(() => t.Root.Run(inside)).Message);
+            Assert.Equal(Popped, Assert.Throws<InvalidOperationException>(() => inside.DefineRule("echo", Echo(t))).Message);
+            Assert.Equal(Refused(Popped, "ruleset"), Assert.Throws<ArgumentException>(() => t.Root.DefineRule(inside, "local", Echo(t))).Message);
+            Assert.Single(inside.Rules);
+
+            // Defined again, the rules fire, and the ruleset's name is free.
+            Define();
+            t.Root.Run(t.Rules);
+            AssertFired(true);
+            var again = t.Graph.DefineRuleset("inside");
+            Assert.Equal(rulesets.Append(again), t.Graph.Rulesets);
+        }
+
+        /// <summary>
+        /// The sorts and types registered inside a push level go at its pop: a sort, a vector type, the first of its
+        /// kind, whose container environment goes with it, and a base value type. After the pop none is known, each
+        /// handle refuses through its own members with the message that names it and the popped level, and each CLR
+        /// type and name, taken inside the level, is free again: registered again, each is a new handle that works.
+        /// </summary>
+        [Fact]
+        public void SortsAndTypesRegisteredInsideALevelGoAtItsPopAndTheirNamesAreFreeAgain()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            var containers = t.Graph.Engine.ContainerValues;
+            Assert.False(containers.TryGetEnvironment<Relations.VecContainer>(out _));
+
+            t.Graph.Push();
+            var lists = t.Graph.DefineSort<NodeList>("NodeList");
+            var vecs = t.Graph.Values.RegisterVec<Node>();
+            var opaque = t.Graph.Values.Register<Opaque>("Opaque");
+            t.Root.Assume(t.Graph.DefineRelation<Vec<Node>>("bag").Of(Vec.Of([a])), t.Graph.DefineRelation<Opaque>("held").Of(new Opaque(1)));
+            Assert.True(containers.TryGetEnvironment<Relations.VecContainer>(out _));
+            var sort = Assert.Throws<ArgumentException>(() => t.Graph.DefineSort<NodeList>("Lists"));
+            Assert.Equal(Refused("Type NodeList is already registered, as 'NodeList'.", "name"), sort.Message);
+            var name = Assert.Throws<ArgumentException>(() => t.Graph.Values.Register<Point>("Opaque"));
+            Assert.Equal(Refused("A type named 'Opaque' is already registered.", "name"), name.Message);
+            t.Graph.Pop();
+
+            Assert.False(t.Graph.Values.TryGetType<NodeList>(out _));
+            Assert.False(t.Graph.Values.TryGetType<Vec<Node>>(out _));
+            Assert.False(t.Graph.Values.TryGetType<Opaque>(out _));
+            Assert.False(containers.TryGetEnvironment<Relations.VecContainer>(out _));
+            AssertHandleRefuses(lists, new NodeList(a.Id), new NodeList(a.Id));
+            AssertHandleRefuses(vecs, Vec.Of([a]), Vec.Of([a, a]));
+            AssertHandleRefuses(opaque, new Opaque(1), new Opaque(2));
+            var unregistered = Assert.Throws<ArgumentException>(() => t.Graph.DefineRelation<NodeList>("lists"));
+            Assert.Equal("Type NodeList is not registered; call EGraph.DefineSort.", unregistered.Message);
+
+            // Registered again, each is a new handle.
+            var listsAgain = t.Graph.DefineSort<NodeList>("NodeList");
+            var vecsAgain = t.Graph.Values.RegisterVec<Node>();
+            var opaqueAgain = t.Graph.Values.Register<Opaque>("Opaque");
+            Assert.NotSame(lists, listsAgain);
+            Assert.NotSame(vecs, vecsAgain);
+            Assert.NotSame(opaque, opaqueAgain);
+            var bag = t.Graph.DefineRelation<Vec<Node>>("bag");
+            var held = t.Graph.DefineRelation<Opaque>("held");
+            var listed = t.Graph.DefineConstructor<Node, NodeList>("Listed");
+            t.Root.Assume(bag.Of(Vec.Of([a])), held.Of(new Opaque(1)));
+            var list = t.Root.Make(listed.Of(a));
+            Assert.True(t.Root.Check(bag.Of(Vec.Of([a])), held.Of(new Opaque(1))));
+            Assert.True(t.Root.AreEqual(list, listed.Of(a)));
+            Assert.True(containers.TryGetEnvironment<Relations.VecContainer>(out _));
+            Assert.Equal(0, vecsAgain.Compare(Vec.Of([a]), Vec.Of([a])));
+            Assert.Equal(0, opaqueAgain.Compare(new Opaque(1), new Opaque(1)));
+        }
+
+        /// <summary>
+        /// The root's chain of origins is one push origin per open level and then its first origin, however many levels
+        /// were pushed and popped before: no origin is made at a pop. A class made before the pushes passes throughout.
+        /// </summary>
+        [Fact]
+        public void TheOriginChainStaysDepthPlusOneLongAcrossManyPushesAndPops()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            for (var i = 0; i < 1000; i++)
+            {
+                t.Graph.Push();
+                t.Graph.Pop();
+            }
+
+            Assert.Equal(1, ChainLength(t.Root.Origin));
+            t.Graph.Push(3);
+            Assert.Equal(4, ChainLength(t.Root.Origin));
+            Assert.Equal(a, t.Root.Find(a));
+            t.Graph.Pop(3);
+            Assert.Equal(1, ChainLength(t.Root.Origin));
+            Assert.Same(t.Graph.RootOrigin, t.Root.Origin);
+            Assert.Equal(a, t.Root.Find(a));
+        }
+
+        /// <summary>
+        /// A level pushed, written, run and popped leaves nothing behind: the root then runs as a graph that never
+        /// pushed runs the same rules, to the same facts (<see cref="ScopeFacts"/>, which names classes by their least
+        /// ground terms) in as many iterations, and with as many ids and epochs taken, since the pop puts back the
+        /// counters.
+        /// </summary>
+        [Fact]
+        public void APushedRunThatIsPoppedLeavesTheRootToRunAsOneThatNeverPushed()
+        {
+            var pushed = Counting();
+            var plain = Counting();
+
+            pushed.Graph.Push();
+            pushed.Root.Assume(pushed.Num.Of(-3L));
+            Assert.True(pushed.Root.Union(pushed.Root.Make(pushed.A.Of()), pushed.Root.Make(pushed.B.Of())));
+            var inside = pushed.Root.Run(Schedule.Saturate(pushed.Rules));
+            Assert.True(pushed.Root.Check(pushed.Tag.Of(pushed.Wrap.Of(pushed.Lit.Of(-3L)))));
+            Assert.True(inside.Saturated);
+            pushed.Graph.Pop();
+
+            var afterPop = pushed.Root.Run(Schedule.Saturate(pushed.Rules));
+            var never = plain.Root.Run(Schedule.Saturate(plain.Rules));
+
+            Assert.Equal(ScopeFacts.Of(plain.Root), ScopeFacts.Of(pushed.Root));
+            Assert.Equal(never.Iterations, afterPop.Iterations);
+            Assert.Equal(plain.Graph.Usage.IdsReserved, pushed.Graph.Usage.IdsReserved);
+            Assert.Equal(plain.Graph.Usage.Epochs, pushed.Graph.Usage.Epochs);
+            Assert.True(pushed.Root.Check(pushed.Num.Of(4L)));
+            Assert.False(pushed.Root.Check(pushed.Num.Of(-3L)));
         }
 
         /// <summary>
@@ -1409,6 +1686,39 @@ namespace Eggnog.Tests.Graph
         /// <param name="t">The theory.</param>
         /// <returns>The depth of the innermost open level; 0 for none.</returns>
         static int Depth(NodeTheory t) => t.Root.CurrentLevel?.Depth ?? 0;
+
+        /// <summary>
+        /// Gets the length of an origin's chain: the origin and every origin above it.
+        /// </summary>
+        /// <param name="origin">The origin.</param>
+        /// <returns>The number of origins.</returns>
+        static int ChainLength(ScopeOrigin origin)
+        {
+            var length = 0;
+            for (var current = origin; current is not null; current = current.Parent)
+                length++;
+
+            return length;
+        }
+
+        /// <summary>
+        /// A theory whose rule <c>count</c> counts <c>num</c> up from each number below 4 to 4, tagging each number it
+        /// counts from as <c>(Wrap (Lit x))</c>, with <c>num(0)</c> assumed.
+        /// </summary>
+        /// <returns>The theory.</returns>
+        static NodeTheory Counting()
+        {
+            var t = new NodeTheory();
+            t.Rules.DefineRule("count", r =>
+            {
+                var x = r.Var<long>("x");
+                r.When(t.Num.Of(x));
+                r.Where(Int64Primitives.Less.Of(x, 4L));
+                r.Then(t.Num.Of(Int64Primitives.Add.Of(x, 1L)), t.Tag.Of(t.Wrap.Of(t.Lit.Of(x))));
+            });
+            t.Root.Assume(t.Num.Of(0L));
+            return t;
+        }
 
         /// <summary>
         /// Defines <c>acc</c>, a function of numbers whose merge function <c>picky</c> throws.

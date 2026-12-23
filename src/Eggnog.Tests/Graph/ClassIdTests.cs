@@ -15,9 +15,11 @@ namespace Eggnog.Tests.Graph
     /// was given out before the level's push, wherever it is used: in a call, in a rule or merge, or in a child.
     /// </summary>
     /// <remarks>
-    /// The levels here are built by hand, as a push sets the root's origin and its pop sets it back
+    /// Most levels here are built by hand, as a push sets the root's origin and its pop sets it back
     /// (<see cref="PushByHand"/>, <see cref="PopByHand"/>), with nothing of the graph saved or restored, so the classes
-    /// made inside stay in the graph under ids that a pop would give out again.
+    /// made inside stay in the graph under ids that a pop would give out again. One test opens and closes its levels
+    /// with Push and Pop, which put the graph back, so a class made inside a level is gone after the pop, and its id
+    /// is given out again.
     /// </remarks>
     public sealed class ClassIdTests
     {
@@ -325,6 +327,60 @@ namespace Eggnog.Tests.Graph
             Assert.StartsWith($"class {b.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(bInTwo)).Message, StringComparison.Ordinal);
             Assert.StartsWith($"class {b.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(b)).Message, StringComparison.Ordinal);
             Assert.StartsWith($"class {lit.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(lit)).Message, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// The rule holds across levels that Push and Pop open and close, which save the graph and put it back: with
+        /// nested levels popped, a class of a popped level passes when its cell was given out before the outermost
+        /// popped level's push, under that level's value too, and is refused otherwise at every entry point, as the
+        /// restored graph does not hold its class. The next class made takes the refused one's cell and passes, while
+        /// the refused value, though equal to it, stays refused, at the root and in a child made after a freeze.
+        /// </summary>
+        [Fact]
+        public void APoppedLevelsClassPassesOnlyBelowTheOutermostPoppedPushsCounter()
+        {
+            var t = new NodeTheory();
+            var a = t.Root.Make(t.A.Of());
+            t.Graph.Push();
+            var b = t.Root.Make(t.B.Of());
+            t.Graph.Push();
+            var lit = t.Root.Make(t.Lit.Of(2L));
+            var aInTwo = t.Root.Find(a);
+            var bInTwo = t.Root.Find(b);
+            Assert.True(aInTwo.Id.Origin!.IsPush);
+            Assert.True(t.Root.AreEqual(lit, t.Lit.Of(2L)));
+
+            t.Graph.Pop();
+            Assert.Equal(b, t.Root.Find(bInTwo));
+            Assert.Equal(b, t.Root.Find(b));
+            Assert.True(t.Root.AreEqual(bInTwo, t.B.Of()));
+            Assert.StartsWith($"class {lit.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(lit)).Message, StringComparison.Ordinal);
+            Assert.False(t.Root.Check(Fact.Exists(t.Lit.Of(2L))));
+
+            t.Graph.Pop();
+            Assert.Equal(a, t.Root.Find(aInTwo));
+            Assert.True(t.Root.AreEqual(aInTwo, t.A.Of()));
+            Assert.StartsWith($"class {b.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(bInTwo)).Message, StringComparison.Ordinal);
+            Assert.StartsWith($"class {b.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(b)).Message, StringComparison.Ordinal);
+            Assert.StartsWith($"class {lit.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(lit)).Message, StringComparison.Ordinal);
+            Assert.Throws<ArgumentException>(() => t.Root.AreEqual(b, t.B.Of()));
+            Assert.Throws<ArgumentException>(() => t.Root.Union(a, b));
+            Assert.Throws<ArgumentException>(() => t.Root.Make(t.Wrap.Of(b)));
+            Assert.Throws<ArgumentException>(() => t.Root.Assume(t.Tag.Of(b)));
+            Assert.Throws<ArgumentException>(() => t.Root.Check(t.Tag.Of(bInTwo)));
+            Assert.False(t.Root.Check(Fact.Exists(t.B.Of())));
+
+            // The cell is given out again.
+            var next = t.Root.Make(t.Wrap.Of(a));
+            Assert.Equal(b, next);
+            Assert.Equal(next, t.Root.Find(next));
+            Assert.StartsWith($"class {b.Id} {Popped}", Assert.Throws<ArgumentException>(() => t.Root.Find(b)).Message, StringComparison.Ordinal);
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+            Assert.Equal(a, child.Find(aInTwo));
+            Assert.Equal(next, child.Find(next));
+            Assert.StartsWith($"class {b.Id} {Popped}", Assert.Throws<ArgumentException>(() => child.Find(bInTwo)).Message, StringComparison.Ordinal);
+            Assert.False(t.Root.IsFaulted);
         }
 
         /// <summary>

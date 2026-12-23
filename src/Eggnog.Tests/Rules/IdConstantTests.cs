@@ -13,10 +13,17 @@ namespace Eggnog.Tests.Rules
     /// Class constants in rules and queries. A constant that loses a union is matched in its canonical form wherever
     /// the rule runs, the engine canonicalizing it in every context. Two constants equated in a body are compared where
     /// the rule runs: at definition when that scope can be read then, and at run time otherwise. A constant that
-    /// changes forces a full run, so watermarks never hide its new matches.
+    /// changes forces a full run, so watermarks never hide its new matches. A constant a popped push level returned is
+    /// held, by a rule local to the root after the pop or to a child after the pops and a freeze, when its class was
+    /// made before the push, and refused otherwise.
     /// </summary>
     public sealed class IdConstantTests
     {
+
+        /// <summary>
+        /// The refusal of a class made inside a popped level, after its id.
+        /// </summary>
+        const string Popped = "was made inside a push level that has been popped, which gives its id out again";
 
         [Fact]
         public void ARuleWithAClassConstantMatchesTheClassAfterTheConstantLosesAUnion()
@@ -243,6 +250,79 @@ namespace Eggnog.Tests.Rules
             Assert.StartsWith($"Query 'live first': {refusal}", Assert.Throws<ArgumentException>(() => t.Root.Count(liveFirst)).Message, StringComparison.Ordinal);
             Assert.StartsWith($"Query 'popped first': {refusal}", Assert.Throws<ArgumentException>(() => t.Root.Count(poppedFirst)).Message, StringComparison.Ordinal);
             Assert.Equal(1, t.Root.Count(liveOnly));
+        }
+
+        /// <summary>
+        /// A rule local to the root, defined after a pop, holds a class value the popped level returned for a class
+        /// made before the push, and matches that class, as a write after the pop may use the value; and it refuses a
+        /// class the level made, with the popped text, since the pop gives that class's id out again.
+        /// </summary>
+        [Fact]
+        public void ARootLocalRuleDefinedAfterAPopHoldsAPrePushClassOfThePoppedLevel()
+        {
+            var t = new NodeTheory();
+            var hit = t.Graph.DefineRelation<long>("hit");
+            var a = t.Root.Make(t.A.Of());
+            t.Graph.Push();
+            var existing = t.Root.Find(a);
+            var made = t.Root.Make(t.B.Of());
+            Assert.True(existing.Id.Origin!.IsPush);
+            t.Graph.Pop();
+
+            var refused = Assert.Throws<RuleDefinitionException>(() => t.Root.DefineRule(t.Rules, "popped", r =>
+            {
+                r.When(t.Tag.Of(made));
+                r.Then(hit.Of(2L));
+            }));
+            Assert.Equal($"class {made.Id} {Popped}", refused.Message);
+            t.Root.DefineRule(t.Rules, "before", r =>
+            {
+                r.When(t.Tag.Of(existing));
+                r.Then(hit.Of(1L));
+            });
+            Assert.Single(t.Root.LocalRules);
+            t.Root.Assume(t.Tag.Of(a));
+            t.Root.Run(Schedule.Saturate(t.Rules));
+            Assert.True(t.Root.Check(hit.Of(1L)));
+            Assert.False(t.Root.Check(hit.Of(2L)));
+        }
+
+        /// <summary>
+        /// The same in a child made after the pops of nested levels and a freeze: its local rule holds a class value
+        /// the inner popped level returned for a class made before the outer push, and matches it in the child, and
+        /// refuses a class the inner level made.
+        /// </summary>
+        [Fact]
+        public void AChildsLocalRuleAfterThePopsAndAFreezeHoldsAPrePushClassOfAPoppedLevel()
+        {
+            var t = new NodeTheory();
+            var hit = t.Graph.DefineRelation<long>("hit");
+            var a = t.Root.Make(t.A.Of());
+            t.Graph.Push(2);
+            var existing = t.Root.Find(a);
+            var made = t.Root.Make(t.B.Of());
+            Assert.Equal(2, existing.Id.Origin!.Depth);
+            t.Graph.Pop(2);
+            t.Root.Freeze();
+            var child = t.Root.CreateChild();
+
+            var refused = Assert.Throws<RuleDefinitionException>(() => child.DefineRule(t.Rules, "popped", r =>
+            {
+                r.When(t.Tag.Of(made));
+                r.Then(hit.Of(2L));
+            }));
+            Assert.Equal($"class {made.Id} {Popped}", refused.Message);
+            child.DefineRule(t.Rules, "before", r =>
+            {
+                r.When(t.Tag.Of(existing));
+                r.Then(hit.Of(1L));
+            });
+            Assert.Single(child.LocalRules);
+            child.Assume(t.Tag.Of(a));
+            child.Run(Schedule.Saturate(t.Rules));
+            Assert.True(child.Check(hit.Of(1L)));
+            Assert.False(child.Check(hit.Of(2L)));
+            Assert.False(t.Root.Check(hit.Of(1L)));
         }
 
         /// <summary>

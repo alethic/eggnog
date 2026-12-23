@@ -14,8 +14,9 @@ namespace Eggnog.Tests.Graph
     /// <see cref="OverflowException"/> and leaves the scope unfaulted: a host write that makes a term, a run whose rule
     /// makes one, at the root and in a child, a write batch, a child's creation, and a run that runs out part-way. A
     /// merge failure that a rebuild cut short by the epochs left pending faults a child at its next call that brings it
-    /// up to date. The tests move the store's counters to just below their limits, as a long-lived graph would reach
-    /// them.
+    /// up to date. A pop of the root gives back the ids, the epochs and the containers its level took, and keeps the
+    /// base values the level interned. The tests move the store's counters to just below their limits, as a long-lived
+    /// graph would reach them.
     /// </summary>
     public sealed class GraphUsageTests
     {
@@ -75,6 +76,60 @@ namespace Eggnog.Tests.Graph
                 Assert.True(after.Epochs > before.Epochs);
                 Assert.True(after.FractionUsed > before.FractionUsed);
             }
+        }
+
+        /// <summary>
+        /// A pop gives back the ids and epochs its level took and the containers the level interned, as egglog's pop
+        /// puts back the clone its push kept, and keeps the base values the level interned in types registered before
+        /// the push, whose intern tables the clone shares, as egglog's copies share theirs. After it the gauge's ids
+        /// and epochs are their values at the push, though the level ran both out, and its interned values are their
+        /// value at the push and one: a string interned inside stays, and the string's singleton set, a set of classes
+        /// of a type registered inside and a vector, of a kind first registered inside, go with their types. A level
+        /// with nothing inside changes none of it.
+        /// </summary>
+        [Fact]
+        public void APopGivesBackTheIdsEpochsAndContainersOfItsLevelAndKeepsItsBaseValues()
+        {
+            var t = new NodeTheory();
+            var store = t.Graph.Engine.Store;
+            var tags = t.Graph.DefineRelation<Set<string>>("tags");
+            var a = t.Root.Make(t.A.Of());
+            var atPush = t.Graph.Usage;
+
+            t.Graph.Push();
+            var made = t.Root.Make(t.B.Of());
+            t.Root.Assume(tags.Of(Set.Of(["inside"])));
+            t.Graph.Values.RegisterSet<Node>();
+            t.Root.Assume(t.Graph.DefineRelation<Set<Node>>("groups").Of(Set.Of([a, made])));
+            t.Graph.Values.RegisterVec<long>();
+            t.Root.Assume(t.Graph.DefineRelation<Vec<long>>("rows").Of(Vec.Of([1L, 2L])));
+            Assert.Equal(atPush.InternedValues + 4, t.Graph.Usage.InternedValues);
+            Assert.True(t.Graph.Usage.IdsReserved > atPush.IdsReserved);
+            Assert.True(t.Graph.Usage.Epochs > atPush.Epochs);
+            LeaveIds(t.Graph, 0);
+            LeaveEpochs(t.Graph, 0);
+            Assert.Throws<OverflowException>(() => t.Root.Make(t.Lit.Of(1L)));
+            t.Graph.Pop();
+
+            var usage = t.Graph.Usage;
+            Assert.Equal(atPush.IdsReserved, usage.IdsReserved);
+            Assert.Equal(atPush.Epochs, usage.Epochs);
+            Assert.Equal(store.Counters.Read(store.IdCounter), usage.IdsReserved);
+            Assert.Equal(store.Counters.Read(store.ClockCounter) - 1, usage.Epochs);
+            Assert.Equal(atPush.InternedValues + 1, usage.InternedValues);
+            Assert.Equal(t.Graph.Values.InternedCount, usage.InternedValues);
+            Assert.False(t.Graph.Values.TryGetType<Set<Node>>(out _));
+            Assert.False(t.Graph.Values.TryGetType<Vec<long>>(out _));
+
+            // The string stays interned: written again, it interns nothing but its singleton set.
+            t.Root.Assume(tags.Of(Set.Of(["inside"])));
+            Assert.Equal(atPush.InternedValues + 2, t.Graph.Usage.InternedValues);
+            var written = t.Graph.Usage;
+
+            t.Graph.Push();
+            t.Graph.Pop();
+            Assert.Equal(written, t.Graph.Usage);
+            Assert.True(t.Root.AreEqual(t.Root.Make(t.B.Of()), t.B.Of()));
         }
 
         /// <summary>

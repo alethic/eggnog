@@ -15,8 +15,9 @@ namespace Eggnog.Tests.Rules
     /// Host conjunctive queries: <c>Any</c>, <c>Count</c> and <c>ForEachMatch</c>. Queries write nothing, so they move
     /// neither the version nor an extractor, and a failure in one leaves the scope usable; matches come in content
     /// order, with classes canonical in the queried scope; <c>Dispose</c> frees the engine rule once no call uses it,
-    /// inline or through the graph's deferred frees, whose entries their owners' state decides; and a query allocates
-    /// per match no more than the engine run it wraps.
+    /// inline or through the graph's deferred frees, whose entries their owners' state decides; a pop of the root
+    /// brings back a query disposed inside its level, with its engine rule, and takes away one defined there, which
+    /// then reports itself disposed; and a query allocates per match no more than the engine run it wraps.
     /// </summary>
     [Collection(Relations.Tests.AllocationProbeCollection.Name)]
     public sealed class QueryTests
@@ -755,6 +756,163 @@ namespace Eggnog.Tests.Rules
             }
         }
 
+        /// <summary>
+        /// A query defined before a push and disposed inside the level comes back at its pop, as egglog's pop puts back
+        /// the clone its push kept: its disposal freed its engine rule inline, and the pop puts back the rule and the
+        /// variant with the query, which is live, holds its name, and runs on the rows of the push. Disposed again, it
+        /// frees the rule.
+        /// </summary>
+        [Fact]
+        public void AQueryDisposedInsideALevelComesBackAtItsPop()
+        {
+            var (t, edge, edges, _, _) = Edges();
+            t.Root.Assume(edge.Of(1L, 2L), edge.Of(2L, 3L));
+            var variant = edges.Compiled.Variants.Default!;
+
+            t.Graph.Push();
+            t.Root.Assume(edge.Of(3L, 4L));
+            edges.Dispose();
+            Assert.True(edges.IsDisposed);
+            Assert.True(edges.Compiled.IsFreed);
+            Assert.Null(edges.Compiled.Variants.Default);
+            Assert.Throws<ArgumentException>(() => t.Graph.Engine.GetRuleInfo(variant.Id));
+            Assert.Throws<ObjectDisposedException>(() => t.Root.Count(edges));
+            t.Graph.Pop();
+
+            Assert.False(edges.IsDisposed);
+            Assert.False(edges.Compiled.IsFreed);
+            Assert.Same(variant, edges.Compiled.Variants.Default);
+            Assert.Same(variant, t.Graph.VariantsByDescription[variant.Description]);
+            Assert.NotNull(t.Graph.Engine.GetRuleInfo(variant.Id));
+            Assert.Contains(edges, t.Graph.Queries);
+            Assert.Empty(t.Graph.DeferredFrees);
+            Assert.Equal(2, t.Root.Count(edges));
+            Assert.True(t.Root.Any(edges));
+            var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineQuery("edges", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y")))));
+            Assert.Equal(Refused("A query named 'edges' is already defined.", "name"), taken.Message);
+
+            edges.Dispose();
+            Assert.True(edges.IsDisposed);
+            Assert.Null(edges.Compiled.Variants.Default);
+            Assert.Throws<ArgumentException>(() => t.Graph.Engine.GetRuleInfo(variant.Id));
+            Assert.Throws<ObjectDisposedException>(() => t.Root.Count(edges));
+        }
+
+        /// <summary>
+        /// A query defined inside a push level goes at its pop: it reports itself disposed, every call refuses it with
+        /// the message that names it and the popped level, the graph holds it no more, and its name, taken inside the
+        /// level, is free again.
+        /// </summary>
+        [Fact]
+        public void AQueryDefinedInsideALevelGoesAtItsPop()
+        {
+            var (t, edge, _, _, _) = Edges();
+            t.Root.Assume(edge.Of(1L, 2L));
+            t.Graph.Push();
+            var inside = t.Graph.DefineQuery("inside", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
+            Assert.Equal(1, t.Root.Count(inside));
+            var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineQuery("inside", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y")))));
+            Assert.Equal(Refused("A query named 'inside' is already defined.", "name"), taken.Message);
+            t.Graph.Pop();
+
+            const string Popped = "Query 'inside' is not defined: it was defined inside a push level that has been popped.";
+            Assert.True(inside.IsDisposed);
+            Assert.DoesNotContain(inside, t.Graph.Queries);
+            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(inside)).Message);
+            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(inside)).Message);
+            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.ForEachMatch(inside, _ => true)).Message);
+            inside.Dispose();
+            Assert.True(inside.IsDisposed);
+
+            var again = t.Graph.DefineQuery("inside", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
+            Assert.False(again.IsDisposed);
+            Assert.Equal(1, t.Root.Count(again));
+        }
+
+        /// <summary>
+        /// A query disposed after a pop stays disposed, through a later level too, and its engine rule is freed once:
+        /// the entry its disposal inside the level left queued, which the pop leaves as it is, frees nothing once the
+        /// disposal after the pop has freed the rule, so a query defined since, whose rule may take the freed id, keeps
+        /// its rule.
+        /// </summary>
+        [Fact]
+        public void AQueryDisposedAfterAPopStaysDisposedAndIsFreedOnce()
+        {
+            var (t, edge, edges, _, _) = Edges();
+            t.Root.Assume(edge.Of(1L, 2L));
+            var variant = edges.Compiled.Variants.Default!;
+
+            // Under the definition lock the disposal's inline free leaves its entry queued, not done.
+            t.Graph.Push();
+            lock (t.Graph.DefinitionLock)
+                edges.Dispose();
+
+            var inside = Assert.Single(t.Graph.DeferredFrees);
+            Assert.Same(edges.Compiled, inside.Owner);
+            Assert.False(inside.IsDone);
+            t.Graph.Pop();
+            Assert.False(edges.IsDisposed);
+            Assert.Same(inside, Assert.Single(t.Graph.DeferredFrees));
+            Assert.False(inside.IsDone);
+
+            // Disposed after the pop, it is freed inline, and the entry of the disposal inside the level stays queued.
+            edges.Dispose();
+            Assert.True(edges.IsDisposed);
+            Assert.True(edges.Compiled.IsFreed);
+            Assert.Null(edges.Compiled.Variants.Default);
+            Assert.Throws<ArgumentException>(() => t.Graph.Engine.GetRuleInfo(variant.Id));
+            Assert.Same(inside, Assert.Single(t.Graph.DeferredFrees));
+
+            // A query defined since is lowered at once; the next call's drain marks the entry done and frees nothing.
+            var later = t.Graph.DefineQuery("later", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
+            var laterVariant = later.Compiled.Variants.Default!;
+            Assert.Equal(1, t.Root.Count(later));
+            Assert.True(inside.IsDone);
+            Assert.Empty(t.Graph.DeferredFrees);
+            Assert.Same(laterVariant, later.Compiled.Variants.Default);
+            Assert.NotNull(t.Graph.Engine.GetRuleInfo(laterVariant.Id));
+            Assert.Equal(1, t.Root.Count(later));
+
+            // A later level does not bring it back.
+            t.Graph.Push();
+            Assert.True(edges.IsDisposed);
+            t.Graph.Pop();
+            Assert.True(edges.IsDisposed);
+            Assert.Throws<ObjectDisposedException>(() => t.Root.Count(edges));
+            Assert.Empty(t.Graph.DeferredFrees);
+            Assert.Equal(1, t.Root.Count(later));
+        }
+
+        /// <summary>
+        /// A query defined inside a push level under the name of a push-time query disposed there goes at the pop,
+        /// which gives the name back to the push-time query: the level's query reports itself disposed and is refused
+        /// with the popped text, and the push-time query is live, runs, and holds its name.
+        /// </summary>
+        [Fact]
+        public void AQueryDefinedInsideALevelUnderTheNameOfOneDisposedThereGoesAtThePop()
+        {
+            var (t, edge, edges, _, _) = Edges();
+            t.Root.Assume(edge.Of(1L, 2L));
+
+            t.Graph.Push();
+            edges.Dispose();
+            var shadow = t.Graph.DefineQuery("edges", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
+            t.Root.Assume(edge.Of(2L, 3L));
+            Assert.Equal(2, t.Root.Count(shadow));
+            t.Graph.Pop();
+
+            const string Popped = "Query 'edges' is not defined: it was defined inside a push level that has been popped.";
+            Assert.True(shadow.IsDisposed);
+            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Count(shadow)).Message);
+            Assert.Equal(Refused(Popped, "query"), Assert.Throws<ArgumentException>(() => t.Root.Any(shadow)).Message);
+            Assert.DoesNotContain(shadow, t.Graph.Queries);
+            Assert.False(edges.IsDisposed);
+            Assert.Contains(edges, t.Graph.Queries);
+            Assert.Equal(1, t.Root.Count(edges));
+            var taken = Assert.Throws<ArgumentException>(() => t.Graph.DefineQuery("edges", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y")))));
+            Assert.Equal(Refused("A query named 'edges' is already defined.", "name"), taken.Message);
+        }
+
 #if DEBUG
 
         /// <summary>
@@ -866,6 +1024,14 @@ namespace Eggnog.Tests.Rules
             lock (t.Graph.DefinitionLock)
                 return variants.Get(t.Graph, false);
         }
+
+        /// <summary>
+        /// The message of an <see cref="ArgumentException"/> of <paramref name="message"/> for a parameter.
+        /// </summary>
+        /// <param name="message">The exception's own message.</param>
+        /// <param name="parameter">The parameter's name.</param>
+        /// <returns>The message with the parameter's name.</returns>
+        static string Refused(string message, string parameter) => new ArgumentException(message, parameter).Message;
 
         [Fact]
         public void AClassConstantThatLostAUnionIsMatchedCanonically()
