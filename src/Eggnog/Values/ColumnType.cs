@@ -47,18 +47,25 @@ namespace Eggnog
 
         /// <summary>
         /// Formats a value as an s-expression literal: <c>"kind"</c>, <c>42</c>, <c>true</c>, <c>1.5</c>,
-        /// <c>(set-of "a" "b")</c>, <c>#17</c>.
+        /// <c>(set-of "a" "b")</c>, <c>#17</c>. A type registered inside a push level that has been popped refuses, as
+        /// every use of it is refused after the pop (<see cref="EGraph.Pop"/>); the type registered again after the pop
+        /// is a new handle.
         /// </summary>
         /// <param name="value">The value, of <see cref="ClrType"/>.</param>
         /// <returns>The literal.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="value"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="value"/> is not of <see cref="ClrType"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="value"/> is not of <see cref="ClrType"/>, or is or
+        /// holds a function value the type's graph cannot take, one that <see cref="ColumnType{T}.Format(T)"/>
+        /// refuses.</exception>
+        /// <exception cref="InvalidOperationException">The type was registered inside a push level that has been
+        /// popped.</exception>
         public string Format(object value)
         {
             ArgumentNullException.ThrowIfNull(value);
             if (ClrType.IsInstanceOfType(value) == false)
                 throw new ArgumentException($"A {value.GetType().Name} is not a value of column type {Name} ({ClrType.Name}).", nameof(value));
 
+            ThrowIfPopped();
             return FormatObject(value);
         }
 
@@ -78,6 +85,19 @@ namespace Eggnog
         /// (<see cref="Scope.CurrentLevel"/>); <c>null</c> when the root held none, as for the built-in types.
         /// </summary>
         internal PushLevel? Level { get; set; }
+
+        /// <summary>
+        /// Refuses a call of the type's own handle once the push level the type was registered in has been popped, as
+        /// every use of such a type is refused (<see cref="PoppedHandles"/>): the handle receives the call, so the
+        /// refusal is an <see cref="InvalidOperationException"/>, where a use that takes the type as an argument throws
+        /// an <see cref="ArgumentException"/>.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The type was registered inside a popped level.</exception>
+        private protected void ThrowIfPopped()
+        {
+            if (PoppedHandles.IsPopped(this))
+                throw new InvalidOperationException(PoppedHandles.Message(this));
+        }
 
         /// <summary>
         /// Gets the engine column type: <c>ColumnTy.Id</c> for a sort or a container, <c>ColumnTy.Base</c> of the codec

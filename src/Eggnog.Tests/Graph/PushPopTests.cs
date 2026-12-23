@@ -26,9 +26,10 @@ namespace Eggnog.Tests.Graph
     /// it, so either sees the types the pop leaves.
     /// </summary>
     /// <remarks>
-    /// The tests of popped handles open and close their levels by hand, by the link a handle records its level from
+    /// Most tests of popped handles open and close their levels by hand, by the link a handle records its level from
     /// (<see cref="Scope.SetPushedFrame"/>), and mark them popped by hand, with nothing of the graph saved or restored,
-    /// so the handles defined inside stay in the graph. The others call Push and Pop.
+    /// so the handles defined inside stay in the graph. The others call Push and Pop, among them the test of a column
+    /// type's own handle, whose type is registered again after the pop.
     /// </remarks>
     public sealed class PushPopTests
     {
@@ -193,6 +194,67 @@ namespace Eggnog.Tests.Graph
             }));
             Assert.Equal(Clause, equal.Message);
             Assert.Empty(t.Rules.Rules);
+        }
+
+        /// <summary>
+        /// A column type registered inside a push level refuses, once the level is popped, to format or compare values
+        /// through its own handle, as every use of it is refused: a type with an order, one without, which orders by
+        /// cells the pop took back, and a function sort. A conflict's message over its values still forms. The handle
+        /// still refuses once its type is registered again, and the new handle works, one without an order by cells of
+        /// its own; a type registered before the push answers after the pop as it did inside the level.
+        /// </summary>
+        [Fact]
+        public void AColumnTypeOfAPoppedLevelRefusesToFormatAndCompareThroughItsOwnHandle()
+        {
+            var graph = new EGraph();
+            var root = graph.Root;
+            var points = graph.Values.Register<Point>("Point");
+            var placed = graph.DefineRelation<Point>("placed");
+            var before = graph.DefineFunction<long, long>("before");
+            var value = UnstableFn.Of<long, long>(before);
+            root.Assume(placed.Of(new Point(1, 1)));
+
+            graph.Push();
+            var ranked = graph.Values.Register<Ranked>("Ranked");
+            var opaque = graph.Values.Register<Opaque>("Opaque");
+            var fns = graph.Values.RegisterFn<long, long>();
+            var weight = graph.DefineFunction<Opaque, long>("weight");
+            root.Assume(graph.DefineRelation<Opaque>("held").Of(new Opaque(1)), placed.Of(new Point(2, 2)));
+            Assert.Equal(-1, ranked.Compare(new Ranked(1), new Ranked(2)));
+            Assert.Equal(-1, opaque.Compare(new Opaque(1), new Opaque(2)));
+            Assert.Equal("(unstable-fn \"before\")", fns.Format(value));
+            Assert.Equal(1, points.Compare(new Point(2, 2), new Point(1, 1)));
+            graph.Pop();
+
+            AssertHandleRefuses(ranked, new Ranked(1), new Ranked(2));
+            AssertHandleRefuses(opaque, new Opaque(1), new Opaque(2));
+            AssertHandleRefuses(fns, value, value);
+
+            // A conflict's message formats the type's values as rendering does, past the handle's refusal.
+            var conflict = new FactConflictException(weight, [new Opaque(1)], 1L, 2L);
+            var described = "Function 'weight' has no lattice and already holds 1 at (weight Opaque { X = 1 }); 2 conflicts with it, and was not written.";
+            Assert.Equal(described, conflict.Message);
+
+            // Registered again: a new handle beside the old one, which still refuses. Only Opaque(2) has a cell of the
+            // new registration, so Opaque(1), which has none, comes after it.
+            var rankedAgain = graph.Values.Register<Ranked>("Ranked");
+            var opaqueAgain = graph.Values.Register<Opaque>("Opaque");
+            var fnsAgain = graph.Values.RegisterFn<long, long>();
+            root.Assume(graph.DefineRelation<Opaque>("held").Of(new Opaque(2)));
+            Assert.NotSame(opaque, opaqueAgain);
+            AssertHandleRefuses(ranked, new Ranked(1), new Ranked(2));
+            AssertHandleRefuses(opaque, new Opaque(1), new Opaque(2));
+            AssertHandleRefuses(fns, value, value);
+            Assert.Equal(-1, rankedAgain.Compare(new Ranked(1), new Ranked(2)));
+            Assert.Equal("Ranked { Value = 1 }", rankedAgain.Format(new Ranked(1)));
+            Assert.Equal(1, opaqueAgain.Compare(new Opaque(1), new Opaque(2)));
+            Assert.Equal("Opaque { X = 1 }", ((ColumnType)opaqueAgain).Format(new Opaque(1)));
+            Assert.Equal("(unstable-fn \"before\")", fnsAgain.Format(value));
+            Assert.Equal(0, fnsAgain.Compare(value, value));
+
+            // A type registered before the push.
+            Assert.Equal(1, points.Compare(new Point(2, 2), new Point(1, 1)));
+            Assert.Equal("Point { X = 2, Y = 2 }", points.Format(new Point(2, 2)));
         }
 
         [Fact]
@@ -1275,6 +1337,23 @@ namespace Eggnog.Tests.Graph
         /// <param name="name">The table's name.</param>
         /// <returns>The message.</returns>
         static string Table(string name) => $"Table '{name}' was defined inside a push level that has been popped.";
+
+        /// <summary>
+        /// Asserts that a column type registered inside a popped level refuses through its own handle to format and to
+        /// compare (<see cref="ColumnType{T}.Format(T)"/>, <see cref="ColumnType.Format(object)"/>,
+        /// <see cref="ColumnType{T}.Compare(T, T)"/>), with the refusal that names it and the popped level.
+        /// </summary>
+        /// <typeparam name="T">The CLR type of the values.</typeparam>
+        /// <param name="type">The column type.</param>
+        /// <param name="x">One value.</param>
+        /// <param name="y">The other value.</param>
+        static void AssertHandleRefuses<T>(ColumnType<T> type, T x, T y) where T : notnull
+        {
+            var popped = $"Column type {type.Name} was registered inside a push level that has been popped.";
+            Assert.Equal(popped, Assert.Throws<InvalidOperationException>(() => type.Format(x)).Message);
+            Assert.Equal(popped, Assert.Throws<InvalidOperationException>(() => ((ColumnType)type).Format(x)).Message);
+            Assert.Equal(popped, Assert.Throws<InvalidOperationException>(() => type.Compare(x, y)).Message);
+        }
 
         /// <summary>
         /// The message of an <see cref="ArgumentException"/> of <paramref name="message"/> for a parameter.

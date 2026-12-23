@@ -23,7 +23,9 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Formats a value as an s-expression literal (see <see cref="ColumnType.Format(object)"/>).
+        /// Formats a value as an s-expression literal (see <see cref="ColumnType.Format(object)"/>). A type registered
+        /// inside a push level that has been popped refuses, as every use of it is refused after the pop
+        /// (<see cref="EGraph.Pop"/>); the type registered again after the pop is a new handle.
         /// </summary>
         /// <param name="value">The value.</param>
         /// <returns>The literal.</returns>
@@ -32,11 +34,14 @@ namespace Eggnog
         /// cannot take: a default one, which applies nothing, or one whose target is a table of another graph, a table
         /// defined inside a push level that has been popped (<see cref="EGraph.Pop"/>), or a primitive that takes or
         /// returns a type that is not registered.</exception>
+        /// <exception cref="InvalidOperationException">The type was registered inside a push level that has been
+        /// popped.</exception>
         public string Format(T value)
         {
             if (value is null)
                 throw new ArgumentNullException(nameof(value));
 
+            ThrowIfPopped();
             return FormatValue(value);
         }
 
@@ -46,7 +51,9 @@ namespace Eggnog
         /// <c>Comparer&lt;T&gt;.Default</c> when comparable, else their cells), classes by id. Host reads that list
         /// rows sort by this order. Comparing is a read: it never interns. Ordered by cell, a value that was never
         /// interned comes after every interned one, and two such values compare by hash code (zero when they are
-        /// equal).
+        /// equal). A type registered inside a push level that has been popped refuses, as every use of it is refused
+        /// after the pop (<see cref="EGraph.Pop"/>); the type registered again after the pop is a new handle, and one
+        /// ordered by cell orders by its own cells.
         /// </summary>
         /// <param name="x">One value.</param>
         /// <param name="y">The other value.</param>
@@ -55,6 +62,8 @@ namespace Eggnog
         /// <exception cref="ArgumentNullException">A value is <c>null</c>.</exception>
         /// <exception cref="ArgumentException">A value is or holds a function value the type's graph cannot take, one
         /// that <see cref="Format(T)"/> refuses.</exception>
+        /// <exception cref="InvalidOperationException">The type was registered inside a push level that has been
+        /// popped.</exception>
         public int Compare(T x, T y)
         {
             if (x is null)
@@ -63,6 +72,7 @@ namespace Eggnog
             if (y is null)
                 throw new ArgumentNullException(nameof(y));
 
+            ThrowIfPopped();
             return CompareValues(x, y);
         }
 
