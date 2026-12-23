@@ -480,6 +480,61 @@ namespace Eggnog.Tests.Values
             Assert.False(root.TryGet(output.Of(2L), out _));
         }
 
+        [Fact]
+        public void AWritePrimitiveAppliesInsideALevelUntilItsPop()
+        {
+            // Probe fn-write-primitive-child.egg, which egglog at 5e655cae runs clean, its push a level of the root: in
+            // the level (set (out 2) (unstable-app (fv) (out 1))) unions (Num 1) and (Num 3), which the vectors hold,
+            // so (out 2) is (vec-of (Num 1)) and (out 1) is (out 0); and a rule's (set (out 4) (unstable-app f v)) over
+            // (out 3) unions (Num 4) too. After the pop the classes and vectors are apart, and out has no row 2 or 4.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterVec<Node>();
+            graph.Values.RegisterFn<Vec<Node>, Vec<Node>>();
+            var of = Primitives.VecOf<Node>();
+            var app = Primitives.UnstableApp<Vec<Node>, Vec<Node>>();
+            var fv = graph.DefineFunction<UnstableFn<Vec<Node>, Vec<Node>>>("fv");
+            var output = graph.DefineFunction<long, Vec<Node>>("out");
+            var go = graph.DefineRelation("go");
+            var rules = graph.DefineRuleset("rules");
+            rules.DefineRule("apply", r =>
+            {
+                var f = r.Var<UnstableFn<Vec<Node>, Vec<Node>>>("f");
+                var v = r.Var<Vec<Node>>("v");
+                r.When(go.Of(), f.Is(fv.Of()), v.Is(output.Of(3L)));
+                r.Then(output.Of(4L).Is(app.Of(f, v)));
+            });
+            var root = graph.Root;
+            root.Assume(fv.Of().Is(Primitives.UnstableFn<Vec<Node>, Vec<Node>>(Primitives.VecUnion<Node>()).Of(of.Of(num.Of(1L)))));
+            root.Assume(output.Of(0L).Is(app.Of(fv.Of(), of.Of(num.Of(2L)))));
+            Assert.True(root.Check(num.Of(1L).Is(num.Of(2L))));
+            root.Assume(output.Of(1L).Is(of.Of(num.Of(3L))), output.Of(3L).Is(of.Of(num.Of(4L))));
+
+            graph.Push();
+            root.Assume(output.Of(2L).Is(app.Of(fv.Of(), output.Of(1L))));
+            Assert.False(root.IsFaulted);
+            Assert.True(root.Check(num.Of(1L).Is(num.Of(3L))));
+            Assert.True(root.Check(output.Of(2L).Is(of.Of(num.Of(1L)))));
+            Assert.True(root.Check(output.Of(1L).Is(output.Of(0L))));
+
+            root.Assume(go.Of());
+            root.Run(rules);
+            Assert.True(root.Check(num.Of(4L).Is(num.Of(1L))));
+            Assert.True(root.Check(output.Of(4L).Is(output.Of(3L))));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            Assert.False(root.Check(num.Of(1L).Is(num.Of(3L))));
+            Assert.False(root.Check(num.Of(1L).Is(num.Of(4L))));
+            Assert.False(root.Check(output.Of(1L).Is(output.Of(0L))));
+            Assert.True(root.Check(num.Of(1L).Is(num.Of(2L))));
+            Assert.False(root.TryGet(output.Of(2L), out _));
+            Assert.False(root.TryGet(output.Of(4L), out _));
+            Assert.Equal(0, root.CountRows(go));
+            root.Engine.Context.CheckInvariants();
+        }
+
         /// <summary>
         /// A child's union in which a function value holding the class that loses rebuilds to the value a row of a
         /// function with a merge that is not a lattice (<see cref="FunctionMerge"/>) is keyed by is refused exactly when

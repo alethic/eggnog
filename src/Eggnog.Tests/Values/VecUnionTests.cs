@@ -47,14 +47,22 @@ namespace Eggnog.Tests.Values
         [Fact]
         public void AnActionUnionsTheVectorsClasses()
         {
-            // (push) (vec-union $p $q) (check (= $p $q)) (check (= (a) (b))) (pop): the union run for its effect alone.
+            // (push) (vec-union $p $q) (check (= $p $q)) (check (= (a) (b))) (pop): the union run for its effect alone,
+            // in a push level of the root, whose pop leaves the root as the push found it.
             var t = new Theory();
             Assert.False(t.Root.Check(t.P.Of().Is(t.Q.Of())));
+            var before = ScopeFacts.Of(t.Root);
 
+            t.Graph.Push();
             t.Root.Assume(Fact.Exists(Primitives.VecUnion<Node>().Of(t.P.Of(), t.Q.Of())));
 
             Assert.True(t.Root.Check(t.P.Of().Is(t.Q.Of())));
             Assert.True(t.Merged);
+            t.Graph.Pop();
+
+            Assert.Equal(before, ScopeFacts.Of(t.Root));
+            Assert.False(t.Root.Check(t.P.Of().Is(t.Q.Of())));
+            Assert.False(t.Merged);
         }
 
         [Fact]
@@ -241,6 +249,82 @@ namespace Eggnog.Tests.Values
             Assert.False(Merged(t.Root));
             Assert.False(t.Root.Check(t.P.Of().Is(t.Q.Of())));
             Assert.Equal(0, t.Root.CountRows(u));
+        }
+
+        [Fact]
+        public void VectorsUnionedInsideALevelAreApartAfterItsPop()
+        {
+            // Probe vec-union-child.egg, which egglog at 5e655cae runs clean, on one graph, each push a level of the
+            // root: (set (u) (vec-union (p) (q))), the bare (vec-union (p) (q)) and a rule's (set (u) (vec-union x y))
+            // each make (a) and (b) one there and (p) and (q) with them; two lengths have no union; and ff, which
+            // merges with vec-union, unions them too, as the root writes a function whose merge is not a lattice. After
+            // each pop they are apart, and u and ff have no row.
+            var t = new Theory();
+            var u = t.Graph.DefineFunction<Vec<Node>>("u");
+            var ff = t.Graph.DefineFunction<Vec<Node>>("ff", FunctionMerge.Expression<Vec<Node>>((old, @new) => Primitives.VecUnion<Node>().Of(old, @new)));
+            var union = Primitives.VecUnion<Node>();
+            var of = Primitives.VecOf<Node>();
+            var rules = t.Graph.DefineRuleset("rules");
+            rules.DefineRule("union", r =>
+            {
+                var (x, y) = r.Vars<Vec<Node>, Vec<Node>>("x", "y");
+                r.When(x.Is(t.P.Of()), y.Is(t.Q.Of()));
+                r.Then(u.Of().Is(union.Of(x, y)));
+            });
+            var (a, b) = (t.Root.Make(t.A.Of()), t.Root.Make(t.B.Of()));
+
+            // (push) (set (u) (vec-union (p) (q))) (check (= (p) (q))) (check (= (a) (b))) (check (= (u) (p))) (pop)
+            t.Graph.Push();
+            t.Root.Assume(u.Of().Is(union.Of(t.P.Of(), t.Q.Of())));
+            Assert.True(t.Root.AreEqual(a, b));
+            Assert.True(t.Root.Check(t.P.Of().Is(t.Q.Of())));
+            Assert.True(t.Root.Check(u.Of().Is(t.P.Of())));
+            t.Root.Engine.Context.CheckInvariants();
+            t.Graph.Pop();
+            Apart();
+
+            // (push) (vec-union (p) (q)) (check (= (p) (q))) (check (= (a) (b))) (pop)
+            t.Graph.Push();
+            t.Root.Assume(Fact.Exists(union.Of(t.P.Of(), t.Q.Of())));
+            Assert.True(t.Root.AreEqual(a, b));
+            Assert.True(t.Root.Check(t.P.Of().Is(t.Q.Of())));
+            t.Graph.Pop();
+            Apart();
+
+            // (push) (run rules 1) (check (= (a) (b))) (check (= (u) (q))) (pop)
+            t.Graph.Push();
+            t.Root.Run(Schedule.Run(rules));
+            Assert.True(t.Root.AreEqual(a, b));
+            Assert.True(t.Root.Check(u.Of().Is(t.Q.Of())));
+            t.Graph.Pop();
+            Apart();
+
+            // (push) (fail (vec-union (vec-of (a)) (vec-of (b) (a)))) (check (!= (a) (b))) (pop)
+            t.Graph.Push();
+            Assert.Throws<RuleEvaluationException>(() => t.Root.Assume(Fact.Exists(union.Of(of.Of(t.A.Of()), of.Of(t.B.Of(), t.A.Of())))));
+            Assert.False(t.Root.IsFaulted);
+            Assert.False(t.Root.AreEqual(a, b));
+            t.Graph.Pop();
+            Apart();
+
+            // (push) (set (ff) (p)) (set (ff) (q)) (check (= (p) (q))) (check (= (a) (b))) (pop)
+            t.Graph.Push();
+            t.Root.Assume(ff.Of().Is(t.P.Of()));
+            t.Root.Assume(ff.Of().Is(t.Q.Of()));
+            Assert.True(t.Root.Check(t.P.Of().Is(t.Q.Of())));
+            Assert.True(t.Root.AreEqual(a, b));
+            t.Graph.Pop();
+            Apart();
+
+            // (check (!= (p) (q))) (check (!= (a) (b))), after each pop.
+            void Apart()
+            {
+                Assert.False(t.Root.AreEqual(a, b));
+                Assert.False(t.Root.Check(t.P.Of().Is(t.Q.Of())));
+                Assert.Equal(0, t.Root.CountRows(u));
+                Assert.Equal(0, t.Root.CountRows(ff));
+                t.Root.Engine.Context.CheckInvariants();
+            }
         }
 
         [Fact]

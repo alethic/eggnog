@@ -10,8 +10,8 @@ namespace Eggnog.Tests.Values
 
     /// <summary>
     /// Maps and multisets of classes, egglog's eq-sort containers: keys that become one collapse, the later in key-cell
-    /// order kept, and elements that become one add their counts, as egglog's rebuild at 5e655cae makes them, at the root
-    /// and in a child's copies, as egglog's push makes them.
+    /// order kept, and elements that become one add their counts, as egglog's rebuild at 5e655cae makes them, at the
+    /// root, in a push level of the root until its pop, and in a child's copies, as egglog's push makes them.
     /// </summary>
     public sealed class ClassMapTests
     {
@@ -134,6 +134,44 @@ namespace Eggnog.Tests.Values
             Assert.True(t.Root.Check(Primitives.MapLength<Node, long>().Of(m.Of()).Is(2L)));
             Assert.True(t.Root.Check(Primitives.MultiSetCount<Node>().Of(s.Of(), t.Num.Of(2L)).Is(2L)));
             Assert.False(t.Root.AreEqual(one, two));
+        }
+
+        [Fact]
+        public void KeysThatBecomeOneInsideALevelCollapseAndCountsAddUntilItsPop()
+        {
+            // Probe map-child.egg, which egglog at 5e655cae runs clean, its push a level of the root: the program of
+            // KeysThatBecomeOneCollapseAndCountsAdd with (union (Num 1) (Num 2)) in a push, where (m) is
+            // (map-insert (map-empty) (Num 1) 20) and (s) (multiset-of (Num 1) (Num 1) (Num 1)); after the pop (m) has
+            // two keys and (s) counts (Num 2) twice, the map and the multiset the root set before the push.
+            var t = new Theory();
+            var m = t.Graph.DefineFunction<Map<Node, long>>("m");
+            var s = t.Graph.DefineFunction<MultiSet<Node>>("s");
+            t.Root.Assume(
+                m.Of().Is(t.Insert(t.Insert(t.Empty, 1L, 10L), 2L, 20L)),
+                s.Of().Is(Primitives.MultiSetOf<Node>().Of(t.Num.Of(1L), t.Num.Of(2L), t.Num.Of(2L))));
+            var (one, two) = (t.Make(1L), t.Make(2L));
+
+            t.Graph.Push();
+            t.Root.Union(one, two);
+            Assert.False(t.Root.IsFaulted);
+            Assert.True(t.Root.Check(Primitives.MapLength<Node, long>().Of(m.Of()).Is(1L)));
+            Assert.True(t.Root.Check(Primitives.MapGet<Node, long>().Of(m.Of(), t.Num.Of(1L)).Is(20L)));
+            Assert.True(t.Root.Check(Primitives.MultiSetLength<Node>().Of(s.Of()).Is(3L)));
+            Assert.True(t.Root.Check(Primitives.MultiSetCount<Node>().Of(s.Of(), t.Num.Of(2L)).Is(3L)));
+            Assert.True(t.Root.Check(m.Of().Is(t.Insert(t.Empty, 1L, 20L))));
+            Assert.True(t.Root.Check(s.Of().Is(Primitives.MultiSetOf<Node>().Of(t.Num.Of(1L), t.Num.Of(1L), t.Num.Of(1L)))));
+            var canonical = t.Root.Find(one);
+            Assert.Equal(Map.Of((canonical, 20L)), t.Root.Get(m.Of()));
+            Assert.Equal(MultiSet.Of([canonical, canonical, canonical]), t.Root.Get(s.Of()));
+            t.Root.Engine.Context.CheckInvariants();
+            t.Graph.Pop();
+
+            Assert.True(t.Root.Check(Primitives.MapLength<Node, long>().Of(m.Of()).Is(2L)));
+            Assert.True(t.Root.Check(Primitives.MultiSetCount<Node>().Of(s.Of(), t.Num.Of(2L)).Is(2L)));
+            Assert.False(t.Root.AreEqual(one, two));
+            Assert.Equal(Map.Of((one, 10L), (two, 20L)), t.Root.Get(m.Of()));
+            Assert.Equal(MultiSet.Of([one, two, two]), t.Root.Get(s.Of()));
+            t.Root.Engine.Context.CheckInvariants();
         }
 
         [Fact]
@@ -272,10 +310,19 @@ namespace Eggnog.Tests.Values
             Assert.Throws<RuleEvaluationException>(() => t.Root.Assume(first.Of().Is(Primitives.MultiSetUnionValues<Node>().Of(of.Of()))));
 
             // web-demo/multiset.egg: (push) (multiset-union-values $xs) (check (= (Num 1) (Num 2))) (pop), run for its
-            // effect alone.
+            // effect alone in a push level of the root, whose pop leaves the root as the push found it.
+            var (one, two, three) = (t.Make(1L), t.Make(2L), t.Make(3L));
+            var before = ScopeFacts.Of(t.Root);
+            t.Graph.Push();
             t.Root.Assume(Fact.Exists(Primitives.MultiSetUnionValues<Node>().Of(of.Of(t.Num.Of(1L), t.Num.Of(2L), t.Num.Of(3L)))));
-            Assert.True(t.Root.AreEqual(t.Make(1L), t.Make(2L)));
-            Assert.True(t.Root.AreEqual(t.Make(3L), t.Make(2L)));
+            Assert.True(t.Root.AreEqual(one, two));
+            Assert.True(t.Root.AreEqual(three, two));
+            t.Graph.Pop();
+
+            Assert.Equal(before, ScopeFacts.Of(t.Root));
+            Assert.False(t.Root.AreEqual(one, two));
+            Assert.False(t.Root.AreEqual(three, two));
+            t.Root.Engine.Context.CheckInvariants();
         }
 
         [Fact]
@@ -340,6 +387,82 @@ namespace Eggnog.Tests.Values
             Assert.Equal(1L, t.Root.Get(h.Of(xs.Of())));
             Assert.Equal(2, t.Root.CountRows(h));
             Assert.False(t.Root.TryGet(first.Of(), out _));
+        }
+
+        [Fact]
+        public void MultisetUnionValuesUnionsItsElementsInsideALevelOnly()
+        {
+            // Probe multiset-union-values.egg, which egglog at 5e655cae runs clean, on one graph, each push a level of
+            // the root: the program of MultisetUnionValuesUnionsItsElementsInAChild, in a push run for its effect
+            // alone, as the value of (set (first) ...), and by a rule's head. After each pop the three are apart and h
+            // has two rows, and at the end (first) has no row and an empty multiset has no result.
+            var t = new Theory();
+            var xs = t.Graph.DefineFunction<MultiSet<Node>>("xs");
+            var first = t.Graph.DefineFunction<Node>("first");
+            var h = t.Graph.DefineFunction<MultiSet<Node>, long>("h", ValueLattice.Max<long>());
+            var of = Primitives.MultiSetOf<Node>();
+            var union = Primitives.MultiSetUnionValues<Node>();
+            var rules = t.Graph.DefineRuleset("rules");
+            rules.DefineRule("union", r =>
+            {
+                var x = r.Var<MultiSet<Node>>("x");
+                r.When(x.Is(xs.Of()));
+                r.Then(first.Of().Is(union.Of(x)));
+            });
+            t.Root.Assume(xs.Of().Is(of.Of(t.Num.Of(1L), t.Num.Of(2L), t.Num.Of(3L))));
+            t.Root.Assume(h.Of(of.Of(t.Num.Of(1L), t.Num.Of(1L), t.Num.Of(1L))).Is(5L), h.Of(xs.Of()).Is(1L));
+            var (one, two, three) = (t.Make(1L), t.Make(2L), t.Make(3L));
+
+            // (push) (multiset-union-values (xs)) (check (= (Num 1) (Num 2))) (check (= (Num 3) (Num 2)))
+            // (check (= (multiset-count (xs) (Num 1)) 3)) (check (= (xs) (multiset-of (Num 1) (Num 1) (Num 1))))
+            // (check (= (h (xs)) 5)) (print-size h) (pop)
+            t.Graph.Push();
+            t.Root.Assume(Fact.Exists(union.Of(xs.Of())));
+            Assert.True(t.Root.AreEqual(one, two));
+            Assert.True(t.Root.AreEqual(three, two));
+            Assert.True(t.Root.Check(Primitives.MultiSetCount<Node>().Of(xs.Of(), t.Num.Of(1L)).Is(3L)));
+            Assert.True(t.Root.Check(xs.Of().Is(of.Of(t.Num.Of(1L), t.Num.Of(1L), t.Num.Of(1L)))));
+            Assert.Equal(5L, t.Root.Get(h.Of(xs.Of())));
+            Assert.Equal(1, t.Root.CountRows(h));
+            t.Root.Engine.Context.CheckInvariants();
+            t.Graph.Pop();
+            Apart();
+
+            // (push) (set (first) (multiset-union-values (xs))) (check (= (first) (Num 1))) (check (= (Num 3) (Num 2)))
+            // (pop)
+            t.Graph.Push();
+            t.Root.Assume(first.Of().Is(union.Of(xs.Of())));
+            Assert.True(t.Root.AreEqual(t.Root.Get(first.Of()), one));
+            Assert.True(t.Root.AreEqual(three, two));
+            t.Graph.Pop();
+            Apart();
+
+            // (push) (run rules 1) (check (= (first) (Num 1))) (check (= (Num 3) (Num 1))) (check (= (h (xs)) 5)) (pop)
+            t.Graph.Push();
+            t.Root.Run(rules);
+            Assert.True(t.Root.AreEqual(t.Root.Get(first.Of()), one));
+            Assert.True(t.Root.AreEqual(three, one));
+            Assert.Equal(5L, t.Root.Get(h.Of(xs.Of())));
+            t.Root.Engine.Context.CheckInvariants();
+            t.Graph.Pop();
+            Apart();
+
+            // (fail (multiset-union-values (multiset-of)))
+            Assert.Throws<RuleEvaluationException>(() => t.Root.Assume(Fact.Exists(union.Of(of.Of()))));
+            Assert.False(t.Root.IsFaulted);
+            Apart();
+
+            // (check (!= (Num 1) (Num 2))) (check (= (h (xs)) 1)) (print-size h) (fail (check (= (first) (Num 1))))
+            void Apart()
+            {
+                Assert.False(t.Root.AreEqual(one, two));
+                Assert.False(t.Root.AreEqual(three, two));
+                Assert.Equal(1L, t.Root.Get(h.Of(xs.Of())));
+                Assert.Equal(2, t.Root.CountRows(h));
+                Assert.False(t.Root.Check(first.Of().Is(t.Num.Of(1L))));
+                Assert.False(t.Root.TryGet(first.Of(), out _));
+                t.Root.Engine.Context.CheckInvariants();
+            }
         }
 
         sealed class Passes

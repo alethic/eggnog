@@ -8,9 +8,10 @@ namespace Eggnog.Tests.Scheduling
 {
 
     /// <summary>
-    /// Schedulers at their edges: matches that agree on the head's variables, the engine's invariants in a child that
-    /// continues its parent's queries, nested saturations and repeats, refusals before any work, steps with no rule,
-    /// runs a limit stopped, calls into a graph from a scheduler, and the scheduled forms of released local rules.
+    /// Schedulers at their edges: matches that agree on the head's variables, the engine's invariants in a child and in
+    /// a push level of the root that continue their parent's queries, nested saturations and repeats, refusals before
+    /// any work, steps with no rule, runs a limit stopped, calls into a graph from a scheduler, and the scheduled forms
+    /// of released local rules.
     /// </summary>
     public sealed class SchedulerEdgeTests
     {
@@ -148,7 +149,7 @@ namespace Eggnog.Tests.Scheduling
         [Fact]
         public void AChildAppliesWhatAFailedStepOfItsParentChoseButDidNotApply()
         {
-            var (graph, s, rules, all) = Program();
+            var (graph, s, rules, all) = FailedStep();
             graph.Root.Freeze();
             var child = graph.Root.CreateChild();
             child.Run(Schedule.RunWith(all, rules));
@@ -164,41 +165,34 @@ namespace Eggnog.Tests.Scheduling
             Assert.Equal(5, again.CountRows(s));
 
             // So does the step of the root after the pop.
-            (graph, s, rules, all) = Program();
+            (graph, s, rules, all) = FailedStep();
             graph.Root.Run(Schedule.RunWith(all, rules));
             Assert.True(graph.Root.Check(s.Of(3L)));
+        }
 
-            // The commands before the push, in a fresh graph: R holds 1 to 5, a rule copies it into S through a
-            // primitive that fails on 3, a step of every match fails, and the primitive fails no more.
-            static (EGraph Graph, Relation<long> S, Ruleset Rules, RuleScheduler All) Program()
-            {
-                var graph = new EGraph();
-                var r = graph.DefineRelation<long>("R");
-                var s = graph.DefineRelation<long>("S");
-                var failing = true;
-                var gate = Primitive.Create<long, long>("gate", x => failing && x == 3 ? throw new InvalidOperationException("three") : x);
-                var rules = graph.DefineRuleset("rules");
-                rules.DefineRule("r", rule =>
-                {
-                    var x = rule.Var<long>("x");
-                    rule.When(r.Of(x));
-                    rule.Then(s.Of(gate.Of(x)));
-                });
-                graph.Root.Write(w =>
-                {
-                    for (var x = 1L; x <= 5; x++)
-                        w.Assume(r.Of(x));
-                });
-                var all = graph.AddScheduler(new DelegateScheduler((_, matches) =>
-                {
-                    matches.ChooseAll();
-                    return true;
-                }));
-                Assert.Throws<RuleEvaluationException>(() => graph.Root.Run(Schedule.RunWith(all, rules)));
-                Assert.Equal(4, graph.Root.CountRows(s));
-                failing = false;
-                return (graph, s, rules, all);
-            }
+        /// <summary>
+        /// A push level of the root opened after a failed step applies the matches the step chose but did not apply, as
+        /// egglog's <c>push</c> clones the <c>decided</c> table: the level's step stages them first. The pop puts back
+        /// the worklist and the rows as the push found them, so the root's step after it applies them again.
+        /// </summary>
+        [Fact]
+        public void AStepInsideALevelAppliesWhatAFailedStepBeforeThePushChoseButDidNotApply()
+        {
+            var (graph, s, rules, all) = FailedStep();
+            var root = graph.Root;
+            graph.Push();
+            root.Run(Schedule.RunWith(all, rules));
+            Assert.True(root.Check(s.Of(3L)));
+            Assert.Equal(5, root.CountRows(s));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            Assert.False(root.Check(s.Of(3L)));
+            Assert.Equal(4, root.CountRows(s));
+            root.Run(Schedule.RunWith(all, rules));
+            Assert.True(root.Check(s.Of(3L)));
+            Assert.Equal(5, root.CountRows(s));
+            root.Engine.Context.CheckInvariants();
         }
 
         /// <summary>
@@ -218,6 +212,35 @@ namespace Eggnog.Tests.Scheduling
             child.Run(Schedule.RunWith(scheduler, test));
 
             ((ContextEngineScope)child.Engine).Context.CheckInvariants();
+        }
+
+        /// <summary>
+        /// Steps inside a push level of the root continue the query of the root's step before the push, firing ten of
+        /// the matches it left each, and keep the engine's invariants; the pop puts back the rows and the matches left,
+        /// so the root's step after it is offered the 91 matches the level's first step was offered, and fires ten.
+        /// </summary>
+        [Fact]
+        public void StepsInsideALevelContinueTheRootsQueryAndItsPopPutsBackTheirProgress()
+        {
+            var (graph, test, r, s) = Hundred();
+            var first = new FirstNScheduler(10);
+            var scheduler = graph.AddScheduler(first);
+            var root = graph.Root;
+            root.Run(Schedule.RunWith(scheduler, test));
+            Assert.Equal(10, root.CountRows(s));
+
+            graph.Push();
+            root.Run(Schedule.RunWith(scheduler, test));
+            root.Run(Schedule.RunWith(scheduler, test));
+            Assert.Equal(30, root.CountRows(s));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            Assert.Equal(10, root.CountRows(s));
+            root.Run(Schedule.RunWith(scheduler, test));
+            Assert.Equal(20, root.CountRows(s));
+            Assert.Equal([101, 91, 81, 91], first.Offered);
+            root.Engine.Context.CheckInvariants();
         }
 
         /// <summary>
@@ -349,6 +372,41 @@ namespace Eggnog.Tests.Scheduling
             }
 
             Assert.Equal(tables + 2, graph.Engine.FunctionCount);
+        }
+
+        /// <summary>
+        /// The commands before the push of <see cref="AChildAppliesWhatAFailedStepOfItsParentChoseButDidNotApply"/>, in
+        /// a fresh graph: <c>R</c> holds 1 to 5, a rule copies it into <c>S</c> through a primitive that fails on 3, a
+        /// step of every match fails, and the primitive fails no more.
+        /// </summary>
+        static (EGraph Graph, Relation<long> S, Ruleset Rules, RuleScheduler All) FailedStep()
+        {
+            var graph = new EGraph();
+            var r = graph.DefineRelation<long>("R");
+            var s = graph.DefineRelation<long>("S");
+            var failing = true;
+            var gate = Primitive.Create<long, long>("gate", x => failing && x == 3 ? throw new InvalidOperationException("three") : x);
+            var rules = graph.DefineRuleset("rules");
+            rules.DefineRule("r", rule =>
+            {
+                var x = rule.Var<long>("x");
+                rule.When(r.Of(x));
+                rule.Then(s.Of(gate.Of(x)));
+            });
+            graph.Root.Write(w =>
+            {
+                for (var x = 1L; x <= 5; x++)
+                    w.Assume(r.Of(x));
+            });
+            var all = graph.AddScheduler(new DelegateScheduler((_, matches) =>
+            {
+                matches.ChooseAll();
+                return true;
+            }));
+            Assert.Throws<RuleEvaluationException>(() => graph.Root.Run(Schedule.RunWith(all, rules)));
+            Assert.Equal(4, graph.Root.CountRows(s));
+            failing = false;
+            return (graph, s, rules, all);
         }
 
         /// <summary>

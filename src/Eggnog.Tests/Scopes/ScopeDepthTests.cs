@@ -14,7 +14,8 @@ namespace Eggnog.Tests.Scopes
     /// <summary>
     /// A scope tree has no depth limit, as egglog's stack of pushes has none: chains far deeper than the 32 and 64
     /// layers a machine word holds write, run, read, extract, rebuild containers of classes, freeze and dispose at
-    /// every level, and need no more stack than a shallow chain.
+    /// every level, and need no more stack than a shallow chain; and so do a hundred push levels of the root, popped
+    /// level by level.
     /// </summary>
     public sealed class ScopeDepthTests
     {
@@ -107,6 +108,96 @@ namespace Eggnog.Tests.Scopes
             Assert.False(graph.Root.Check(seen.Of(1L)));
             Assert.Equal(0, graph.Root.CountRows(seen));
             Assert.Equal(0, graph.Root.CountRows(ns));
+        }
+
+        /// <summary>
+        /// Probe deep_push.egg as egglog runs it, its 100 pushes push levels of the root, each with an origin one
+        /// deeper: the program of <see cref="AHundredNestedScopesBehaveAsAHundredNestedPushes"/>, with the same rows,
+        /// sets and extractions at the bottom, and each pop puts back what its level's push found, level by level, down
+        /// to the root as the first push found it, on its first origin.
+        /// </summary>
+        [Fact]
+        public void AHundredNestedPushesOfTheRootPopBackLevelByLevel()
+        {
+            const int Depth = 100;
+            var graph = new EGraph();
+            graph.DefineSort<Node>("N");
+            var z = graph.DefineConstructor<Node>("Z");
+            var s = graph.DefineConstructor<Node, Node>("S");
+            graph.Values.RegisterSet<Node>();
+            var ns = graph.DefineFunction<long, Set<Node>>("ns");
+            var seen = graph.DefineRelation<long>("seen");
+            var rules = graph.DefineRuleset("rules");
+            rules.DefineRule("lift", r =>
+            {
+                var x = r.Var<long>("x");
+                r.When(seen.Of(x));
+                r.Where(x, x => x < 1000);
+                r.Then(seen.Of(Int64Primitives.Add.Of(x, 1000L)));
+            });
+            var length = Primitives.SetLength<Node>();
+            var setOf = Primitives.SetOf<Node>();
+
+            var root = graph.Root;
+            var terms = new List<Node> { root.Make(z.Of()) };
+            for (var d = 1; d <= Depth; d++)
+            {
+                graph.Push();
+                Assert.Equal(d, root.CurrentLevel?.Depth);
+                Assert.Equal(d, root.Origin.Depth);
+                terms.Add(root.Make(s.Of(terms[d - 1])));
+                root.Assume(seen.Of((long)d));
+                if (d >= 10)
+                    root.Assume(ns.Of((long)d).Is(setOf.Of(terms[d], terms[d - 10])));
+
+                root.Run(Schedule.Repeat(1, rules));
+                Assert.True(root.Check(seen.Of(d + 1000L)), $"depth {d}");
+                Assert.False(root.Check(seen.Of(d + 1001L)), $"depth {d}");
+            }
+
+            Assert.Equal(2 * Depth, root.CountRows(seen));
+            Assert.True(root.Check(length.Of(ns.Of(70L)).Is(2L)));
+            Assert.Equal(Nested(Depth), root.Extract(terms[Depth]).ToString());
+
+            // A union at the bottom rebuilds the sets of classes the levels above made.
+            root.Union(terms[50], terms[60]);
+            root.Run(Schedule.Repeat(1, rules));
+            Assert.True(root.AreEqual(terms[55], terms[65]));
+            Assert.True(root.Check(length.Of(ns.Of(70L)).Is(1L)));
+            Assert.True(root.Check(length.Of(ns.Of(60L)).Is(1L)));
+            Assert.True(root.Check(length.Of(ns.Of(59L)).Is(2L)));
+            Assert.Equal(Nested(50), root.Extract(terms[Depth]).ToString());
+
+            // The probe's second union, at the bottom too.
+            Assert.True(root.Union(terms[20], terms[30]));
+            Assert.True(root.AreEqual(terms[25], terms[35]));
+            Assert.True(root.Check(length.Of(ns.Of(30L)).Is(1L)));
+            Assert.True(root.Check(length.Of(ns.Of(29L)).Is(2L)));
+            Assert.True(root.Check(length.Of(ns.Of(10L)).Is(2L)));
+            Assert.Equal(Nested(20), root.Extract(terms[Depth]).ToString());
+            Assert.Equal(2 * Depth, root.CountRows(seen));
+
+            // Popping: each level is back to what its push found, down to the root.
+            for (var d = Depth; d >= 1; d--)
+            {
+                graph.Pop();
+                Assert.Equal(d - 1, root.CurrentLevel?.Depth ?? 0);
+                Assert.Equal(2 * (d - 1), root.CountRows(seen));
+                Assert.Equal(d - 1, root.CountRows(s));
+                if (d == 51)
+                {
+                    Assert.False(root.AreEqual(terms[40], terms[50]));
+                    Assert.True(root.Check(length.Of(ns.Of(50L)).Is(2L)));
+                    Assert.Equal(Nested(50), root.Extract(terms[50]).ToString());
+                }
+            }
+
+            Assert.Same(graph.RootOrigin, root.Origin);
+            Assert.False(root.Check(seen.Of(1L)));
+            Assert.Equal(0, root.CountRows(seen));
+            Assert.Equal(0, root.CountRows(ns));
+            Assert.Equal(1, root.CountRows(z));
+            root.Engine.Context.CheckInvariants();
         }
 
         /// <summary>

@@ -64,16 +64,21 @@ namespace Eggnog.Tests.Values
 
         /// <summary>
         /// web-demo/multiset.egg: the index counts each element of a product's multiset once, however often the rule runs
-        /// again, adds the counts of elements that merge, and is cleared.
+        /// again, adds the counts of elements that merge, and is cleared, in a push level of the root, whose pop leaves
+        /// nothing of it.
         /// </summary>
         [Fact]
         public void AnIndexCountsAMultisetsElements()
         {
             // (datatype Math (Num i64)) (sort Maths (MultiSet Math)) (let $xs (multiset-of (Num 1) (Num 2) (Num 3)))
-            // (push) (union (Num 1) (Num 2)) (constructor product (Maths) Math) (let $aa (Num 100)) (let $zz (product $xs))
+            // (push) (union (Num 1) (Num 2)) (constructor product (Maths) Math) (let $aa (Num 100))
+            // (let $zz (product $xs)); product, ms-count and its function sort are defined before the push, with the
+            // theory.
             var t = new Theory();
             var of = Primitives.MultiSetOf<Node>();
             t.Root.Assume(t.Xs.Of().Is(of.Of(t.Num.Of(1L), t.Num.Of(2L), t.Num.Of(3L))));
+            var before = ScopeFacts.Of(t.Root);
+            t.Graph.Push();
             t.Root.Union(t.Root.Make(t.Num.Of(1L)), t.Root.Make(t.Num.Of(2L)));
             var aa = t.Root.Make(t.Num.Of(100L));
             var zz = t.Root.Make(t.Product.Of(t.Root.Get(t.Xs.Of())));
@@ -101,6 +106,14 @@ namespace Eggnog.Tests.Values
             t.Root.Assume(Fact.Exists(Primitives.UnstableMultiSetClearIndex<Node>().Of(t.Xs.Of(), t.CountFn)));
             Assert.ThrowsAny<Exception>(() => t.Root.Assume(Fact.Exists(t.Count.Of(t.Xs.Of(), t.Num.Of(1L)))));
             Assert.False(t.Root.Check(Fact.Exists(t.Count.Of(t.Xs.Of(), t.Num.Of(1L)))));
+
+            // (pop): the root is as the push found it, the fill rule gone with the level.
+            t.Graph.Pop();
+            Assert.Equal(before, ScopeFacts.Of(t.Root));
+            Assert.Empty(t.Rules.Rules);
+            Assert.Equal(0, t.Root.CountRows(t.Count));
+            Assert.False(t.Root.Check(t.Num.Of(1L).Is(t.Num.Of(2L))));
+            t.Root.Engine.Context.CheckInvariants();
         }
 
         /// <summary>
