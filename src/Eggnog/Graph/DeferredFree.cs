@@ -6,50 +6,34 @@ namespace Eggnog
 
     /// <summary>
     /// An entry of the graph's deferred frees (<see cref="EGraph.DeferFree"/>): the variants to free, their owner (a
-    /// disposed query's <see cref="CompiledQuery"/> or a removed <see cref="RuleScheduler"/>), and the entry's state,
-    /// which goes from pending to published and from either to done, never back.
+    /// disposed query's <see cref="CompiledQuery"/> or a removed <see cref="RuleScheduler"/>), and whether the entry is
+    /// done, which it becomes once and stays.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The owner's state decides an entry, not the entry's place in the queue: the variants are freed only while the
     /// owner is freed when the entry is acted on (<see cref="OwnerFreedNow"/>), so an entry whose owner is live frees
-    /// nothing. The call that leaves a query disposed and unused, its disposal or its last release, queues the query's
-    /// entry pending, under the query's lock, and publishes it once the lock is released; a scheduler's removal queues
-    /// its entries published, under the graph's definition lock, after it has marked the scheduler removed.
+    /// nothing. The owner is marked freed before its entry is queued: the call that leaves a query disposed and unused,
+    /// its disposal or its last release, marks the query freed and queues its entry under the query's lock, and a
+    /// scheduler's removal marks the scheduler removed and queues its entries under the graph's definition lock. So an
+    /// entry may be acted on as soon as it is queued: whatever acts on it reads the owner's state then, a query's under
+    /// the query's lock, and finds the owner freed, or live again when a pop has come between.
     /// </para>
     /// <para>
-    /// Every move of the state is atomic, and a free goes only with the entry's one move to done: a publish is a
-    /// compare-and-swap from pending, so it never undoes a push drain's done; an inline free or the graph's drain frees
-    /// only when its compare-and-swap from published to done succeeds, and the push drain only when its exchange to
-    /// done finds the entry not done. So the variants are freed through an entry at most once. A done entry is dropped
-    /// from the queue by the inline free that did it, with every other done entry (<see cref="EGraph.DropDoneFrees"/>),
-    /// or by the next drain.
+    /// The move to done is atomic, and a free goes only with it: an inline free, the graph's drain and the push drain
+    /// each mark the entry done by exchange, and free only when it was not done before. So the variants are freed
+    /// through an entry at most once. A done entry is dropped from the queue by the inline free that did it, with every
+    /// other done entry (<see cref="EGraph.DropDoneFrees"/>), or by the next drain.
     /// </para>
     /// </remarks>
     internal sealed class DeferredFree
     {
 
-        /// <summary>
-        /// The state of an entry queued and not yet published by the call that queued it.
-        /// </summary>
-        const int Pending = 0;
+        int done;
 
         /// <summary>
-        /// The state of an entry published and not yet acted on: an inline free or a drain decides it by its owner's
-        /// state then.
-        /// </summary>
-        const int Published = 1;
-
-        /// <summary>
-        /// The state of an entry acted on, by an inline free or a drain; it never moves again.
-        /// </summary>
-        const int Done = 2;
-
-        int state;
-
-        /// <summary>
-        /// Initializes the pending entry of a query left disposed and unused, which the call that queues it publishes
-        /// once it has released the query's lock (<see cref="Publish"/>).
+        /// Initializes the entry of a query left disposed and unused, which the call that left it so queues under the
+        /// query's lock, once it has marked the query freed.
         /// </summary>
         /// <param name="variants">The query's variants.</param>
         /// <param name="owner">The query.</param>
@@ -57,12 +41,11 @@ namespace Eggnog
         {
             Variants = variants;
             Owner = owner;
-            state = Pending;
         }
 
         /// <summary>
-        /// Initializes the published entry of a removed scheduler's scheduled form: the scheduler is marked removed
-        /// before its entries are queued.
+        /// Initializes the entry of a removed scheduler's scheduled form: the scheduler is marked removed before its
+        /// entries are queued.
         /// </summary>
         /// <param name="variants">The query or action variants of the scheduled form.</param>
         /// <param name="owner">The scheduler.</param>
@@ -70,7 +53,6 @@ namespace Eggnog
         {
             Variants = variants;
             Owner = owner;
-            state = Published;
         }
 
         /// <summary>
@@ -84,19 +66,9 @@ namespace Eggnog
         public object Owner { get; }
 
         /// <summary>
-        /// Gets whether the entry is pending: queued by a call that has not published it yet.
-        /// </summary>
-        public bool IsPending => Volatile.Read(ref state) == Pending;
-
-        /// <summary>
-        /// Gets whether the entry is published and not done, for tests.
-        /// </summary>
-        public bool IsPublished => Volatile.Read(ref state) == Published;
-
-        /// <summary>
         /// Gets whether the entry is done: acted on once, by an inline free or a drain, and never again.
         /// </summary>
-        public bool IsDone => Volatile.Read(ref state) == Done;
+        public bool IsDone => Volatile.Read(ref done) != 0;
 
         /// <summary>
         /// Gets whether the owner is freed now: the query disposed and unused (<see cref="CompiledQuery.IsFreed"/>),
@@ -105,32 +77,26 @@ namespace Eggnog
         public bool OwnerFreedNow => Owner is CompiledQuery query ? query.IsFreed : ((RuleScheduler)Owner).WasRemoved;
 
         /// <summary>
-        /// Publishes a pending entry, by compare-and-swap from pending, so that an entry a push drain marked done
-        /// meanwhile stays done.
-        /// </summary>
-        public void Publish() => Interlocked.CompareExchange(ref state, Published, Pending);
-
-        /// <summary>
-        /// Acts on a published entry, for an inline free or the graph's drain: marks it done by compare-and-swap from
-        /// published, and when that succeeds and the owner is freed now, frees the variants. A pending or done entry is
-        /// left as it is. The caller guarantees that no engine call is using the variants.
+        /// Acts on the entry, for an inline free or the graph's drain: marks it done by exchange, and when it was not
+        /// done before and the owner is freed now, frees the variants. A done entry is left as it is. The caller
+        /// guarantees that no engine call is using the variants.
         /// </summary>
         /// <param name="graph">The graph.</param>
-        public void FreeIfPublished(EGraph graph)
+        public void Free(EGraph graph)
         {
-            if (Interlocked.CompareExchange(ref state, Done, Published) == Published && OwnerFreedNow)
+            if (Interlocked.Exchange(ref done, 1) == 0 && OwnerFreedNow)
                 Variants.Free(graph);
         }
 
         /// <summary>
-        /// Acts on an entry whose owner a push did not capture live, for the push drain: marks it done, pending or
-        /// published, and frees the variants unless it was done already. Such an owner was disposed or removed before
-        /// the capture, so it is freed now (asserted in DEBUG); were it not, nothing would be freed.
+        /// Acts on an entry whose owner a push did not capture live, for the push drain: marks it done by exchange,
+        /// and frees the variants unless it was done already. Such an owner was disposed or removed before the capture,
+        /// so it is freed now (asserted in DEBUG); were it not, nothing would be freed.
         /// </summary>
         /// <param name="graph">The graph.</param>
         public void FreeForPush(EGraph graph)
         {
-            if (Interlocked.Exchange(ref state, Done) == Done)
+            if (Interlocked.Exchange(ref done, 1) != 0)
                 return;
 
             var freed = OwnerFreedNow;

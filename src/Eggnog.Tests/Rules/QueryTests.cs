@@ -420,7 +420,7 @@ namespace Eggnog.Tests.Rules
         /// <summary>
         /// A disposal leaves its free to the graph's next drain while this thread or another holds the definition lock,
         /// and does not wait for the lock: the inline free takes it only when it is free at once. The entries stay
-        /// published until the drain frees them.
+        /// queued, not done, until the drain frees them.
         /// </summary>
         [Fact]
         public void DisposalUnderTheDefinitionLockIsDeferredToTheNextEngineCall()
@@ -464,7 +464,7 @@ namespace Eggnog.Tests.Rules
             Assert.True(theirs.Compiled.IsFreed);
             var entries = t.Graph.DeferredFrees;
             Assert.Equal(new object[] { mine.Compiled, theirs.Compiled }, entries.Select(entry => entry.Owner));
-            Assert.All(entries, entry => Assert.True(entry.IsPublished));
+            Assert.All(entries, entry => Assert.False(entry.IsDone));
             Assert.True(t.Graph.VariantsByDescription.ContainsKey(mineVariant.Description));
             Assert.True(t.Graph.VariantsByDescription.ContainsKey(theirsVariant.Description));
 
@@ -481,25 +481,23 @@ namespace Eggnog.Tests.Rules
 
         /// <summary>
         /// A disposal freed inline leaves no done entry queued: the inline free drops its own entry, done, with every
-        /// other done entry, and queues the others again, pending or published, for a drain to decide. So disposals
-        /// with no engine call between them leave queued only the entries that are not done, however many they free.
+        /// other done entry, and queues the others again, in their order, for a drain to decide. So disposals with no
+        /// engine call between them leave queued only the entries that are not done, however many they free.
         /// </summary>
         [Fact]
         public void AnInlineFreeDropsTheEntriesThatAreDone()
         {
             var (t, edge, edges, _, _) = Edges();
-            var ofPending = LowerByHand(t, edges, "$test/pending");
-            var ofPublished = LowerByHand(t, edges, "$test/published");
+            var ofFirst = LowerByHand(t, edges, "$test/first");
+            var ofSecond = LowerByHand(t, edges, "$test/second");
             var ofDone = LowerByHand(t, edges, "$test/done");
-            var pending = new DeferredFree(ofPending, edges.Compiled);
-            var published = new DeferredFree(ofPublished, edges.Compiled);
-            published.Publish();
+            var first = new DeferredFree(ofFirst, edges.Compiled);
+            var second = new DeferredFree(ofSecond, edges.Compiled);
             var done = new DeferredFree(ofDone, edges.Compiled);
-            done.Publish();
             lock (t.Graph.DefinitionLock)
-                done.FreeIfPublished(t.Graph);
+                done.Free(t.Graph);
 
-            foreach (var entry in new[] { pending, done, published })
+            foreach (var entry in new[] { first, done, second })
                 t.Graph.DeferFree(entry);
 
             var freed = new List<LoweredRule>();
@@ -509,58 +507,23 @@ namespace Eggnog.Tests.Rules
                 freed.Add(gone.Compiled.Variants.Default!);
                 gone.Dispose();
                 Assert.True(gone.Compiled.IsFreed);
-                Assert.Equal(new[] { pending, published }, t.Graph.DeferredFrees);
+                Assert.Equal(new[] { first, second }, t.Graph.DeferredFrees);
             }
 
-            Assert.True(pending.IsPending);
-            Assert.True(published.IsPublished);
-            Assert.NotNull(ofPending.Default);
-            Assert.NotNull(ofPublished.Default);
+            Assert.False(first.IsDone);
+            Assert.False(second.IsDone);
+            Assert.NotNull(ofFirst.Default);
+            Assert.NotNull(ofSecond.Default);
             Assert.All(freed, variant => Assert.False(t.Graph.VariantsByDescription.ContainsKey(variant.Description)));
             Assert.All(freed, variant => Assert.Throws<ArgumentException>(() => t.Graph.Engine.GetRuleInfo(variant.Id)));
         }
 
         /// <summary>
-        /// A drain queues a pending entry again, whatever its owner's state: the call that queued it has not published
-        /// it yet. Once published, the next drain frees its variants.
+        /// A drain marks done and drops an entry whose owner is live, a query not disposed or a scheduler not removed,
+        /// and frees nothing: the variants stay lowered.
         /// </summary>
         [Fact]
-        public void TheDrainQueuesAPendingEntryAgain()
-        {
-            var (t, edge, edges, _, _) = Edges();
-            var gone = t.Graph.DefineQuery("gone", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
-            gone.Dispose();
-            Assert.Empty(t.Graph.DeferredFrees);
-            Assert.True(gone.Compiled.IsFreed);
-            var variants = LowerByHand(t, edges, "$test/pending");
-            var variant = variants.Default!;
-            var entry = new DeferredFree(variants, gone.Compiled);
-            Assert.True(entry.IsPending);
-            t.Graph.DeferFree(entry);
-
-            t.Root.Assume(edge.Of(1L, 2L));
-            Assert.Equal(1, t.Root.Count(edges));
-            Assert.True(entry.IsPending);
-            Assert.Same(entry, Assert.Single(t.Graph.DeferredFrees));
-            Assert.Same(variant, variants.Default);
-            Assert.True(t.Graph.VariantsByDescription.ContainsKey(variant.Description));
-
-            entry.Publish();
-            Assert.True(entry.IsPublished);
-            Assert.Equal(1, t.Root.Count(edges));
-            Assert.True(entry.IsDone);
-            Assert.Empty(t.Graph.DeferredFrees);
-            Assert.Null(variants.Default);
-            Assert.False(t.Graph.VariantsByDescription.ContainsKey(variant.Description));
-            Assert.Throws<ArgumentException>(() => t.Graph.Engine.GetRuleInfo(variant.Id));
-        }
-
-        /// <summary>
-        /// A drain marks done and drops a published entry whose owner is live, a query not disposed or a scheduler not
-        /// removed, and frees nothing: the variants stay lowered.
-        /// </summary>
-        [Fact]
-        public void TheDrainDropsAPublishedEntryWhoseOwnerIsLive()
+        public void TheDrainDropsAnEntryWhoseOwnerIsLive()
         {
             var (t, edge, edges, _, _) = Edges();
             var scheduler = t.Graph.AddScheduler(new BackOffScheduler());
@@ -569,10 +532,9 @@ namespace Eggnog.Tests.Rules
             var queryVariant = ofQuery.Default!;
             var schedulerVariant = ofScheduler.Default!;
             var byQuery = new DeferredFree(ofQuery, edges.Compiled);
-            byQuery.Publish();
             var byScheduler = new DeferredFree(ofScheduler, scheduler);
-            Assert.True(byQuery.IsPublished);
-            Assert.True(byScheduler.IsPublished);
+            Assert.False(byQuery.IsDone);
+            Assert.False(byScheduler.IsDone);
             t.Graph.DeferFree(byQuery);
             t.Graph.DeferFree(byScheduler);
 
@@ -589,12 +551,12 @@ namespace Eggnog.Tests.Rules
         }
 
         /// <summary>
-        /// A drain frees the variants of a published entry whose owner is freed, a query disposed with no call using it
-        /// or a removed scheduler, and marks it done; acted on again, inline or by a later drain, the entry frees
-        /// nothing, though the variants were lowered again since.
+        /// A drain frees the variants of an entry whose owner is freed, a query disposed with no call using it or a
+        /// removed scheduler, and marks it done; acted on again, inline or by a later drain, the entry frees nothing,
+        /// though the variants were lowered again since.
         /// </summary>
         [Fact]
-        public void APublishedEntryWhoseOwnerIsFreedFreesOnce()
+        public void AnEntryWhoseOwnerIsFreedFreesOnce()
         {
             var (t, edge, edges, _, _) = Edges();
             var gone = t.Graph.DefineQuery("gone", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
@@ -606,7 +568,6 @@ namespace Eggnog.Tests.Rules
             var queryVariant = ofQuery.Default!;
             var schedulerVariant = ofScheduler.Default!;
             var byQuery = new DeferredFree(ofQuery, gone.Compiled);
-            byQuery.Publish();
             var byScheduler = new DeferredFree(ofScheduler, removed);
             t.Graph.DeferFree(byQuery);
             t.Graph.DeferFree(byScheduler);
@@ -629,8 +590,8 @@ namespace Eggnog.Tests.Rules
             var schedulerAgain = LowerAgain(t, ofScheduler);
             lock (t.Graph.DefinitionLock)
             {
-                byQuery.FreeIfPublished(t.Graph);
-                byScheduler.FreeIfPublished(t.Graph);
+                byQuery.Free(t.Graph);
+                byScheduler.Free(t.Graph);
             }
 
             t.Graph.DeferFree(byQuery);
@@ -644,9 +605,9 @@ namespace Eggnog.Tests.Rules
         }
 
         /// <summary>
-        /// The push drain, given the live owners, queues their entries again, pending or published, and frees nothing
-        /// of theirs; it frees the variants of every other entry at once and marks it done, a pending one included,
-        /// which a late publish then leaves done; and it drops the entries already done, a live owner's included.
+        /// The push drain, given the live owners, queues their entries again and frees nothing of theirs; it frees the
+        /// variants of every other entry at once and marks it done, so that an inline free that comes to it later frees
+        /// nothing; and it drops the entries already done, a live owner's included.
         /// </summary>
         [Fact]
         public void ThePushDrainKeepsTheEntriesOfLiveOwnersAndFreesTheRest()
@@ -669,33 +630,32 @@ namespace Eggnog.Tests.Rules
             var freedQueryVariant = ofFreedQuery.Default!;
             var removedSchedulerVariant = ofRemovedScheduler.Default!;
             var doneVariant = ofDone.Default!;
-            var keptPending = new DeferredFree(ofLiveQuery, edges.Compiled);
-            var keptPublished = new DeferredFree(ofLiveScheduler, scheduler);
-            var freedPending = new DeferredFree(ofFreedQuery, gone.Compiled);
-            var freedPublished = new DeferredFree(ofRemovedScheduler, removed);
+            var keptByQuery = new DeferredFree(ofLiveQuery, edges.Compiled);
+            var keptByScheduler = new DeferredFree(ofLiveScheduler, scheduler);
+            var freedByQuery = new DeferredFree(ofFreedQuery, gone.Compiled);
+            var freedByScheduler = new DeferredFree(ofRemovedScheduler, removed);
             var done = new DeferredFree(ofDone, edges.Compiled);
-            done.Publish();
             lock (t.Graph.DefinitionLock)
-                done.FreeIfPublished(t.Graph);
+                done.Free(t.Graph);
 
             Assert.True(done.IsDone);
-            foreach (var entry in new[] { done, keptPending, keptPublished, freedPending, freedPublished })
+            foreach (var entry in new[] { done, keptByQuery, keptByScheduler, freedByQuery, freedByScheduler })
                 t.Graph.DeferFree(entry);
 
             lock (t.Graph.DefinitionLock)
                 t.Graph.DrainForPush(new HashSet<object> { edges.Compiled, scheduler });
 
-            Assert.Equal(new[] { keptPending, keptPublished }, t.Graph.DeferredFrees);
-            Assert.True(keptPending.IsPending);
-            Assert.True(keptPublished.IsPublished);
+            Assert.Equal(new[] { keptByQuery, keptByScheduler }, t.Graph.DeferredFrees);
+            Assert.False(keptByQuery.IsDone);
+            Assert.False(keptByScheduler.IsDone);
             Assert.Same(liveQueryVariant, ofLiveQuery.Default);
             Assert.Same(liveSchedulerVariant, ofLiveScheduler.Default);
             Assert.Same(doneVariant, ofDone.Default);
             Assert.True(t.Graph.VariantsByDescription.ContainsKey(liveQueryVariant.Description));
             Assert.True(t.Graph.VariantsByDescription.ContainsKey(liveSchedulerVariant.Description));
             Assert.True(t.Graph.VariantsByDescription.ContainsKey(doneVariant.Description));
-            Assert.True(freedPending.IsDone);
-            Assert.True(freedPublished.IsDone);
+            Assert.True(freedByQuery.IsDone);
+            Assert.True(freedByScheduler.IsDone);
             Assert.Null(ofFreedQuery.Default);
             Assert.Null(ofRemovedScheduler.Default);
             Assert.False(t.Graph.VariantsByDescription.ContainsKey(freedQueryVariant.Description));
@@ -703,15 +663,96 @@ namespace Eggnog.Tests.Rules
             Assert.Throws<ArgumentException>(() => t.Graph.Engine.GetRuleInfo(freedQueryVariant.Id));
             Assert.Throws<ArgumentException>(() => t.Graph.Engine.GetRuleInfo(removedSchedulerVariant.Id));
 
-            // The pending entry's late publish leaves it done, so its inline free frees nothing.
+            // Done, the entry frees nothing when an inline free comes to it, though the variants were lowered again.
             var again = LowerAgain(t, ofFreedQuery);
-            freedPending.Publish();
-            Assert.True(freedPending.IsDone);
             lock (t.Graph.DefinitionLock)
-                freedPending.FreeIfPublished(t.Graph);
+                freedByQuery.Free(t.Graph);
 
+            Assert.True(freedByQuery.IsDone);
             Assert.Same(again, ofFreedQuery.Default);
             Assert.Same(again, t.Graph.VariantsByDescription[again.Description]);
+        }
+
+        /// <summary>
+        /// A drain, a pop, or both, between a disposal's queueing of its query's entry and its inline free
+        /// (<see cref="CompiledQuery.FreeHook"/> runs them there) leave the query as a disposal with neither between
+        /// does, or as the pop alone does. The drain acts on the entry at once, and drops it: it frees the variants
+        /// while the query is freed, and nothing once the pop has made the query live again; the pop makes the query
+        /// live again with its variants, and leaves the queue as it is. So with no level open, the variants are freed
+        /// once; with the query defined before a push and disposed inside the level, the query is live after the pop,
+        /// the drain before or after it, and runs on its variants. Either way no entry stays queued.
+        /// </summary>
+        [Theory]
+        [InlineData("drain")]
+        [InlineData("pop, drain")]
+        [InlineData("drain, pop")]
+        public void ADrainOrAPopBetweenADisposalsQueueingAndItsInlineFreeLeavesTheQueryRight(string between)
+        {
+            var (t, edge, edges, _, _) = Edges();
+            t.Root.Assume(edge.Of(1L, 2L));
+            var pops = between.Contains("pop", StringComparison.Ordinal);
+            var gone = t.Graph.DefineQuery("gone", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
+            var variant = gone.Compiled.Variants.Default!;
+            if (pops)
+                t.Graph.Push();
+
+            var steps = new List<string>();
+            gone.Compiled.FreeHook = () =>
+            {
+                gone.Compiled.FreeHook = null;
+                Assert.True(gone.Compiled.IsFreed);
+                Assert.Same(gone.Compiled, Assert.Single(t.Graph.DeferredFrees).Owner);
+                foreach (var step in between.Split(", "))
+                {
+                    if (step == "pop")
+                    {
+                        // The pop makes the query live again with its variants, and leaves the queue as it is.
+                        t.Graph.Pop();
+                        Assert.False(gone.Compiled.IsFreed);
+                        Assert.Same(variant, gone.Compiled.Variants.Default);
+                        if (steps.Contains("drain"))
+                            Assert.Empty(t.Graph.DeferredFrees);
+                        else
+                            Assert.Same(gone.Compiled, Assert.Single(t.Graph.DeferredFrees).Owner);
+                    }
+                    else
+                    {
+                        // A host call drains the deferred frees first, and the drain acts on the entry at once: it
+                        // frees the variants of the query disposed, or nothing of the query the pop made live again,
+                        // and drops the entry.
+                        Assert.Equal(1, t.Root.Count(edges));
+                        Assert.Empty(t.Graph.DeferredFrees);
+                        if (steps.Contains("pop"))
+                            Assert.Same(variant, gone.Compiled.Variants.Default);
+                        else
+                            Assert.Null(gone.Compiled.Variants.Default);
+                    }
+
+                    steps.Add(step);
+                }
+            };
+
+            gone.Dispose();
+
+            Assert.Equal(between, string.Join(", ", steps));
+            Assert.Null(t.Root.CurrentLevel);
+            Assert.Empty(t.Graph.DeferredFrees);
+            if (pops)
+            {
+                Assert.False(gone.IsDisposed);
+                Assert.False(gone.Compiled.IsFreed);
+                Assert.Same(variant, gone.Compiled.Variants.Default);
+                Assert.Same(variant, t.Graph.VariantsByDescription[variant.Description]);
+                Assert.Equal(1, t.Root.Count(gone));
+            }
+            else
+            {
+                Assert.True(gone.IsDisposed);
+                Assert.True(gone.Compiled.IsFreed);
+                Assert.Null(gone.Compiled.Variants.Default);
+                Assert.False(t.Graph.VariantsByDescription.ContainsKey(variant.Description));
+                Assert.Throws<ArgumentException>(() => t.Graph.Engine.GetRuleInfo(variant.Id));
+            }
         }
 
 #if DEBUG
@@ -731,7 +772,7 @@ namespace Eggnog.Tests.Rules
             Assert.Throws<Relations.Tests.DebugAssertFailedException>(() => t.Graph.ForgetQuery(edges));
             Assert.Contains(edges, t.Graph.Queries);
 
-            // Under the definition lock the inline free leaves the entry queued, published.
+            // Under the definition lock the inline free leaves the entry queued, not done.
             lock (t.Graph.DefinitionLock)
                 gone.Dispose();
 
@@ -739,7 +780,7 @@ namespace Eggnog.Tests.Rules
             Assert.DoesNotContain(gone, t.Graph.Queries);
             var entry = Assert.Single(t.Graph.DeferredFrees);
             Assert.Same(gone.Compiled, entry.Owner);
-            Assert.True(entry.IsPublished);
+            Assert.False(entry.IsDone);
         }
 
 #endif
@@ -767,7 +808,6 @@ namespace Eggnog.Tests.Rules
             var gone = t.Graph.DefineQuery("gone", q => q.When(edge.Of(q.Var<long>("x"), q.Var<long>("y"))));
             gone.Dispose();
             var entry = new DeferredFree(variants, gone.Compiled);
-            entry.Publish();
             t.Graph.DeferFree(entry);
             t.Root.Assume(edge.Of(1L, 2L));
             Assert.Equal(1, t.Root.Count(edges));

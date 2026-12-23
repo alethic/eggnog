@@ -16,9 +16,9 @@ namespace Eggnog
     /// Thread-safe: <see cref="Acquire"/>, <see cref="Release"/> and <see cref="Dispose"/> take a private lock. The
     /// call that leaves the query disposed and unused marks it freed and queues an entry of its variants on the graph
     /// under that lock (<see cref="DeferredFree"/>), so whoever reads the query under the lock sees it either not freed
-    /// or freed with its entry queued. Outside the lock it publishes the entry, then, under the graph's definition
-    /// lock, which it takes only when it is free at once, frees the variants inline and drops the done entry from the
-    /// graph's queue (<see cref="EGraph.DropDoneFrees"/>).
+    /// or freed with its entry queued. Outside the lock, under the graph's definition lock, which it takes only when
+    /// it is free at once, it frees the variants inline and drops the done entry from the graph's queue
+    /// (<see cref="EGraph.DropDoneFrees"/>).
     /// </para>
     /// <para>
     /// Freeing never waits: while an engine call that may run user delegates is in progress on any thread
@@ -152,6 +152,13 @@ namespace Eggnog
         }
 
         /// <summary>
+        /// Gets or sets a test hook that the call that leaves the query disposed and unused, its disposal or its last
+        /// release, calls once it has queued the variants' entry and released the query's lock, before it frees the
+        /// variants inline. <c>null</c>, the default, calls nothing.
+        /// </summary>
+        internal Action? FreeHook { get; set; }
+
+        /// <summary>
         /// Gets the column of a declared variable.
         /// </summary>
         /// <param name="variable">The variable.</param>
@@ -187,8 +194,7 @@ namespace Eggnog
 
         /// <summary>
         /// Ends a call that used the query. When the query is disposed and this was the last call, marks it freed and
-        /// queues its variants' entry under the lock, then publishes the entry and frees them as <see cref="Dispose"/>
-        /// does.
+        /// queues its variants' entry under the lock, then frees them as <see cref="Dispose"/> does.
         /// </summary>
         public void Release()
         {
@@ -202,18 +208,18 @@ namespace Eggnog
                 entry = QueueFree();
             }
 
-            entry.Publish();
+            FreeHook?.Invoke();
             Free(entry);
         }
 
         /// <summary>
         /// Marks the query disposed and forgets its name, under its lock (<see cref="EGraph.ForgetQuery"/>). With no
-        /// call using it, it also marks the query freed and queues its variants' entry, pending, under the lock and
-        /// before it forgets the name, so a push that does not find the query by its name meets the entry
-        /// (<see cref="EGraph.CaptureLiveQueries"/>); then it publishes the entry and frees the variants
-        /// (<see cref="Free"/>). Otherwise the last call does (<see cref="Release"/>). Never throws and never waits. A
-        /// second call does nothing, and so does a call on a query defined inside a push level that has been popped,
-        /// which frees and queues nothing: its variants went with the level.
+        /// call using it, it also marks the query freed and queues its variants' entry, under the lock and before it
+        /// forgets the name, so a push that does not find the query by its name meets the entry
+        /// (<see cref="EGraph.CaptureLiveQueries"/>); then it frees the variants (<see cref="Free"/>). Otherwise the
+        /// last call does (<see cref="Release"/>). Never throws and never waits. A second call does nothing, and so
+        /// does a call on a query defined inside a push level that has been popped, which frees and queues nothing:
+        /// its variants went with the level.
         /// </summary>
         public void Dispose()
         {
@@ -235,12 +241,12 @@ namespace Eggnog
                 graph.ForgetQuery(Query);
             }
 
-            entry.Publish();
+            FreeHook?.Invoke();
             Free(entry);
         }
 
         /// <summary>
-        /// Marks the query freed and queues its variants' entry, pending. Called under the lock.
+        /// Marks the query freed and queues its variants' entry. Called under the lock.
         /// </summary>
         DeferredFree QueueFree()
         {
@@ -255,7 +261,7 @@ namespace Eggnog
         /// (<see cref="EGraph.FreeDeferred"/>): it is left when the call comes from a user delegate the engine invoked,
         /// while an engine call that may run user delegates is in progress on any thread, or while this thread or
         /// another holds the graph's definition lock, which is taken only when it is free at once, so this never waits.
-        /// Under that lock it acts only on an entry it finds published (<see cref="DeferredFree.FreeIfPublished"/>), so
+        /// Under that lock it acts on the entry unless a drain acted on it first (<see cref="DeferredFree.Free"/>), so
         /// it frees nothing that a drain freed first, and nothing while the query is not freed; then it drops the
         /// entries done, its own included (<see cref="EGraph.DropDoneFrees"/>).
         /// </summary>
@@ -270,7 +276,7 @@ namespace Eggnog
 
             try
             {
-                entry.FreeIfPublished(graph);
+                entry.Free(graph);
                 graph.DropDoneFrees();
             }
             finally

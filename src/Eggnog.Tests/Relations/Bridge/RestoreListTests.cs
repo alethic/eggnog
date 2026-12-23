@@ -533,6 +533,8 @@ namespace Eggnog.Relations.Tests
             (typeof(Eggnog.CompiledQuery), RestoreClass.OutsideTheCopy,
                 ["sync", "graph", "columns", "Query", "Program", "Variants", "Serial", "Columns", "SortColumns"],
                 "Fixed at definition; the variants' lowered forms have their own entry."),
+            (typeof(Eggnog.CompiledQuery), RestoreClass.OutsideTheCopy, ["FreeHook"],
+                "A test hook, which the restore leaves as it is."),
             (typeof(Eggnog.RuleVariants), RestoreClass.Copied, ["semiNaiveVariant", "naiveVariant"],
                 "The frame keeps the pair, read under the lock, of the variants of every owner it holds, which the pop writes " +
                 "back under the lock: a variant freed inside the level comes back with the engine's rule table, and one first " +
@@ -541,9 +543,9 @@ namespace Eggnog.Relations.Tests
                 ["sync", "program", "rule", "description", "naive", "Level"],
                 "Fixed at construction, with the root's innermost open level then, by which the variants are inert once it is " +
                 "popped."),
-            (typeof(Eggnog.DeferredFree), RestoreClass.OutsideTheCopy, ["state", "Variants", "Owner"],
-                "Decided by its owner's state, not by the frame: the state only moves forward, and the pop leaves every entry " +
-                "and the graph's queue as they are."),
+            (typeof(Eggnog.DeferredFree), RestoreClass.OutsideTheCopy, ["done", "Variants", "Owner"],
+                "Decided by its owner's state, not by the frame: an entry becomes done once and stays, and the pop leaves " +
+                "every entry and the graph's queue as they are."),
 
             // The schedulers: CaptureLiveSchedulers, CaptureSchedulers and CaptureSchedulerStates, and their restores.
             (typeof(Eggnog.RuleScheduler), RestoreClass.Copied, ["rules"],

@@ -119,33 +119,27 @@ namespace Eggnog
         /// <summary>
         /// The drain: frees the deferred frees whose owners are freed now, before every iteration and every query
         /// (<see cref="ContextEngineScope.PrepareRules"/>, <see cref="ContextEngineScope.PrepareVariant"/>), from a
-        /// host call. It takes as many entries as were queued when it starts. A done entry is dropped; a pending one,
-        /// which the call that queued it has not published yet, is queued again; a published one is marked done and its
-        /// variants freed when its owner is freed now, and is dropped either way
-        /// (<see cref="DeferredFree.FreeIfPublished"/>). No call uses the variants of a disposed query or a removed
-        /// scheduler, so freeing them while other threads run engine calls is safe. A pop of the root leaves the queue
-        /// as it is: the owners its frame holds are live again, so their entries free nothing, and the variants of an
-        /// owner defined inside the level are inert (<see cref="RuleVariants"/>).
+        /// host call. It takes as many entries as were queued when it starts, and drops each: one not done is marked
+        /// done, and its variants freed when its owner is freed now (<see cref="DeferredFree.Free"/>). No call uses the
+        /// variants of a disposed query or a removed scheduler, so freeing them while other threads run engine calls is
+        /// safe. A pop of the root leaves the queue as it is: the owners its frame holds are live again, so their
+        /// entries free nothing, and the variants of an owner defined inside the level are inert
+        /// (<see cref="RuleVariants"/>).
         /// </summary>
         internal void FreeDeferred()
         {
             for (var count = deferredFrees.Count; count > 0 && deferredFrees.TryDequeue(out var entry); count--)
-            {
-                if (entry.IsPending)
-                    deferredFrees.Enqueue(entry);
-                else
-                    entry.FreeIfPublished(this);
-            }
+                entry.Free(this);
         }
 
         /// <summary>
         /// The push drain, for a push of the writable root: run under its guard, the definition lock and the value
         /// store's lock, once the push has captured the live owners and before it saves the root. It takes as many
         /// entries as were queued when it starts. A done entry is dropped. One whose owner is among
-        /// <paramref name="liveOwners"/> is queued again, pending or published: the owner's forms are in the copy the
-        /// push saves, and a later drain decides the entry by the owner's state then. Any other is marked done and its
-        /// variants freed at once, pending or published (<see cref="DeferredFree.FreeForPush"/>): its owner was
-        /// disposed or removed before the capture, and the copy the push saves holds no form of an owner that is gone.
+        /// <paramref name="liveOwners"/> is queued again: the owner's forms are in the copy the push saves, and a later
+        /// drain decides the entry by the owner's state then. Any other is marked done and its variants freed at once
+        /// (<see cref="DeferredFree.FreeForPush"/>): its owner was disposed or removed before the capture, and the copy
+        /// the push saves holds no form of an owner that is gone.
         /// </summary>
         /// <param name="liveOwners">The owners the push captured live, compared by reference: the
         /// <see cref="CompiledQuery"/> of every query that is not disposed, and every scheduler in the graph's

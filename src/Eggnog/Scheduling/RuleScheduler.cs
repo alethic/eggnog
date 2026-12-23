@@ -138,9 +138,9 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Marks the scheduler removed, then gives its rules' variants to the graph's deferred frees, published, which
-        /// its next drain frees while the scheduler stays removed (<see cref="DeferredFree"/>); their worklists go back
-        /// to the graph. Called under the graph's definition lock.
+        /// Marks the scheduler removed, then gives its rules' variants to the graph's deferred frees, which its next
+        /// drain frees while the scheduler stays removed (<see cref="DeferredFree"/>); their worklists go back to the
+        /// graph. Called under the graph's definition lock.
         /// </summary>
         /// <returns>Whether it was not removed before.</returns>
         internal bool Remove()
