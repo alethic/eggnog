@@ -28,6 +28,16 @@ namespace Eggnog
         readonly Relations.CounterSet counters;
         readonly FnTargets targets;
         readonly Relations.FunctionSort sort;
+
+        /// <summary>
+        /// Serializes the writes of <see cref="partialTypes"/> and of the sort's inner sorts, and a push's read of the
+        /// two, so a push captures one state of both and a pop puts one back: a note of a target's types takes it
+        /// (<see cref="NoteTypes"/>), and so do a push's capture (<see cref="CaptureNotedTypes"/>) and a pop's restore
+        /// (<see cref="RestoreNotedTypes"/>), inside the value store's lock (<see cref="ValueStore.DefinitionSync"/>).
+        /// Under it only the sort's own lock is taken, and the store's lookup takes none
+        /// (<see cref="ValueStore.Holds"/>), so the three are always taken in that order: the store's, this one, the
+        /// sort's.
+        /// </summary>
         readonly object sync = new();
 
         ColumnType[] partialTypes = [];
@@ -81,16 +91,16 @@ namespace Eggnog
         internal override Relations.ColumnTy EngineType => Relations.ColumnTy.Id;
 
         /// <inheritdoc />
-        /// <remarks>The types of the partially applied arguments of the values made so far, as egglog's
-        /// <c>inner_sorts</c> (src/sort/fn.rs:187-189), less those a pop of the root drops, which no value holds after
-        /// it (<see cref="ForgetDroppedTypes"/>). egglog's copies of the e-graph share a function sort's
-        /// <c>partial_arcsorts</c> (src/sort/fn.rs:79), so its pop keeps the sorts a popped level added, which a copy
-        /// taken at the push would drop, and its extractor walks those sorts by name, in their order
-        /// (src/extract.rs:246-286): the popped level goes on deciding which of the terms of equal cost an extraction
-        /// picks, and its sort hides one of its name declared after the pop. The pop prunes here the types it drops, so
-        /// no sort of a type registered inside a popped level decides an extraction after it (defect 30 of the engine
-        /// map's list); a type registered before the push that a value made inside the level added stays, with its
-        /// sort, as in egglog.</remarks>
+        /// <remarks>The types of the partially applied arguments of the values made so far, in the order they were
+        /// first noted, as egglog's <c>inner_sorts</c> (src/sort/fn.rs:187-189), and after a pop of the root those its
+        /// push found (<see cref="RestoreNotedTypes"/>). egglog's copies of the e-graph share a function sort's
+        /// <c>partial_arcsorts</c> (src/sort/fn.rs:79), so its pop keeps the sorts the values made inside a popped
+        /// level added, which a copy taken at the push would not hold, and its extractor walks those sorts by name, in
+        /// their order (src/extract.rs:246-286): the popped level goes on deciding which of the terms of equal cost an
+        /// extraction picks, through the sort of a type registered before the push as through one registered inside the
+        /// level, and the sort of a type registered inside the level hides one of its name declared after the pop. The
+        /// pop puts back here, and among the sort's inner sorts, what its push found, so over the same rows an
+        /// extraction after a pop picks as one with no push (defect 30 of the engine map's list).</remarks>
         public IReadOnlyList<ColumnType> ElementTypes => Volatile.Read(ref partialTypes);
 
         /// <inheritdoc />
@@ -534,8 +544,11 @@ namespace Eggnog
         /// <summary>
         /// Notes the types of a target's arguments as the type's element types and the sort's inner sorts, those the
         /// store holds: a target resolved over a type before a pop that drops it notes nothing of that type. Both are
-        /// written under the lock, which a pop takes to forget the types it drops (<see cref="ForgetDroppedTypes"/>),
-        /// so a note made while the pop restores the store comes wholly before that or after it.
+        /// written under the lock, which a push takes to capture the two (<see cref="CaptureNotedTypes"/>) and a pop to
+        /// put them back (<see cref="RestoreNotedTypes"/>), so a note made while a push copies the graph comes wholly
+        /// before the capture, and stays after the level's pop, or wholly after it, and goes at that pop; and one made
+        /// while a pop restores the graph comes wholly before the restore, and goes, or wholly after it, over the types
+        /// the pop leaves, and stays.
         /// </summary>
         void NoteTypes(FnTarget target)
         {
@@ -571,18 +584,19 @@ namespace Eggnog
         }
 
         /// <inheritdoc />
-        public void ForgetDroppedTypes()
+        public void CaptureNotedTypes(RootFrame frame)
+        {
+            lock (sync)
+                frame.NotedTypes.Add((this, partialTypes, sort.CaptureInnerSorts()));
+        }
+
+        /// <inheritdoc />
+        public void RestoreNotedTypes(ColumnType[] partialTypes, Relations.Sort[] innerSorts)
         {
             lock (sync)
             {
-                var current = partialTypes;
-                var kept = Array.FindAll(current, Store!.Holds);
-                if (kept.Length == current.Length)
-                    return;
-
-                Volatile.Write(ref partialTypes, kept);
-                var dropped = Array.FindAll(current, type => Array.IndexOf(kept, type) < 0);
-                sort.RemoveInnerSorts(Array.ConvertAll(dropped, type => type.ExtractionSort));
+                Volatile.Write(ref this.partialTypes, partialTypes);
+                sort.RestoreInnerSorts(innerSorts);
             }
         }
 

@@ -184,6 +184,12 @@ namespace Eggnog
         public Relations.ContainerEnvBase[] Containers { get; set; } = null!;
 
         /// <summary>
+        /// Gets the element types each function sort the store holds has noted and its sort's inner sorts, as
+        /// published, the two read under the type's lock (<see cref="IFnColumnType.CaptureNotedTypes"/>).
+        /// </summary>
+        public List<(IFnColumnType Type, ColumnType[] PartialTypes, Relations.Sort[] InnerSorts)> NotedTypes { get; } = new();
+
+        /// <summary>
         /// Gets or sets a copy of the graph's environments of container types of values, by container type
         /// (<see cref="EGraph.CaptureContainers"/>).
         /// </summary>

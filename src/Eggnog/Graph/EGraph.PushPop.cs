@@ -95,8 +95,12 @@ namespace Eggnog
         /// or returns a column type registered inside a popped level is refused in those places as that type is
         /// ("Type … is not registered"), until the type is registered again, when the value works again. A class value
         /// the root returned inside a level stays usable after its pop only as <see cref="ClassId"/> says. Every
-        /// extractor made before a pop is stale after it. A run after a pop may meet its matches in another order than
-        /// the same run with no push, and so number new classes differently, as egglog's may.
+        /// extractor made before a pop is stale after it. The sorts of the partially applied arguments of a function
+        /// sort's values, which can decide which of the terms of equal cost an extraction picks, are after a pop those
+        /// its push found, so an extraction after the pop picks as one over the same rows with no push, where egglog's
+        /// copies of the e-graph share them and its pop keeps those the level added (src/sort/fn.rs:79). A run after a
+        /// pop may meet its matches in another order than the same run with no push, and so number new classes
+        /// differently, as egglog's may.
         /// </para>
         /// <para>
         /// Other threads see a pop as they see a push, with the pop's restore in place of the push's copies: what waits

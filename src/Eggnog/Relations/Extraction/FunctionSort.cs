@@ -9,15 +9,20 @@ namespace Eggnog.Relations
     /// A function sort over <see cref="FunctionContainer"/>: egglog's <c>FunctionSort</c> as extraction sees it
     /// (src/sort/fn.rs:72-240), whose elements are a value's partially applied arguments and whose term is
     /// <c>(unstable-fn "name" args)</c>. Its inner sorts are those of the partially applied arguments of the values
-    /// made so far, as egglog's <c>partial_arcsorts</c> collects them, less those of the types a pop of the library's
-    /// root drops (<see cref="RemoveInnerSorts"/>). Thread-safe.
+    /// made so far, as egglog's <c>partial_arcsorts</c> collects them, and after a pop of the library's root those its
+    /// push found (<see cref="RestoreInnerSorts"/>). Thread-safe.
     /// </summary>
     internal sealed class FunctionSort : ContainerSort
     {
 
         readonly Func<int, (string Name, Sort[] Partial)> target;
         readonly BaseValueTypeId stringType;
+
+        /// <summary>
+        /// Serializes the writes of <see cref="inner"/>, which is published copy-on-write and read without it.
+        /// </summary>
         readonly object sync = new();
+
         Sort[] inner = [];
 
         /// <summary>
@@ -62,37 +67,29 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Removes sorts from the inner sorts, keeping the others in their order: the sorts of the types a pop of the
-        /// library's root drops, which no value of the sort holds once the engine's restore
-        /// (<see cref="EGraph.RestoreRoot"/>) has dropped the values made inside the level. egglog's copies of the
-        /// e-graph share <c>partial_arcsorts</c> (src/sort/fn.rs:79), so its pop keeps such a sort, which a copy taken
-        /// at the push would drop, and its extractor walks the inner sorts by name, in their order
-        /// (src/extract.rs:246-286): the popped level goes on deciding which of the terms of equal cost an extraction
-        /// picks, and its sort hides one of its name declared after the pop. With the removal, no sort of a type
-        /// registered inside a popped level decides an extraction after the pop (defect 30 of the engine map's list);
-        /// the sort of a type registered before the push stays, as in egglog, even when a value made inside the level
-        /// added it.
+        /// Gets the inner sorts for a push's frame of the library's root: published copy-on-write, so the frame keeps
+        /// the array by reference.
         /// </summary>
-        /// <param name="sorts">The sorts.</param>
-        public void RemoveInnerSorts(ReadOnlySpan<Sort> sorts)
+        /// <returns>The inner sorts.</returns>
+        public Sort[] CaptureInnerSorts() => Volatile.Read(ref inner);
+
+        /// <summary>
+        /// Puts back the inner sorts a push's frame captured (<see cref="CaptureInnerSorts"/>), for the pop of the
+        /// library's root that closes its level, once the engine's restore (<see cref="EGraph.RestoreRoot"/>) has
+        /// dropped the values made inside the level: the sorts added since the push go, whether their types were
+        /// registered inside the level or before its push, and the others keep their order. egglog's copies of the
+        /// e-graph share <c>partial_arcsorts</c> (src/sort/fn.rs:79), so its pop keeps the sorts a popped level added,
+        /// which a copy taken at the push would not hold, and its extractor walks the inner sorts by name, in their
+        /// order (src/extract.rs:246-286): the popped level goes on deciding which of the terms of equal cost an
+        /// extraction picks, and the sort of a type registered inside it hides one of its name declared after the pop.
+        /// Put back, the inner sorts are those the push found, so over the same rows an extraction after the pop picks
+        /// as one with no push (defect 30 of the engine map's list).
+        /// </summary>
+        /// <param name="sorts">The inner sorts the frame captured.</param>
+        public void RestoreInnerSorts(Sort[] sorts)
         {
             lock (sync)
-            {
-                var current = inner;
-                var kept = new List<Sort>(current.Length);
-                foreach (var sort in current)
-                {
-                    var removed = false;
-                    foreach (var gone in sorts)
-                        removed |= ReferenceEquals(gone, sort);
-
-                    if (removed == false)
-                        kept.Add(sort);
-                }
-
-                if (kept.Count != current.Length)
-                    Volatile.Write(ref inner, kept.ToArray());
-            }
+                Volatile.Write(ref inner, sorts);
         }
 
         /// <inheritdoc />

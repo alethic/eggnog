@@ -26,6 +26,16 @@ namespace Eggnog.Tests.Values
         /// </summary>
         static bool Waits(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
 
+        /// <summary>
+        /// Asserts that a function sort's element types are the types given, in their order, and that its sort's inner
+        /// sorts are their sorts, in the same order.
+        /// </summary>
+        static void AssertNoted(ColumnType type, params ColumnType[] expected)
+        {
+            Assert.Equal(expected, ((IContainerColumnType)type).ElementTypes);
+            Assert.Equal(expected.Select(element => element.ExtractionSort), ((Relations.ContainerSort)type.ExtractionSort).InnerSorts);
+        }
+
         [Fact]
         public void RegistrationNamesTheFunctionSort()
         {
@@ -942,12 +952,13 @@ namespace Eggnog.Tests.Values
 
         /// <summary>
         /// A function sort registered before a push forgets, at the level's pop, the vector type registered inside the
-        /// level that its values partially applied there, with that type's sort among its inner sorts, and holds the
-        /// vector type registered again once a value over it is made: extraction after the pop, of a class that
-        /// reaches the function sort and of one that does not, sees one sort of the name, the one registered again. In
-        /// egglog the popped sort stays among the function sort's partial sorts, which its copies share, and its
-        /// extractor, which keeps the first sort of each name it meets (src/extract.rs:246-286), may meet it before
-        /// the one registered again (defect 30 of the engine map's list).
+        /// level that its values partially applied there, with that type's sort among its inner sorts, since the pop
+        /// puts back the element types and inner sorts its push found, and it found none; it holds the vector type
+        /// registered again once a value over it is made: extraction after the pop, of a class that reaches the
+        /// function sort and of one that does not, sees one sort of the name, the one registered again. In egglog the
+        /// popped sort stays among the function sort's partial sorts, which its copies share, and its extractor, which
+        /// keeps the first sort of each name it meets (src/extract.rs:246-286), may meet it before the one registered
+        /// again (defect 30 of the engine map's list).
         /// </summary>
         [Fact]
         public void AFunctionSortForgetsTheTypesAPopDropsAndExtractsOverTheTypesRegisteredAgain()
@@ -984,9 +995,9 @@ namespace Eggnog.Tests.Values
         /// <summary>
         /// A vector type registered again after a pop, with a constructor over it, and a sort defined again, with its
         /// constructor, extract beside a function sort registered before the push whose values partially applied the
-        /// vector type and the sort registered inside the level: the function sort forgets both at the pop, so the
-        /// sorts extraction declares hold one of each name, though no value over the function sort is made after the
-        /// pop.
+        /// vector type and the sort registered inside the level: the pop puts back the function sort's element types
+        /// and inner sorts as its push found them, without either, so the sorts extraction declares hold one of each
+        /// name, though no value over the function sort is made after the pop.
         /// </summary>
         [Fact]
         public void TypesRegisteredAgainAfterAPopExtractBesideAFunctionSortThatHeldTheirNamesInsideTheLevel()
@@ -1026,8 +1037,8 @@ namespace Eggnog.Tests.Values
         /// A target that a function sort registered before a push resolves over the vector type registered inside the
         /// level notes nothing of that type when the level's pop comes between the resolution and the note of its
         /// arguments' types (<see cref="ValueStore.ResolveHook"/> pops there): the function sort's element types and
-        /// its sort's inner sorts stay without the type the pop dropped, as the pop's forgetting of the types it drops
-        /// left them.
+        /// its sort's inner sorts stay as the pop put them back, those its push found, without the type the pop
+        /// dropped.
         /// </summary>
         [Fact]
         public void ATargetResolvedBeforeAPopThatDropsItsTypeNotesNothingOfThatType()
@@ -1050,6 +1061,175 @@ namespace Eggnog.Tests.Values
             Assert.Null(graph.Root.CurrentLevel);
             Assert.Empty(((IContainerColumnType)type).ElementTypes);
             Assert.Empty(sort.InnerSorts);
+        }
+
+        /// <summary>
+        /// A pop puts back a function sort's element types and its sort's inner sorts as the level's push found them,
+        /// level by level: the types noted before a push stay in their places, and a type registered before the push
+        /// and first noted inside the level goes at the level's pop, whether it was registered outside every level or
+        /// inside the level around, as a copy of the graph taken at the push holds no note of it.
+        /// </summary>
+        [Fact]
+        public void APopPutsBackTheTypesAFunctionSortNotedAsItsPushFoundThem()
+        {
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var type = graph.Values.RegisterFn<long, long>();
+            var wrap = graph.DefineConstructor<UnstableFn<long, long>, Node>("Wrap");
+            var longs = graph.Values.TypeOf<long>();
+            var strings = graph.Values.TypeOf<string>();
+            var vectors = graph.Values.RegisterVec<long>();
+            var length = Primitive.Create<long>("length", [typeof(string), typeof(long)], args => ((string)args[0]).Length + (long)args[1]);
+            var sum = Primitive.Create<long>("sum", [typeof(Vec<long>), typeof(long)], args => ((Vec<long>)args[0]).Sum() + (long)args[1]);
+            var count = Primitive.Create<long>("count", [typeof(Vec<string>), typeof(long)], args => ((Vec<string>)args[0]).Count + (long)args[1]);
+            var root = graph.Root;
+            root.Make(wrap.Of(UnstableFn.Of<long, long>(Int64Primitives.Add, 2L)));
+            root.Make(wrap.Of(UnstableFn.Of<long, long>(length, "a")));
+            AssertNoted(type, longs, strings);
+
+            graph.Push();
+            var words = graph.Values.RegisterVec<string>();
+            root.Make(wrap.Of(UnstableFn.Of<long, long>(sum, Vec.Of([1L, 2L]))));
+            root.Make(wrap.Of(UnstableFn.Of<long, long>(length, "b")));
+            AssertNoted(type, longs, strings, vectors);
+
+            graph.Push();
+            root.Make(wrap.Of(UnstableFn.Of<long, long>(count, Vec.Of(["c"]))));
+            AssertNoted(type, longs, strings, vectors, words);
+            graph.Pop();
+            AssertNoted(type, longs, strings, vectors);
+
+            graph.Pop();
+            AssertNoted(type, longs, strings);
+            root.Make(wrap.Of(UnstableFn.Of<long, long>(sum, Vec.Of([1L, 2L]))));
+            AssertNoted(type, longs, strings, vectors);
+        }
+
+        /// <summary>
+        /// A pop of two levels puts back a function sort's element types and its sort's inner sorts as the outer
+        /// level's push found them: it closes the inner level, then the outer, each putting back what its push found,
+        /// so the types first noted inside either level go, as a copy of the graph taken at the outer push holds no
+        /// note of them.
+        /// </summary>
+        [Fact]
+        public void APopOfTwoLevelsPutsBackTheTypesAFunctionSortNotedAsTheOuterPushFoundThem()
+        {
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var type = graph.Values.RegisterFn<long, long>();
+            var wrap = graph.DefineConstructor<UnstableFn<long, long>, Node>("Wrap");
+            var longs = graph.Values.TypeOf<long>();
+            var strings = graph.Values.TypeOf<string>();
+            var vectors = graph.Values.RegisterVec<long>();
+            var length = Primitive.Create<long>("length", [typeof(string), typeof(long)], args => ((string)args[0]).Length + (long)args[1]);
+            var sum = Primitive.Create<long>("sum", [typeof(Vec<long>), typeof(long)], args => ((Vec<long>)args[0]).Sum() + (long)args[1]);
+            var root = graph.Root;
+            root.Make(wrap.Of(UnstableFn.Of<long, long>(Int64Primitives.Add, 2L)));
+            AssertNoted(type, longs);
+
+            graph.Push();
+            root.Make(wrap.Of(UnstableFn.Of<long, long>(length, "a")));
+            graph.Push();
+            root.Make(wrap.Of(UnstableFn.Of<long, long>(sum, Vec.Of([1L, 2L]))));
+            AssertNoted(type, longs, strings, vectors);
+            graph.Pop(2);
+
+            Assert.Null(root.CurrentLevel);
+            AssertNoted(type, longs);
+        }
+
+        /// <summary>
+        /// A push of two levels that fails at its second, once the engine has saved it (<see cref="Scope.PushHook"/>
+        /// throws there), closes the first as a pop closes it, and so puts back a function sort's element types and its
+        /// sort's inner sorts as the push found them: a type first noted after the first level's capture, by a format
+        /// the hook makes there as a reader on another thread may, goes with the level.
+        /// </summary>
+        [Fact]
+        public void APushThatFailsAtItsSecondLevelPutsBackTheTypesAFunctionSortNotedAsItFoundThem()
+        {
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var type = graph.Values.RegisterFn<long, long>();
+            var wrap = graph.DefineConstructor<UnstableFn<long, long>, Node>("Wrap");
+            var longs = graph.Values.TypeOf<long>();
+            var vectors = graph.Values.RegisterVec<long>();
+            var sum = Primitive.Create<long>("sum", [typeof(Vec<long>), typeof(long)], args => ((Vec<long>)args[0]).Sum() + (long)args[1]);
+            graph.Root.Make(wrap.Of(UnstableFn.Of<long, long>(Int64Primitives.Add, 2L)));
+            ColumnType[]? inside = null;
+            graph.Root.PushHook = depth =>
+            {
+                if (depth == 1)
+                {
+                    type.Format(UnstableFn.Of<long, long>(sum, Vec.Of([1L])));
+                    inside = ((IContainerColumnType)type).ElementTypes.ToArray();
+                }
+
+                if (depth == 2)
+                    throw new InvalidOperationException("injected");
+            };
+
+            var failure = Assert.Throws<InvalidOperationException>(() => graph.Push(2));
+            graph.Root.PushHook = null;
+
+            Assert.Equal("injected", failure.Message);
+            Assert.Equal(new ColumnType[] { longs, vectors }, inside);
+            Assert.Null(graph.Root.CurrentLevel);
+            AssertNoted(type, longs);
+        }
+
+        /// <summary>
+        /// Probe p1w-before.egg, ported block by block: a function value made inside a push level, of a constructor
+        /// over a vector sort declared before the push, decides no extraction after the level's pop, which picks
+        /// between the class's two terms of equal cost as the program with no push block does, <c>(c1 (w0))</c>.
+        /// egglog's binaries give <c>(c2 (t0))</c>, at 5e655cae and in 3.0.0: the copies of its e-graph share the
+        /// function sort's partial sorts (src/sort/fn.rs:79), so its pop keeps the vector sort the level added, and its
+        /// extractor, which walks the sorts breadth first from the sort of what it extracts and relaxes the
+        /// constructors in that order (src/extract.rs:246-286, 407-460), then reaches <c>t0</c> through the vector sort
+        /// before <c>w0</c>, so <c>c2</c> reaches the class's cost first. The pop here puts back the function sort's
+        /// element types and inner sorts as its push found them, as a copy of the graph taken at the push holds them
+        /// (defect 30 of the engine map's list).
+        /// </summary>
+        [Fact]
+        public void AFunctionValueOfALevelOverATypeRegisteredBeforeItsPushDecidesNoExtractionAfterItsPop()
+        {
+            // (sort T) (constructor t0 () T) (sort W) (constructor w0 () W)
+            var graph = new EGraph();
+            graph.DefineSort<Node>("T");
+            var t0 = graph.DefineConstructor<Node>("t0");
+            graph.DefineSort<NodeList>("W");
+            var w0 = graph.DefineConstructor<NodeList>("w0");
+
+            // (sort X) (constructor c1 (W) X) (constructor c2 (T) X) (sort Y) (constructor y0 (X) Y)
+            graph.DefineSort<SortX>("X");
+            var c1 = graph.DefineConstructor<NodeList, SortX>("c1");
+            var c2 = graph.DefineConstructor<Node, SortX>("c2");
+            graph.DefineSort<SortY>("Y");
+            var y0 = graph.DefineConstructor<SortX, SortY>("y0");
+
+            // (sort E) (constructor g (Y i64) E) (sort F (UnstableFn (i64) E)) (sort Z) (constructor wrapF (F) Z)
+            graph.DefineSort<SortE>("E");
+            var g = graph.DefineConstructor<SortY, long, SortE>("g");
+            var fns = graph.Values.RegisterFn<long, SortE>();
+            graph.DefineSort<SortZ>("Z");
+            var wrapF = graph.DefineConstructor<UnstableFn<long, SortE>, SortZ>("wrapF");
+
+            // (sort S (Vec T)) (constructor h (S i64) E)
+            var vectors = graph.Values.RegisterVec<Node>();
+            var h = graph.DefineConstructor<Vec<Node>, long, SortE>("h");
+            var root = graph.Root;
+
+            // (push) (let $f1 (unstable-fn "h" (vec-of (t0)))) (pop)
+            graph.Push();
+            var f1 = graph.DefineFunction<UnstableFn<long, SortE>>("f1");
+            root.Assume(f1.Of().Is(Primitives.UnstableFn<long, SortE>(h).Of(Primitives.VecOf<Node>().Of(t0.Of()))));
+            AssertNoted(fns, vectors);
+            graph.Pop();
+            AssertNoted(fns);
+
+            // (union (c1 (w0)) (c2 (t0))) (extract (wrapF (unstable-fn "g" (y0 (c1 (w0))))))
+            root.Union(root.Make(c1.Of(w0.Of())), root.Make(c2.Of(t0.Of())));
+            var wrapped = root.Make(wrapF.Of(Primitives.UnstableFn<long, SortE>(g).Of(y0.Of(c1.Of(w0.Of())))));
+            Assert.Equal("(wrapF (unstable-fn \"g\" (y0 (c1 (w0)))))", root.Extract(wrapped).ToString());
         }
 
         /// <summary>

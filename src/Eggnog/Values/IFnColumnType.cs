@@ -4,7 +4,9 @@ namespace Eggnog
 {
 
     /// <summary>
-    /// A function sort's column type of any arity (<see cref="FnColumnType{TFn}"/>), as <see cref="FnApply"/> reads it.
+    /// A function sort's column type of any arity (<see cref="FnColumnType{TFn}"/>), as <see cref="FnApply"/> reads it
+    /// and as a push and a pop of the root capture and put back the types it noted
+    /// (<see cref="ValueStore.CaptureTypes"/>).
     /// </summary>
     internal interface IFnColumnType
     {
@@ -44,12 +46,25 @@ namespace Eggnog
         bool HoldsClassesIn(object value);
 
         /// <summary>
-        /// Forgets the element types the store does not hold, those a pop of the root drops, with their inner sorts
-        /// (<see cref="IContainerColumnType.ElementTypes"/>): no value of the type holds one after the pop. Called for
-        /// each level a pop, or a failed push's rollback, closes, under the store's lock, once the store's types are
-        /// put back (<see cref="ValueStore.RestoreTypes"/>).
+        /// Adds the element types noted so far (<see cref="IContainerColumnType.ElementTypes"/>) and the sort's inner
+        /// sorts to a push's frame, both read under the type's lock, so the two are one state of the type: published
+        /// copy-on-write, both arrays are kept by reference. Called for each function sort the store holds, under the
+        /// store's lock (<see cref="ValueStore.CaptureTypes"/>).
         /// </summary>
-        void ForgetDroppedTypes();
+        /// <param name="frame">The frame being built.</param>
+        void CaptureNotedTypes(RootFrame frame);
+
+        /// <summary>
+        /// Puts back the element types and the sort's inner sorts a push's frame captured
+        /// (<see cref="CaptureNotedTypes"/>), for its pop, both under the type's lock: a type first noted inside the
+        /// level goes, whether it was registered there or before the push, and each type noted before the push stays in
+        /// its place, as in a copy of the graph taken at the push. Called for each level a pop, or a failed push's
+        /// rollback, closes, under the store's lock, once the store's types are put back
+        /// (<see cref="ValueStore.RestoreTypes"/>).
+        /// </summary>
+        /// <param name="partialTypes">The element types the frame captured.</param>
+        /// <param name="innerSorts">The sort's inner sorts the frame captured.</param>
+        void RestoreNotedTypes(ColumnType[] partialTypes, Relations.Sort[] innerSorts);
 
     }
 

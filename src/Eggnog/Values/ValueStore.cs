@@ -943,9 +943,11 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Captures the store's types for a push's frame: copies of the maps by CLR type and by name, and the container
-        /// environments <see cref="InternedCount"/> counts, written copy-on-write and kept by reference. Called under
-        /// the store's lock (<see cref="DefinitionSync"/>), which every registration takes.
+        /// Captures the store's types for a push's frame: copies of the maps by CLR type and by name; the container
+        /// environments <see cref="InternedCount"/> counts, written copy-on-write and kept by reference; and the types
+        /// each function sort the store holds has noted, with its sort's inner sorts, read under the type's lock, which
+        /// is taken inside the store's (<see cref="IFnColumnType.CaptureNotedTypes"/>). Called under the store's lock
+        /// (<see cref="DefinitionSync"/>), which every registration takes.
         /// </summary>
         /// <param name="frame">The frame being built.</param>
         internal void CaptureTypes(RootFrame frame)
@@ -953,6 +955,9 @@ namespace Eggnog
             frame.TypesByClrType = new ConcurrentDictionary<Type, ColumnType>(byType);
             frame.TypesByName = new Dictionary<string, ColumnType>(byName, StringComparer.Ordinal);
             frame.Containers = containers;
+            foreach (var type in byName.Values)
+                if (type is IFnColumnType fn)
+                    fn.CaptureNotedTypes(frame);
         }
 
         /// <summary>
@@ -960,8 +965,9 @@ namespace Eggnog
         /// registered inside the level is unknown: the copies are installed as the live maps, the one by CLR type with
         /// a volatile write, since lookups read it without the lock, and never cleared and refilled, since
         /// <see cref="TypeOf(Type)"/> throws on a miss; the environments with a volatile write. Each function sort the
-        /// pop keeps then forgets the types the pop drops (<see cref="IFnColumnType.ForgetDroppedTypes"/>). Called
-        /// under the store's lock.
+        /// frame holds then gets back the types it had noted at the push, with its sort's inner sorts, under the type's
+        /// lock (<see cref="IFnColumnType.RestoreNotedTypes"/>), so a note made after that reads the store the pop
+        /// leaves; a function sort registered inside the level goes with it. Called under the store's lock.
         /// </summary>
         /// <param name="frame">The frame being popped.</param>
         internal void RestoreTypes(RootFrame frame)
@@ -969,9 +975,8 @@ namespace Eggnog
             Volatile.Write(ref byType, frame.TypesByClrType);
             byName = frame.TypesByName;
             Volatile.Write(ref containers, frame.Containers);
-            foreach (var type in byName.Values)
-                if (type is IFnColumnType fn)
-                    fn.ForgetDroppedTypes();
+            foreach (var (type, partialTypes, innerSorts) in frame.NotedTypes)
+                type.RestoreNotedTypes(partialTypes, innerSorts);
         }
 
         /// <summary>

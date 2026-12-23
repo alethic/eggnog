@@ -381,7 +381,8 @@ namespace Eggnog.Relations.Tests
                 "The root, which the pop puts back through its own fields: the frame link, the local rules, the scheduler " +
                 "states and the origin (Scope.PopLevels)."),
             (typeof(Eggnog.EGraph), RestoreClass.MovedInPlace, ["Values"],
-                "The value store, which takes the frame's type maps and container environments (ValueStore.RestoreTypes)."),
+                "The value store, which takes the frame's type maps and container environments, and gives each function sort " +
+                "the frame holds the types it had noted at the push (ValueStore.RestoreTypes)."),
             (typeof(Eggnog.EGraph), RestoreClass.MovedInPlace, ["Extraction"],
                 "The extraction catalog, which drops the constructors declared since the push " +
                 "(ExtractionCatalog.RestoreConstructors)."),
@@ -487,7 +488,7 @@ namespace Eggnog.Relations.Tests
                 ["Tables", "TablesView", "TablesByFunction", "TablesByName", "Rulesets", "RulesetsView", "RulesetsByName",
                     "RulesetRules", "LocalCompiled", "LocalRulesView", "Queries", "Forms", "LoweringLog", "Schedulers",
                     "SchedulerCount", "SchedulerRules", "WorklistFlags", "FreeWorklists", "SchedulerStates", "TypesByClrType",
-                    "TypesByName", "Containers", "ValueContainers", "ConstructorCount"],
+                    "TypesByName", "Containers", "NotedTypes", "ValueContainers", "ConstructorCount"],
                 "Part of the save, written before the push links the frame: the catalogs as the push found them, which the pop " +
                 "puts back, each through members beside the catalog's fields; the live field's entry gives each one's class."),
 
@@ -642,17 +643,20 @@ namespace Eggnog.Relations.Tests
                 ["inputs", "output", "wrap", "env", "counters", "targets", "sync"],
                 "Fixed at registration: the signature and the wrapper, the function values' environment and the database's " +
                 "counters, which the engine's restore moves in place, the graph's targets, and the lock under which a note " +
-                "of a target's types and a pop change partialTypes and the sort's inner sorts."),
-            (typeof(Eggnog.FnColumnType<>), RestoreClass.OutsideTheCopy, ["sort", "partialTypes"],
-                "The sort, fixed at registration, and the element types noted, whose sorts are its inner sorts: a pop has " +
-                "each function sort it keeps forget the types it drops, with their sorts (ValueStore.RestoreTypes, " +
-                "ForgetDroppedTypes, FunctionSort.RemoveInnerSorts), and a note takes only the types the store holds " +
-                "(NoteTypes), so no sort of a type registered inside a popped level decides an extraction after the pop; a " +
-                "type registered before the push that a value made inside the level noted stays, as in egglog. egglog's " +
-                "copies share partial_arcsorts (src/sort/fn.rs:79), which keep the sorts a popped level added, and its " +
-                "extractor walks sorts by name in their order (src/extract.rs:246-286), so there the popped level goes on " +
-                "deciding later extractions, which a copy taken at the push would not let it: an egglog defect fixed here " +
-                "for the types registered inside the level (defect 30 of the engine map's list)."),
+                "of a target's types writes partialTypes and the sort's inner sorts, a push reads the two and a pop writes " +
+                "them back."),
+            (typeof(Eggnog.FnColumnType<>), RestoreClass.MovedInPlace, ["sort"],
+                "The extraction sort, fixed at registration, into which the pop moves the inner sorts the frame holds " +
+                "(RestoreNotedTypes, FunctionSort.RestoreInnerSorts)."),
+            (typeof(Eggnog.FnColumnType<>), RestoreClass.Copied, ["partialTypes"],
+                "The element types noted, whose sorts are the sort's inner sorts, both published copy-on-write: the frame " +
+                "keeps the push's references to the two arrays, read under the type's lock (CaptureNotedTypes), and the pop " +
+                "writes both back under it (RestoreNotedTypes), so a type first noted inside the level goes at its pop, " +
+                "whether it was registered there or before the push, and a note takes only the types the store holds " +
+                "(NoteTypes). egglog's copies share partial_arcsorts (src/sort/fn.rs:79), which keep the sorts the values " +
+                "made inside a popped level added, and its extractor walks sorts by name in their order " +
+                "(src/extract.rs:246-286), so there the popped level goes on deciding later extractions, which a copy taken " +
+                "at the push would not let it: an egglog defect fixed here (defect 30 of the engine map's list)."),
             (typeof(Eggnog.FnTargets), RestoreClass.OutsideTheCopy, ["graph", "sync"],
                 "Fixed at construction."),
             (typeof(Eggnog.FnTargets), RestoreClass.OutsideTheCopy, ["byTarget", "byId"],

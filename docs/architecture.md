@@ -676,29 +676,28 @@ root              frozen: empty, or a shared theory
   root's rows and the graph's definitions: the root's database through the bridge's `SaveRoot` (section 3.6), and the
   library's catalogs in a frame (`RootFrame`): the tables, the rulesets and their rules, the root's local rules, the
   queries, the lowered forms of rules and queries, the schedulers with the root's states of them, the sorts and value
-  and container types with the container environments, the constructors extraction knows, and the root's origin. A push
-  of several levels opens all of them or none. A pop puts the innermost level's copy back into the objects the host
-  holds. What was defined inside the level goes, and its names may be used again: a handle from it is refused wherever
-  it is used, a query of it reports `IsDisposed` and a scheduler `IsRemoved`. A query disposed or a scheduler removed
-  inside the level comes back; the ids, epochs and scheduler numbers used inside it are given out again; and a class
-  value returned inside it passes only under the rule of section 2.2. What the level does not hold stays, as what
-  egglog's copies share stays: a value other than a container interned inside it in a type registered before its push, a
-  function value's target resolved inside it over a table or primitive and types from before the push, a merge failure
-  recorded and not yet reported, and the serial numbers that name rules, queries and worklists, as egglog's pop keeps
-  its symbol generator. `Version` never goes back, and every extractor made before a pop is stale after it (section
-  2.9). A pop of more levels than the root holds closes those and throws "Tried to pop too much", as egglog's does. A
-  frozen root never pushes, and a root that holds a level cannot be frozen, so a frozen scope never changes again and no
-  child exists while a level is open. Push and pop are refused on a faulted root, from inside another call of the root's
-  thread domain, from a user delegate the engine invokes, and from one that a definition runs under its locks, though
-  not from the define callback of a ruleset's rule or of a query, which runs before the definition takes them;
-  definitions on other threads wait while a level is copied or restored (section 2.1). A pop has each function sort
-  forget the types it drops, with their sorts, so no sort of a type registered inside the level decides or fails an
-  extraction after the pop, and a function value of a constructor or function defined after the pop names that one: both
-  fix egglog defects (decision 25 of [`engine/decisions.md`](engine/decisions.md)). The sort of a type registered before
-  the push stays among a function sort's inner sorts when a function value made inside the level added it, as in egglog,
-  and can decide which of the terms of equal cost an extraction after the pop picks. A run after a pop may meet its
-  matches in another order than the same run with no push, and so number new classes differently, as decisions row 24
-  records; egglog's pop promises no more.
+  and container types with the container environments and the types each function sort has noted, the constructors
+  extraction knows, and the root's origin. A push of several levels opens all of them or none. A pop puts the innermost
+  level's copy back into the objects the host holds. What was defined inside the level goes, and its names may be used
+  again: a handle from it is refused wherever it is used, a query of it reports `IsDisposed` and a scheduler
+  `IsRemoved`. A query disposed or a scheduler removed inside the level comes back; the ids, epochs and scheduler
+  numbers used inside it are given out again; and a class value returned inside it passes only under the rule of section
+  2.2. What the level does not hold stays, as what egglog's copies share stays: a value other than a container interned
+  inside it in a type registered before its push, a function value's target resolved inside it over a table or primitive
+  and types from before the push, a merge failure recorded and not yet reported, and the serial numbers that name rules,
+  queries and worklists, as egglog's pop keeps its symbol generator. `Version` never goes back, and every extractor made
+  before a pop is stale after it (section 2.9). A pop of more levels than the root holds closes those and throws "Tried
+  to pop too much", as egglog's does. A frozen root never pushes, and a root that holds a level cannot be frozen, so a
+  frozen scope never changes again and no child exists while a level is open. Push and pop are refused on a faulted
+  root, from inside another call of the root's thread domain, from a user delegate the engine invokes, and from one that
+  a definition runs under its locks, though not from the define callback of a ruleset's rule or of a query, which runs
+  before the definition takes them; definitions on other threads wait while a level is copied or restored (section 2.1).
+  A pop puts back the types each function sort has noted, with their sorts among its inner sorts, as its push found
+  them, so no sort a function value made inside the level added, of a type registered there or before the push, decides
+  or fails an extraction after the pop, which over the same rows picks as one with no push; and a function value of a
+  constructor or function defined after the pop names that one: both fix egglog defects (decision 25 of
+  [`engine/decisions.md`](engine/decisions.md)). A run after a pop may meet its matches in another order than the same
+  run with no push, and so number new classes differently, as decisions row 24 records; egglog's pop promises no more.
 
 ### 2.9 Extraction
 
@@ -1321,12 +1320,14 @@ counts and thread counts.
   saved and, in a second test, in a child of the frozen root, which its `pop` disposes; both are compared with the same
   commands run at a root that never pushes. There is no `.egg` reader; the translations are C#.
 - egglog's programs and probes that use `push` and `pop`, ported by hand to the library, run every command at the root
-  of one graph, a `push` as `EGraph.Push` and a `pop` as `EGraph.Pop`, and must give egglog's answers. A port whose
-  subject is a child of a frozen scope runs a push block in a child instead: it freezes the scope a push copies and
-  runs the push's commands in a child of it, as egglog runs them in the e-graph its `push` copied. After the `pop`,
-  checks of what the `pop` restores read the frozen scope, and a later `push` is another child of it. From the first
-  write or run after the `pop`, the commands, and the checks after them, run at the root of a fresh graph that runs the
-  commands before the `push` again: the e-graph egglog's `pop` restores.
+  of one graph, a `push` as `EGraph.Push` and a `pop` as `EGraph.Pop`, and must give egglog's answers; where the
+  library's pop departs from egglog's (decision 25 of [`engine/decisions.md`](engine/decisions.md)), a command after the
+  `pop` must give what egglog gives for the program without the push block. A port whose subject is a child of a frozen
+  scope runs a push block in a child instead: it freezes the scope a push copies and runs the push's commands in a child
+  of it, as egglog runs them in the e-graph its `push` copied. After the `pop`, checks of what the `pop` restores read
+  the frozen scope, and a later `push` is another child of it. From the first write or run after the `pop`, the
+  commands, and the checks after them, run at the root of a fresh graph that runs the commands before the `push` again:
+  the e-graph egglog's `pop` restores.
 
 ### 5.4 Invariant checkers
 

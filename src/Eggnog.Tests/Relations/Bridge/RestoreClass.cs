@@ -35,10 +35,10 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// Not taken from the save: the restore leaves it as it is, or updates it by a rule of its own: the change
         /// stamp moves once if it moved since the save, the restore count rises, the open levels fall, a pop marks its
-        /// level's token popped and has each function sort it keeps forget the types it drops, and a rule slot the save
-        /// found reserved and unbuilt, reserved again since, has its generation raised once more. A child-only field of
-        /// an object the restore keeps, <c>null</c> or unused at a writable root, is outside the copy; a field of a
-        /// table the restore takes from the copy has the class the table's copy constructor gives it.
+        /// level's token popped, and a rule slot the save found reserved and unbuilt, reserved again since, has its
+        /// generation raised once more. A child-only field of an object the restore keeps, <c>null</c> or unused at a
+        /// writable root, is outside the copy; a field of a table the restore takes from the copy has the class the
+        /// table's copy constructor gives it.
         /// </summary>
         OutsideTheCopy,
 
