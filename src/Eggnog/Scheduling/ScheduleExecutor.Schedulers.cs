@@ -109,7 +109,7 @@ namespace Eggnog
                 ids[i] = actions[i].Id;
             }
 
-            scope.Runtime.TakeFailure();
+            engine.DropStaleFailure();
             EngineIteration iteration;
             try
             {
@@ -180,7 +180,7 @@ namespace Eggnog
 
             var runtime = scope.Runtime;
             runtime.SchedulerMatches = buffers;
-            runtime.TakeFailure();
+            engine.DropStaleFailure();
             EngineIteration iteration;
             try
             {

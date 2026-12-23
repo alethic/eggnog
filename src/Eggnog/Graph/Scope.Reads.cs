@@ -325,7 +325,9 @@ namespace Eggnog
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
         /// usable. Or the call reported a merge failure that an earlier write or run left unreported
-        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
+        /// (<see cref="IsFaulted"/>): the scope is then faulted. Or, at the root, the query reported a merge failure
+        /// that a push left recorded (<see cref="EGraph.Push"/>), as a failure of its own: the root stays
+        /// usable.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
         /// not faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back the epochs its levels used,
@@ -348,7 +350,9 @@ namespace Eggnog
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
         /// usable. Or the call reported a merge failure that an earlier write or run left unreported
-        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
+        /// (<see cref="IsFaulted"/>): the scope is then faulted. Or, at the root, the query reported a merge failure
+        /// that a push left recorded (<see cref="EGraph.Push"/>), as a failure of its own: the root stays
+        /// usable.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
         /// not faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back the epochs its levels used,
@@ -375,7 +379,9 @@ namespace Eggnog
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
         /// usable. Or the call reported a merge failure that an earlier write or run left unreported
-        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
+        /// (<see cref="IsFaulted"/>): the scope is then faulted. Or, at the root, the query reported a merge failure
+        /// that a push left recorded (<see cref="EGraph.Push"/>), as a failure of its own: the root stays
+        /// usable.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
         /// not faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back the epochs its levels used,

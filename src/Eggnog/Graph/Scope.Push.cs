@@ -50,7 +50,6 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The push is refused, or a merge function staged a write at the
         /// root during its catch-up.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed; never the root.</exception>
-        /// <exception cref="RuleEvaluationException">A merge of the catch-up failed.</exception>
         /// <exception cref="OverflowException">The clock or the ids ran out during the catch-up.</exception>
         internal void PushLevels(int count)
         {
@@ -136,11 +135,13 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Refuses a push or pop from inside a definition or another call of the root's thread domain: from a user
-        /// delegate that a definition runs under the graph's definition lock or the value store's lock, such as a
-        /// constant's <c>Equals</c> or <c>GetHashCode</c>, which run with no marker set while constants are interned
-        /// and where a push would copy a catalog in the middle of the definition; from a run observer; or from another
-        /// call of the domain, such as a query callback or a write's.
+        /// Refuses a push or pop under a definition's locks or from inside another call of the root's thread domain:
+        /// from a user delegate that a definition runs under the graph's definition lock or the value store's lock,
+        /// such as a constant's <c>Equals</c> or <c>GetHashCode</c>, which run with no marker set while constants are
+        /// interned and where a push would copy a catalog in the middle of the definition, but not from one it runs
+        /// before it takes them, such as the define callback of a ruleset's rule or of a query; from a run observer; or
+        /// from another call of the domain, such as a query callback, a write's, or the define callback of a rule local
+        /// to the root, which runs under the root's guard.
         /// </summary>
         /// <param name="verb">The participle for the message: <c>pushed</c> or <c>popped</c>.</param>
         /// <exception cref="InvalidOperationException">The call is refused.</exception>
@@ -162,23 +163,21 @@ namespace Eggnog
         /// Brings the root up to date for a push, holding its guard alone, as the engine's save would
         /// (<see cref="ContextEngineScope.CatchUpForSave"/>): the writes staged at the root are merged and the root is
         /// rebuilt, so a merge function's call on another thread that defines or registers proceeds rather than waits
-        /// for a lock the push holds. A failure a merge recorded fails the push as a failed commit of a write fails:
-        /// the merged rows stay and the root stays usable, and a failure recorded earlier and not yet taken is taken
-        /// with it, with the engine's message only.
+        /// for a lock the push holds. A failure a merge records here stays recorded, as one recorded earlier and not
+        /// yet taken does, the runtime's record of it with the engine's, since egglog's push takes no panic
+        /// (src/lib.rs:704-709): the root's next call that takes a failure reports it, inside the level or after its
+        /// pop, as egglog's next <c>run_rules</c> does (egglog-bridge/src/lib.rs:597-599). Only a stale record is
+        /// dropped first (<see cref="ContextEngineScope.DropStaleFailure"/>), so that a failure here keeps its detail.
         /// </summary>
-        /// <exception cref="RuleEvaluationException">A merge failed.</exception>
         /// <exception cref="InvalidOperationException">A merge function staged a write at the root.</exception>
         /// <exception cref="OverflowException">The clock or the ids ran out: the root is as a failed flush or rebuild
         /// leaves it, and not faulted.</exception>
         void CatchUpForPush()
         {
-            Runtime.TakeFailure();
+            Engine.DropStaleFailure();
             Engine.CatchUpForSave();
-            if (Engine.TryTakeRecordedFailure(out var message))
-                throw FailWith(new Relations.PanicException(message));
-
             if (Engine.IsClean == false)
-                throw new InvalidOperationException("A merge function staged a write at the root during the save's catch-up; flush the root and save again.");
+                throw new InvalidOperationException("A merge function staged a write at the root while the push brought it up to date, and the push opened no level; push again.");
         }
 
         /// <summary>

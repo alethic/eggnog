@@ -144,8 +144,9 @@ namespace Eggnog.Relations
         /// </para>
         /// <para>
         /// The library's push catches up first, through this member, before it takes its own definition locks, and
-        /// takes the failure the catch-up left recorded; the save's own catch-up then finds nothing to do
-        /// (<see cref="NeedsCatchUp"/>), so no merge function runs under the library's locks.
+        /// leaves a failure the catch-up recorded as this member leaves it, for the library's next call that takes a
+        /// failure; the save's own catch-up then finds nothing to do (<see cref="NeedsCatchUp"/>), so no merge function
+        /// runs under the library's locks.
         /// </para>
         /// </remarks>
         /// <exception cref="OverflowException">The clock or the ids ran out.</exception>

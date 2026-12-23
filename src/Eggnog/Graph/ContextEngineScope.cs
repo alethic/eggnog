@@ -79,10 +79,11 @@ namespace Eggnog
         /// <summary>
         /// Brings the writable root up to date for a save, as the engine's save does before its copy
         /// (<see cref="Relations.EGraphContext.CatchUpForSave"/>): the writes staged at the root are merged and the
-        /// root rebuilt, and a failure a merge recorded is left for the caller to take
-        /// (<see cref="TryTakeRecordedFailure"/>). Counted as an engine call, as <see cref="Flush"/> is, since its
-        /// merges run user delegates. The root's push calls it holding the root's guard alone, before it takes the
-        /// graph's locks, so the save that follows finds nothing to merge.
+        /// root rebuilt, and a failure a merge records stays recorded, the runtime's record of it with the engine's,
+        /// for the root's next engine call that takes a failure (<see cref="DropStaleFailure"/> keeps the runtime's).
+        /// Counted as an engine call, as <see cref="Flush"/> is, since its merges run user delegates. The root's push
+        /// calls it holding the root's guard alone, before it takes the graph's locks, so the save that follows finds
+        /// nothing to merge.
         /// </summary>
         /// <exception cref="OverflowException">The clock or the ids ran out; nothing is saved, and the root is as a
         /// failed flush or rebuild leaves it.</exception>
@@ -97,6 +98,28 @@ namespace Eggnog
             {
                 graph.ExitEngineCall();
             }
+        }
+
+        /// <summary>
+        /// Drops the runtime's record of a failure before an engine call that may record one, unless the context holds
+        /// a failure recorded and not taken: at the root, the e-graph's panic or the root database's failure, which
+        /// the root's take reads (<see cref="Relations.EGraph.TryTakePanic"/>); in a child, its database's failure. A
+        /// record with no failure held is stale, left by an engine call that an exception undid, which drops the
+        /// failures it recorded, so it is dropped, and the call's own failure is reported with its own detail. With a
+        /// failure held, as after a push's catch-up, which leaves one for the root's next call, the record stays as
+        /// that failure's detail for the call that takes it (<see cref="Scope.FailWith"/>); with no record, the
+        /// failure has no detail here, as egglog's illegal merge has none, and the runtime records that it has none
+        /// (<see cref="ScopeRuntime.RecordNoDetail"/>), so that a failure the call records later, which the engine does
+        /// not report since it keeps its first, does not pass for its detail. One volatile read, at the root a lock of
+        /// the panic channel, and the runtime's lock.
+        /// </summary>
+        public void DropStaleFailure()
+        {
+            var held = Context.Context.Database.Failure is not null || (Context.IsRoot && graph.Engine.PanicChannel.HasValue);
+            if (held)
+                Runtime.RecordNoDetail();
+            else
+                Runtime.TakeFailure();
         }
 
         /// <inheritdoc />

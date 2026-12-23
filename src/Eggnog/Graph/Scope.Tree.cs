@@ -158,8 +158,9 @@ namespace Eggnog
         /// run observer ("Not allowed inside a run observer"), from inside another call of its thread domain (a query
         /// callback, a write), or from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="RuleEvaluationException">Below the root, a merge failure that an earlier write or run left
-        /// pending when the graph's epochs ran out in its rebuild (<see cref="IsFaulted"/>); the scope is then
-        /// faulted.</exception>
+        /// pending when the graph's epochs ran out in its rebuild; at the root, a merge failure that a push left
+        /// recorded (<see cref="EGraph.Push"/>) and no call has reported. The scope is then faulted
+        /// (<see cref="IsFaulted"/>).</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) while the freeze
         /// brought the scope up to date: the scope is neither frozen nor faulted.</exception>
         public void Freeze()
@@ -544,7 +545,7 @@ namespace Eggnog
             try
             {
                 var plans = IsRoot ? new List<Relations.EGraphRuleId>() : CollectPlanRules(held);
-                Runtime.TakeFailure();
+                Engine.DropStaleFailure();
                 try
                 {
                     Engine.Freeze(plans);

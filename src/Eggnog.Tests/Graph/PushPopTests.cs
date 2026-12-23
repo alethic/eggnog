@@ -14,13 +14,16 @@ namespace Eggnog.Tests.Graph
     /// <summary>
     /// Push levels of the root (<see cref="EGraph.Push"/>, <see cref="EGraph.Pop"/>). Push and Pop open and close the
     /// levels they are asked for, all or none for a push, and a pop puts back what its push saved; both are refused
-    /// from a user delegate the engine or a definition runs, from a run observer, from inside another call of the
-    /// root, and on a frozen or faulted root, and a root that holds a level does not freeze. A table, column type,
-    /// ruleset, scheduler or query defined inside a push level is refused wherever it is used once the level is popped,
-    /// with a message that names it and the popped level; a popped scheduler reports
-    /// <see cref="RuleScheduler.IsRemoved"/> and a popped query <see cref="Query.IsDisposed"/>. A container type
-    /// registration that a pop overtakes looks its types up again, and a set, pair, vector, map or multiset type
-    /// registration that starts while a pop restores the graph waits for it, so either sees the types the pop leaves.
+    /// from a user delegate the engine runs or a definition runs under its locks, from a run observer, from inside
+    /// another call of the root, and on a frozen or faulted root, and a root that holds a level does not freeze. A
+    /// merge failure that a push's catch-up records, or one recorded before the push, stays recorded, and the root's
+    /// next call that reports one reports it, inside the level or after its pop: with the library's detail, or with
+    /// the engine's message where the library recorded none. A table, column type, ruleset, scheduler or query defined
+    /// inside a push level is refused wherever it is used once the level is popped, with a message that names it and
+    /// the popped level; a popped scheduler reports <see cref="RuleScheduler.IsRemoved"/> and a popped query
+    /// <see cref="Query.IsDisposed"/>. A container type registration that a pop overtakes looks its types up again,
+    /// and a set, pair, vector, map or multiset type registration that starts while a pop restores the graph waits for
+    /// it, so either sees the types the pop leaves.
     /// </summary>
     /// <remarks>
     /// The tests of popped handles open and close their levels by hand, by the link a handle records its level from
@@ -608,6 +611,65 @@ namespace Eggnog.Tests.Graph
         }
 
         /// <summary>
+        /// The define callback of a rule local to the root runs inside a call of the root, which holds the root's
+        /// guard, so a push or pop from it is refused as from inside another call of the root, and the rule is
+        /// defined.
+        /// </summary>
+        [Fact]
+        public void PushAndPopFromTheDefineCallbackOfARuleLocalToTheRootAreRefused()
+        {
+            var t = new NodeTheory();
+            var refusals = new List<(string Verb, Exception? Refusal)>();
+
+            var local = t.Root.DefineRule(t.Rules, "local", r =>
+            {
+                refusals.Add(("pushed", Record.Exception(() => t.Graph.Push())));
+                refusals.Add(("popped", Record.Exception(() => t.Graph.Pop())));
+                Echo(t)(r);
+            });
+
+            Assert.Equal(2, refusals.Count);
+            foreach (var (verb, refusal) in refusals)
+            {
+                var message = $"Scope 'root' cannot be {verb} from inside another call of its thread domain.";
+                Assert.Equal(message, Assert.IsType<InvalidOperationException>(refusal).Message);
+            }
+
+            Assert.Same(local, Assert.Single(t.Root.LocalRules));
+            Assert.Equal(0, Depth(t));
+        }
+
+        /// <summary>
+        /// The define callback of a ruleset's rule or of a query runs before the definition takes any lock or guard,
+        /// so a push or pop from it goes ahead, and the definition that follows belongs to the levels as the callback
+        /// left them: a rule defined so after a push goes at the level's pop, and a query defined so after a pop stays.
+        /// </summary>
+        [Fact]
+        public void PushAndPopFromTheDefineCallbackOfARulesetsRuleOrAQueryGoAhead()
+        {
+            var t = new NodeTheory();
+            t.Root.Assume(t.Num.Of(1L));
+
+            t.Rules.DefineRule("echo", r =>
+            {
+                t.Graph.Push();
+                Echo(t)(r);
+            });
+
+            Assert.Equal(1, Depth(t));
+            Assert.Single(t.Rules.Rules);
+            var all = t.Graph.DefineQuery("all", q =>
+            {
+                t.Graph.Pop();
+                q.When(t.Num.Of(q.Var<long>("x")));
+            });
+            Assert.Equal(0, Depth(t));
+            Assert.Empty(t.Rules.Rules);
+            Assert.False(all.IsDisposed);
+            Assert.Equal(1L, t.Root.Count(all));
+        }
+
+        /// <summary>
         /// A frozen root refuses a push, and a pop finds no level on it: a root that holds a level does not freeze.
         /// </summary>
         [Fact]
@@ -735,33 +797,231 @@ namespace Eggnog.Tests.Graph
         }
 
         /// <summary>
-        /// A merge that fails while a push brings the root up to date fails the push as it fails a write: the push
-        /// throws <see cref="RuleEvaluationException"/> and opens no level, what the catch-up merged stands, the failed
-        /// merge keeps the old value, and the root is not faulted.
+        /// A merge that fails while a push brings the root up to date does not fail the push, as egglog's push takes no
+        /// panic: the level opens, what the catch-up merged stands, and the failed merge keeps the old value. The
+        /// failure stays recorded, with the library's record of it, and the root's next call that reports one, a query
+        /// inside the level here, reports it with the exception the merge function threw. The root stays usable, and
+        /// nothing comes back at the pop.
         /// </summary>
         [Fact]
-        public void AMergeThatFailsInAPushsCatchUpFailsThePushAndOpensNoLevel()
+        public void AMergeThatFailsInAPushsCatchUpIsReportedByTheRootsNextCall()
         {
             var t = new NodeTheory();
-            var acc = t.Graph.DefineFunction<long, long>("acc", FunctionMerge.Of<long>("picky", (old, @new) => throw new InvalidOperationException("no")));
-            t.Root.Assume(acc.Of(1L).Is(10L));
+            var acc = Picky(t);
+            var all = t.Graph.DefineQuery("all", q => q.When(t.Num.Of(q.Var<long>("x"))));
+            t.Root.Assume(acc.Of(1L).Is(10L), t.Num.Of(1L));
             StagedRow.Stage(t.Root, acc, 1L, 20L);
             StagedRow.Stage(t.Root, acc, 2L, 5L);
 
-            var e = Assert.Throws<RuleEvaluationException>(() => t.Graph.Push());
+            t.Graph.Push();
 
-            Assert.Equal("the merge 'picky' of function 'acc' threw InvalidOperationException: no", e.Message);
-            Assert.Null(e.RuleName);
-            Assert.Equal("no", Assert.IsType<InvalidOperationException>(e.InnerException).Message);
-            Assert.False(t.Root.IsFaulted);
-            Assert.Equal(0, Depth(t));
-            Assert.Equal(0, t.Graph.Engine.Store.OpenLevels);
+            Assert.Equal(1, Depth(t));
+            Assert.Equal(1, t.Graph.Engine.Store.OpenLevels);
             Assert.Equal(10L, t.Root.Get(acc.Of(1L)));
             Assert.Equal(5L, t.Root.Get(acc.Of(2L)));
-            t.Graph.Push();
-            Assert.Equal(1, Depth(t));
+            AssertPickyFailed(Assert.Throws<RuleEvaluationException>(() => t.Root.Count(all)));
+            Assert.False(t.Root.IsFaulted);
+            Assert.Equal(1L, t.Root.Count(all));
             t.Graph.Pop();
+            Assert.Equal(0, Depth(t));
+            Assert.Equal(1L, t.Root.Count(all));
             Assert.Equal(5L, t.Root.Get(acc.Of(2L)));
+        }
+
+        /// <summary>
+        /// A merge failure recorded before a push and not yet reported, as a catch-up of the root leaves one, stays
+        /// recorded through the push, which opens its level: the root's next write inside the level reports it, with
+        /// the exception the merge function threw, and what the write asserted stands until the pop takes it back. A
+        /// failure reported inside a level does not come back at its pop: the write and the run after it go through.
+        /// </summary>
+        [Fact]
+        public void AFailureLeftBeforeAPushIsReportedInsideTheLevelAndNotAgainAfterItsPop()
+        {
+            var t = new NodeTheory();
+            var acc = Picky(t);
+            t.Rules.DefineRule("echo", Echo(t));
+            t.Root.Assume(acc.Of(1L).Is(10L), t.Num.Of(1L));
+            StagedRow.Stage(t.Root, acc, 1L, 20L);
+            t.Root.Engine.CatchUpForSave();
+
+            t.Graph.Push();
+
+            Assert.Equal(1, Depth(t));
+            AssertPickyFailed(Assert.Throws<RuleEvaluationException>(() => t.Root.Assume(t.Num.Of(2L))));
+            Assert.False(t.Root.IsFaulted);
+            Assert.True(t.Root.Check(t.Num.Of(2L)));
+            t.Graph.Pop();
+            t.Root.Assume(t.Num.Of(3L));
+            t.Root.Run(t.Rules);
+            Assert.True(t.Root.Check(t.Num.Of(3L)));
+            Assert.False(t.Root.Check(t.Num.Of(2L)));
+            Assert.Equal(10L, t.Root.Get(acc.Of(1L)));
+        }
+
+        /// <summary>
+        /// A merge failure recorded before a push that no call inside the level reports stays recorded through the
+        /// pop, as egglog's panic channel, which its push's copy shares, does: the root's next run after the pop
+        /// reports it, with the exception the merge function threw, and the root stays usable, so the run after that
+        /// goes through.
+        /// </summary>
+        [Fact]
+        public void AFailureLeftBeforeAPushAndNotReportedInsideTheLevelIsReportedAfterItsPop()
+        {
+            var t = new NodeTheory();
+            var acc = Picky(t);
+            t.Rules.DefineRule("echo", Echo(t));
+            t.Root.Assume(acc.Of(1L).Is(10L), t.Num.Of(1L));
+            StagedRow.Stage(t.Root, acc, 1L, 20L);
+            t.Root.Engine.CatchUpForSave();
+            t.Graph.Push();
+            Assert.True(t.Root.Check(t.Num.Of(1L)));
+
+            t.Graph.Pop();
+
+            AssertPickyFailed(Assert.Throws<RuleEvaluationException>(() => t.Root.Run(t.Rules)));
+            Assert.False(t.Root.IsFaulted);
+            t.Root.Run(t.Rules);
+            Assert.Equal(10L, t.Root.Get(acc.Of(1L)));
+        }
+
+        /// <summary>
+        /// A failure the library holds no detail of, two values for one row of a function without a merge, is left by
+        /// a push's catch-up too, and the root's next write reports it with the engine's message, egglog's "Illegal
+        /// merge attempted for function ...". The row keeps its value.
+        /// </summary>
+        [Fact]
+        public void AnIllegalMergeInAPushsCatchUpIsReportedWithTheEnginesMessage()
+        {
+            var t = new NodeTheory();
+            var plain = t.Graph.DefineFunction<long, long>("plain");
+            t.Root.Assume(plain.Of(1L).Is(1L));
+            StagedRow.Stage(t.Root, plain, 1L, 2L);
+
+            t.Graph.Push();
+
+            Assert.Equal(1, Depth(t));
+            var e = Assert.Throws<RuleEvaluationException>(() => t.Root.Assume(t.Num.Of(1L)));
+            Assert.Equal("Illegal merge attempted for function plain", e.Message);
+            Assert.Null(e.RuleName);
+            Assert.Equal("Panic: Illegal merge attempted for function plain", e.InnerException!.Message);
+            Assert.False(t.Root.IsFaulted);
+            Assert.Equal(1L, t.Root.Get(plain.Of(1L)));
+            t.Graph.Pop();
+            t.Root.Assume(t.Num.Of(2L));
+        }
+
+        /// <summary>
+        /// A merge failure that a push's catch-up records and no call inside the level reports is reported by a freeze
+        /// of the root once the level is popped, with the exception the merge function threw, as a freeze reports a
+        /// failure it takes: the root is faulted with it and not frozen.
+        /// </summary>
+        [Fact]
+        public void AFailureAPushLeftIsReportedByAFreezeOfTheRootAfterItsPop()
+        {
+            var t = new NodeTheory();
+            var acc = Picky(t);
+            t.Root.Assume(acc.Of(1L).Is(10L));
+            StagedRow.Stage(t.Root, acc, 1L, 20L);
+            t.Graph.Push();
+            t.Graph.Pop();
+
+            var e = Assert.Throws<RuleEvaluationException>(t.Root.Freeze);
+
+            AssertPickyFailed(e);
+            Assert.True(t.Root.IsFaulted);
+            Assert.Same(e, t.Root.Failure);
+            Assert.False(t.Root.IsFrozen);
+        }
+
+        /// <summary>
+        /// A failure the library holds no detail of that a push's catch-up records, two values for one row of a
+        /// function without a merge, is the one the root's next call reports, with the engine's message, though a merge
+        /// function fails in that call too: the engine keeps its first failure, as egglog's panic channel keeps its
+        /// first panic, so the later one is reported neither there nor after the pop, and its merge keeps the old
+        /// value.
+        /// </summary>
+        [Fact]
+        public void AnIllegalMergeAPushLeftIsReportedOverAMergeFailureOfTheNextCall()
+        {
+            var t = new NodeTheory();
+            var plain = t.Graph.DefineFunction<long, long>("plain");
+            var acc = Picky(t);
+            t.Rules.DefineRule("bump", r =>
+            {
+                r.When(t.Num.Of(1L));
+                r.Then(acc.Of(1L).Is(20L));
+            });
+            t.Root.Assume(plain.Of(1L).Is(1L), acc.Of(1L).Is(10L), t.Num.Of(1L));
+            StagedRow.Stage(t.Root, plain, 1L, 2L);
+            t.Graph.Push();
+
+            var e = Assert.Throws<RuleEvaluationException>(() => t.Root.Run(t.Rules));
+
+            Assert.Equal("Illegal merge attempted for function plain", e.Message);
+            Assert.Null(e.RuleName);
+            Assert.Equal("Panic: Illegal merge attempted for function plain", e.InnerException!.Message);
+            Assert.False(t.Root.IsFaulted);
+            Assert.Equal(10L, t.Root.Get(acc.Of(1L)));
+            t.Root.Assume(t.Num.Of(2L));
+            t.Graph.Pop();
+            t.Root.Assume(t.Num.Of(3L));
+            Assert.False(t.Root.IsFaulted);
+            Assert.Equal(1L, t.Root.Get(plain.Of(1L)));
+            Assert.Equal(10L, t.Root.Get(acc.Of(1L)));
+        }
+
+        /// <summary>
+        /// A merge failure that a push's catch-up records is reported with the library's detail by a write batch inside
+        /// the level, at the batch's flush, and what the batch asserted stands. The root stays usable.
+        /// </summary>
+        [Fact]
+        public void AFailureAPushLeftIsReportedByAWriteBatchWithTheLibrarysDetail()
+        {
+            var t = new NodeTheory();
+            var acc = Picky(t);
+            t.Root.Assume(acc.Of(1L).Is(10L), t.Num.Of(1L));
+            StagedRow.Stage(t.Root, acc, 1L, 20L);
+            t.Graph.Push();
+
+            AssertPickyFailed(Assert.Throws<RuleEvaluationException>(() => t.Root.Write(w => w.Assume(t.Num.Of(2L)))));
+
+            Assert.False(t.Root.IsFaulted);
+            Assert.True(t.Root.Check(t.Num.Of(2L)));
+            t.Root.Write(w => w.Assume(t.Num.Of(3L)));
+            Assert.Equal(10L, t.Root.Get(acc.Of(1L)));
+        }
+
+        /// <summary>
+        /// A merge failure that a push's catch-up records is reported with the library's detail by a scheduler's step
+        /// inside the level: at the step's queries, or, when the scheduler asked for no new matches at its last step,
+        /// so that no query runs, at the step's rules. The root stays usable, and the next step goes through.
+        /// </summary>
+        /// <param name="seeks">Whether the step's queries run.</param>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AFailureAPushLeftIsReportedByASchedulersStepWithTheLibrarysDetail(bool seeks)
+        {
+            var t = new NodeTheory();
+            var acc = Picky(t);
+            t.Rules.DefineRule("echo", Echo(t));
+            t.Root.Assume(acc.Of(1L).Is(10L), t.Num.Of(1L));
+            var scheduler = seeks
+                ? t.Graph.AddScheduler(new BackOffScheduler())
+                : t.Graph.AddScheduler(new DelegateScheduler((_, _) => false));
+
+            // A step that chooses nothing and asks for no new matches leaves the next step no query to run.
+            if (seeks == false)
+                t.Root.Run(Schedule.RunWith(scheduler, t.Rules));
+
+            StagedRow.Stage(t.Root, acc, 1L, 20L);
+            t.Graph.Push();
+
+            AssertPickyFailed(Assert.Throws<RuleEvaluationException>(() => t.Root.Run(Schedule.RunWith(scheduler, t.Rules))));
+
+            Assert.False(t.Root.IsFaulted);
+            t.Root.Run(Schedule.RunWith(scheduler, t.Rules));
+            Assert.Equal(10L, t.Root.Get(acc.Of(1L)));
         }
 
         /// <summary>
@@ -988,6 +1248,26 @@ namespace Eggnog.Tests.Graph
         /// <param name="t">The theory.</param>
         /// <returns>The depth of the innermost open level; 0 for none.</returns>
         static int Depth(NodeTheory t) => t.Root.CurrentLevel?.Depth ?? 0;
+
+        /// <summary>
+        /// Defines <c>acc</c>, a function of numbers whose merge function <c>picky</c> throws.
+        /// </summary>
+        /// <param name="t">The theory.</param>
+        /// <returns>The function.</returns>
+        static Function<long, long> Picky(NodeTheory t) =>
+            t.Graph.DefineFunction<long, long>("acc", FunctionMerge.Of<long>("picky", (old, @new) => throw new InvalidOperationException("no")));
+
+        /// <summary>
+        /// Asserts that a call reported the failure of <c>acc</c>'s merge function with the library's detail: its
+        /// message, no rule, and the exception the merge function threw as the inner exception.
+        /// </summary>
+        /// <param name="e">The call's exception.</param>
+        static void AssertPickyFailed(RuleEvaluationException e)
+        {
+            Assert.Equal("the merge 'picky' of function 'acc' threw InvalidOperationException: no", e.Message);
+            Assert.Null(e.RuleName);
+            Assert.Equal("no", Assert.IsType<InvalidOperationException>(e.InnerException).Message);
+        }
 
         /// <summary>
         /// The refusal of a table defined inside a popped level.

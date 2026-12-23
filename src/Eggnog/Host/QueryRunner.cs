@@ -124,7 +124,7 @@ namespace Eggnog
         {
             var runtime = target.Runtime;
             var matches = new TupleBuffer(query.Width);
-            runtime.TakeFailure();
+            target.DropStaleFailure();
             runtime.QueryMatches = matches;
             runtime.StopAtFirstQueryMatch = stopAtFirst;
             try

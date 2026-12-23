@@ -82,8 +82,9 @@ namespace Eggnog
         /// <exception cref="RuleEvaluationException">A primitive had no result or threw, or a merge failed, as egglog's
         /// failed command: while planning a fact, which keeps what it staged before, the facts before it standing; or
         /// while merging, and what the facts staged stands. The scope is not faulted. Or the call reported a merge
-        /// failure that an earlier write or run left unreported (<see cref="IsFaulted"/>): the scope is then
-        /// faulted.</exception>
+        /// failure that an earlier write or run left unreported (<see cref="IsFaulted"/>): the scope is then faulted.
+        /// Or, at the root, the call reported a merge failure that a push left recorded (<see cref="EGraph.Push"/>), as
+        /// one of its own: the root is not faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and the
         /// scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the epochs
         /// ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the scope's reads
@@ -399,7 +400,9 @@ namespace Eggnog
         /// staged stands, as egglog's failed command keeps it, and the scope is not faulted. A flush before a later call
         /// fails that call, which writes nothing, and the batch goes on, as egglog's later commands do. Or the call, or
         /// a call of the batch, reported a merge failure that an earlier write or run, or a flush of the batch, left
-        /// unreported (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
+        /// unreported (<see cref="IsFaulted"/>): the scope is then faulted. Or, at the root, the batch's first flush
+        /// reported a merge failure that a push left recorded (<see cref="EGraph.Push"/>), as one of its own: the root
+        /// is not faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), in a
         /// call of the batch or as it commits, and the scope is not faulted. When the ids ran out in a call, its fact
         /// writes nothing; when they or the epochs ran out before a flush's merge, the flush writes nothing, and the batch
@@ -448,7 +451,7 @@ namespace Eggnog
                 // scope, and takes a failure, so that the commit's flush makes only the batch's changes.
                 if (batch.IsEmpty == false)
                 {
-                    Runtime.TakeFailure();
+                    Engine.DropStaleFailure();
                     try
                     {
                         CatchUp();
@@ -490,7 +493,7 @@ namespace Eggnog
         {
             if (batch.IsEmpty == false)
             {
-                Runtime.TakeFailure();
+                Engine.DropStaleFailure();
                 try
                 {
                     batch.Commit();

@@ -18,9 +18,13 @@ namespace Eggnog
         /// <para>
         /// The push first brings the root up to date, as a write's flush does: writes left staged at the root are
         /// merged and the root is rebuilt, so a level never holds a write that is not merged; with nothing pending this
-        /// takes no epoch. A merge that fails there fails the push with <see cref="RuleEvaluationException"/>, as it
-        /// fails a write: no level opens, what the merges wrote stands, and the root stays usable. A merge failure
-        /// recorded earlier and not yet reported is reported so too.
+        /// takes no epoch. A merge that fails there does not fail the push, as egglog's push takes no panic
+        /// (src/lib.rs:704-709): what the merges wrote stands, the level opens, and the failure stays recorded, as a
+        /// merge failure recorded earlier and not yet reported does. The root's next write, run or query that merges or
+        /// runs rules reports it, inside the level or after its pop, as egglog's next run reports the panic
+        /// (egglog-bridge/src/lib.rs:597-599): with <see cref="RuleEvaluationException"/>, as a merge failure of its
+        /// own, and the root stays usable. A freeze of the root, once its levels are popped, reports it too, and faults
+        /// the root.
         /// </para>
         /// <para>
         /// Each level then costs a copy of the graph, in time and memory in proportion to the root's rows and the
@@ -46,14 +50,16 @@ namespace Eggnog
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
         /// <exception cref="InvalidOperationException">The root is frozen, faulted or in use on another thread; or the
         /// call comes from a run observer ("Not allowed inside a run observer"), from inside another call of the root's
-        /// thread domain (a query callback, a write), from a user delegate the engine invokes (a primitive, lattice,
-        /// merge function, rule callback, filter, cost function or scheduler), or from a user delegate that a
-        /// definition runs, such as a constant's <c>Equals</c> or <c>GetHashCode</c>; or a merge function staged a
-        /// write at the root while the push brought it up to date; or a failed push could not close the levels it
-        /// opened, which faults the root. With a count of 0, only a call from one of the user delegates the engine
-        /// invokes throws.</exception>
-        /// <exception cref="RuleEvaluationException">A merge failed while the push brought the root up to date: no
-        /// level opens, what the merges wrote stands, and the root stays usable.</exception>
+        /// thread domain (a query callback, a write, the define callback of a rule local to the root:
+        /// <see cref="Scope.DefineRule"/>, <see cref="Scope.DefineBiRewrite{TSort}"/>), from a user delegate the engine
+        /// invokes (a primitive, lattice, merge function, rule callback, filter, cost function or scheduler), or from a
+        /// user delegate that a definition runs under the graph's or the value store's lock, such as a constant's
+        /// <c>Equals</c> or <c>GetHashCode</c> as the constant is interned, though not from the define callback of a
+        /// ruleset's rule or of a query (<see cref="Ruleset.DefineRule"/>,
+        /// <see cref="Ruleset.DefineBiRewrite{TSort}"/>, <see cref="DefineQuery"/>), which runs before the definition
+        /// takes the lock; or a merge function staged a write at the root while the push brought it up to date; or a
+        /// failed push could not close the levels it opened, which faults the root. With a count of 0, only a call from
+        /// one of the user delegates the engine invokes throws.</exception>
         /// <exception cref="OverflowException">The graph ran out of ids or epochs while the push brought the root up to
         /// date (<see cref="Usage"/>): no level opens, and the root is not faulted.</exception>
         public void Push(int count = 1) => Root.PushLevels(count);
@@ -111,8 +117,8 @@ namespace Eggnog
         /// egglog's pop closes them; or the root is faulted or in use on another thread; or the call comes from a run
         /// observer, from inside another call of the root's thread domain, from a user delegate the engine invokes (a
         /// primitive, lattice, merge function, rule callback, filter, cost function or scheduler), or from a user
-        /// delegate that a definition runs. With a count of 0, only a call from one of the user delegates the engine
-        /// invokes throws.</exception>
+        /// delegate that a definition runs under the graph's or the value store's lock, as for <see cref="Push"/>. With
+        /// a count of 0, only a call from one of the user delegates the engine invokes throws.</exception>
         public void Pop(int count = 1) => Root.PopLevels(count);
 
     }

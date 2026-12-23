@@ -462,8 +462,10 @@ namespace Eggnog.Relations.Tests
                 "The lock of the failure, and the scope the runtime belongs to, set when the scope is made; the root's runtime " +
                 "is its context's local value, which stays."),
             (typeof(Eggnog.ScopeRuntime), RestoreClass.OutsideTheCopy, ["failure"],
-                "A failure recorded and not taken stays, as the engine's does (Database.failure); a push takes it first, in " +
-                "its catch-up."),
+                "A failure recorded and not taken stays, as the engine's does (Database.failure), and a push takes neither: " +
+                "the call that takes the engine's, inside the level or after its pop, reports it with this record."),
+            (typeof(Eggnog.ScopeRuntime), RestoreClass.OutsideTheCopy, ["NoDetail"],
+                "Static: the record that a failure the engine holds has no detail here."),
             (typeof(Eggnog.ScopeRuntime), RestoreClass.OutsideTheCopy,
                 ["QueryMatches", "StopAtFirstQueryMatch", "SchedulerMatches"],
                 "Set for one engine call and cleared after it, so empty at a push and a pop."),

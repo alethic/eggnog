@@ -9,7 +9,8 @@ namespace Eggnog.Relations
     /// keeps a clone of its e-graph (src/lib.rs:704-709): the storage's snapshot (<see cref="StoreSnapshot"/>), and
     /// what the bridge's clone copies besides its database (egglog-bridge/src/lib.rs:113-136): the functions, the rules
     /// with the ones that had no plan, the panic cache, the report level and the root's rule progress; and the action
-    /// map, which egglog's clone shares rather than copies. Opaque: only its e-graph reads it.
+    /// map, which egglog's clone shares rather than copies. Only its e-graph reads it, but for the id counter the copy
+    /// holds (<see cref="IdCounter"/>), which the library's push reads for the origin of the level it opens.
     /// </summary>
     /// <remarks>
     /// A save opens a level with the snapshot, and the restore of that level consumes it: the e-graph takes its arrays,

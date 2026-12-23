@@ -278,9 +278,10 @@ namespace Eggnog
         internal void CatchUp()
         {
             // The root is behind its own writes only after a rebuild that ran out of epochs before it finished: every
-            // other flush there rebuilds to the end and takes what its merges recorded. Its catch-up is then that
-            // rebuild, which throws OverflowException, since only a pop of the root gives epochs back, and the root a
-            // pop restores was saved with nothing left to rebuild: it records nothing and is not checked.
+            // other flush there rebuilds to the end, and takes what its merges recorded or, in a push's catch-up,
+            // leaves it for the root's next call that takes a failure. Its catch-up is then that rebuild, which throws
+            // OverflowException, since only a pop of the root gives epochs back, and the root a pop restores was saved
+            // with nothing left to rebuild: it records nothing and is not checked.
             Engine.EnsureClean();
 
             // The rebuild records a lattice merge that throws and goes on: the layer kept the old value, so the failure
