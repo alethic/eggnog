@@ -996,86 +996,13 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
-        /// A function sort registration that a pop of the root overtakes, before it registers the type, looks its
-        /// inputs, its output and its environment up again (<see cref="ValueStore.RegistrationHook"/> pops there): the
-        /// first function sort, overtaken once it has looked up its environment, which its first lookup registered
-        /// inside the level, registers after the pop over the environment registered again, and its values apply; and
-        /// a function sort over a type registered inside the level is refused after the pop, as its input is, whether
-        /// the pop overtakes it once it has looked up its environment or before, once it has looked up only its inputs
-        /// and output.
-        /// </summary>
-        [Fact]
-        public void AFunctionSortRegistrationThatAPopOvertakesLooksUpItsTypesAgain()
-        {
-            var graph = new EGraph();
-            var root = graph.Root;
-            var containers = graph.Engine.ContainerValues;
-            var calls = 0;
-            graph.Push();
-            graph.Values.RegistrationHook = stage =>
-            {
-                if (stage == 1 && calls++ == 0)
-                    graph.Pop();
-            };
-
-            var type = graph.Values.RegisterFn<long, long>();
-            graph.Values.RegistrationHook = null;
-
-            Assert.Equal(2, calls);
-            Assert.Null(root.CurrentLevel);
-            Assert.Null(type.Level);
-            var env = containers.GetEnvironment<Relations.FunctionContainer>();
-            Assert.Same(env, ((IContainerColumnType)type).Environment);
-            Assert.True(env.HoldsIds);
-
-            var held = graph.DefineFunction<UnstableFn<long, long>>("held");
-            root.Assume(held.Of().Is(UnstableFn.Of<long, long>(Int64Primitives.Add, 2L)));
-            Assert.True(root.Check(Primitives.UnstableApp<long, long>().Of(held.Of(), 3L).Is(5L)));
-            containers.CheckInvariants();
-
-            calls = 0;
-            graph.Push();
-            graph.Values.Register<Point>("Point");
-            graph.Values.RegistrationHook = stage =>
-            {
-                if (stage == 1 && calls++ == 0)
-                    graph.Pop();
-            };
-
-            var refused = Assert.Throws<ArgumentException>(() => graph.Values.RegisterFn<Point, long>());
-            graph.Values.RegistrationHook = null;
-
-            Assert.Equal("Type Point is not registered; call ValueStore.Register.", refused.Message);
-            Assert.Equal(1, calls);
-            Assert.Null(root.CurrentLevel);
-            Assert.False(graph.Values.TryGetType<UnstableFn<Point, long>>(out _));
-            containers.CheckInvariants();
-
-            calls = 0;
-            graph.Push();
-            graph.Values.Register<Point>("Point");
-            graph.Values.RegistrationHook = stage =>
-            {
-                if (stage == 0 && calls++ == 0)
-                    graph.Pop();
-            };
-
-            refused = Assert.Throws<ArgumentException>(() => graph.Values.RegisterFn<Point, long>());
-            graph.Values.RegistrationHook = null;
-
-            Assert.Equal("Type Point is not registered; call ValueStore.Register.", refused.Message);
-            Assert.Equal(1, calls);
-            Assert.Null(root.CurrentLevel);
-            Assert.False(graph.Values.TryGetType<UnstableFn<Point, long>>(out _));
-            containers.CheckInvariants();
-        }
-
-        /// <summary>
         /// A function sort registration of each arity, from no inputs to four, that another thread starts while a pop
-        /// of the root restores the graph, after the engine's restore and before the store's types are put back
-        /// (<see cref="ValueStore.RestoreTypesHook"/> starts it there), waits for the pop to end before it reads the
-        /// count of restores, so it sees the store as the pop left it: a function sort whose first input, or with no
-        /// inputs whose output, is a type registered inside the level is refused, as that type is.
+        /// of the root holds the graph, before anything of the level is put back (<see cref="Scope.PopHook"/> starts it
+        /// there), waits for the pop and only then looks up its container environment, so it registers over the
+        /// environment the pop leaves: the function sorts' environment, first registered inside the level, goes at the
+        /// pop, so the registration is the first function sort, which may meet the pop still holding the root. It then
+        /// throws as in use on another thread and registers nothing, and otherwise registers over the environment
+        /// registered again, which holds classes.
         /// </summary>
         [Theory]
         [InlineData(0)]
@@ -1083,42 +1010,163 @@ namespace Eggnog.Tests.Values
         [InlineData(2)]
         [InlineData(3)]
         [InlineData(4)]
-        public void AFunctionSortRegistrationThatStartsDuringAPopSeesTheTypesThePopLeaves(int inputs)
+        public void AFunctionSortRegistrationDuringAPopRegistersOverTheEnvironmentItLeaves(int inputs)
         {
             var graph = new EGraph();
-            graph.Values.RegisterFn<long, long>();
-            Action register;
-            Func<bool> registered;
+            var containers = graph.Engine.ContainerValues;
+            Func<ColumnType> register;
+            Type clrType;
             switch (inputs)
             {
                 case 0:
-                    register = () => graph.Values.RegisterFn<Point>();
-                    registered = () => graph.Values.TryGetType<UnstableFn<Point>>(out _);
+                    register = () => graph.Values.RegisterFn<string>();
+                    clrType = typeof(UnstableFn<string>);
                     break;
                 case 1:
-                    register = () => graph.Values.RegisterFn<Point, long>();
-                    registered = () => graph.Values.TryGetType<UnstableFn<Point, long>>(out _);
+                    register = () => graph.Values.RegisterFn<string, long>();
+                    clrType = typeof(UnstableFn<string, long>);
                     break;
                 case 2:
-                    register = () => graph.Values.RegisterFn<Point, long, long>();
-                    registered = () => graph.Values.TryGetType<UnstableFn<Point, long, long>>(out _);
+                    register = () => graph.Values.RegisterFn<string, long, long>();
+                    clrType = typeof(UnstableFn<string, long, long>);
                     break;
                 case 3:
-                    register = () => graph.Values.RegisterFn<Point, long, long, long>();
-                    registered = () => graph.Values.TryGetType<UnstableFn<Point, long, long, long>>(out _);
+                    register = () => graph.Values.RegisterFn<string, long, long, long>();
+                    clrType = typeof(UnstableFn<string, long, long, long>);
                     break;
                 default:
-                    register = () => graph.Values.RegisterFn<Point, long, long, long, long>();
-                    registered = () => graph.Values.TryGetType<UnstableFn<Point, long, long, long, long>>(out _);
+                    register = () => graph.Values.RegisterFn<string, long, long, long, long>();
+                    clrType = typeof(UnstableFn<string, long, long, long, long>);
                     break;
             }
 
+            ColumnType? registered = null;
+            Exception? failed = null;
+            var registrar = new Thread(() =>
+            {
+                try
+                {
+                    registered = register();
+                }
+                catch (Exception exception)
+                {
+                    failed = exception;
+                }
+            })
+            { IsBackground = true };
+            var waited = false;
+            Assert.False(containers.TryGetEnvironment<Relations.FunctionContainer>(out _));
+            graph.Push();
+            graph.Values.RegisterFn<long, long>();
+            Assert.True(containers.GetEnvironment<Relations.FunctionContainer>().HoldsIds);
+            graph.Root.PopHook = _ =>
+            {
+                graph.Root.PopHook = null;
+                registrar.Start();
+                waited = SpinWait.SpinUntil(() => Waits(registrar), Patience);
+            };
+
+            graph.Pop();
+
+            Assert.True(registrar.Join(Patience));
+            Assert.True(waited);
+            Assert.Null(graph.Root.CurrentLevel);
+            if (registered is null)
+            {
+                var refusal = Assert.IsType<InvalidOperationException>(failed);
+                Assert.Contains("in use on another thread", refusal.Message, StringComparison.Ordinal);
+                Assert.False(graph.Values.TryGetType(clrType, out _));
+                Assert.False(containers.TryGetEnvironment<Relations.FunctionContainer>(out _));
+            }
+            else
+            {
+                Assert.Null(failed);
+                Assert.Null(registered.Level);
+                Assert.True(graph.Values.Holds(registered));
+                var env = ((IContainerColumnType)registered).Environment;
+                Assert.Same(containers.GetEnvironment<Relations.FunctionContainer>(), env);
+                Assert.True(env.HoldsIds);
+            }
+
+            containers.CheckInvariants();
+        }
+
+        /// <summary>
+        /// A function sort registration of each arity, from no inputs to four, that another thread starts while a pop
+        /// of the root holds the graph, before anything of the level is put back (<see cref="Scope.PopHook"/> starts it
+        /// there), waits for the pop and only then looks up its types, so it registers over the types the pop leaves:
+        /// a function sort over types registered before the push registers after the pop, outside every level, and
+        /// one whose first input, or with no inputs whose output, is a type registered inside the level is refused, as
+        /// that type is.
+        /// </summary>
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        public void AFunctionSortRegistrationDuringAPopWaitsForItAndRegistersOverTheTypesItLeaves(int inputs)
+        {
+            var graph = new EGraph();
+            graph.Values.RegisterFn<long, long>();
+            Func<ColumnType> register;
+            Action refuse;
+            Func<bool> registeredInside;
+            string name;
+            switch (inputs)
+            {
+                case 0:
+                    register = () => graph.Values.RegisterFn<string>();
+                    refuse = () => graph.Values.RegisterFn<Point>();
+                    registeredInside = () => graph.Values.TryGetType<UnstableFn<Point>>(out _);
+                    name = "UnstableFn<(), String>";
+                    break;
+                case 1:
+                    register = () => graph.Values.RegisterFn<string, long>();
+                    refuse = () => graph.Values.RegisterFn<Point, long>();
+                    registeredInside = () => graph.Values.TryGetType<UnstableFn<Point, long>>(out _);
+                    name = "UnstableFn<(String), i64>";
+                    break;
+                case 2:
+                    register = () => graph.Values.RegisterFn<string, long, long>();
+                    refuse = () => graph.Values.RegisterFn<Point, long, long>();
+                    registeredInside = () => graph.Values.TryGetType<UnstableFn<Point, long, long>>(out _);
+                    name = "UnstableFn<(String, i64), i64>";
+                    break;
+                case 3:
+                    register = () => graph.Values.RegisterFn<string, long, long, long>();
+                    refuse = () => graph.Values.RegisterFn<Point, long, long, long>();
+                    registeredInside = () => graph.Values.TryGetType<UnstableFn<Point, long, long, long>>(out _);
+                    name = "UnstableFn<(String, i64, i64), i64>";
+                    break;
+                default:
+                    register = () => graph.Values.RegisterFn<string, long, long, long, long>();
+                    refuse = () => graph.Values.RegisterFn<Point, long, long, long, long>();
+                    registeredInside = () => graph.Values.TryGetType<UnstableFn<Point, long, long, long, long>>(out _);
+                    name = "UnstableFn<(String, i64, i64, i64), i64>";
+                    break;
+            }
+
+            ColumnType? registered = null;
+            Exception? failed = null;
             Exception? caught = null;
             var registrar = new Thread(() =>
             {
                 try
                 {
-                    register();
+                    registered = register();
+                }
+                catch (Exception exception)
+                {
+                    failed = exception;
+                }
+            })
+            { IsBackground = true };
+            var refused = new Thread(() =>
+            {
+                try
+                {
+                    refuse();
                 }
                 catch (Exception exception)
                 {
@@ -1129,21 +1177,30 @@ namespace Eggnog.Tests.Values
             var waited = false;
             graph.Push();
             graph.Values.Register<Point>("Point");
-            graph.Values.RestoreTypesHook = () =>
+            graph.Root.PopHook = _ =>
             {
-                graph.Values.RestoreTypesHook = null;
+                graph.Root.PopHook = null;
                 registrar.Start();
-                waited = SpinWait.SpinUntil(() => Waits(registrar), Patience);
+                refused.Start();
+                waited = SpinWait.SpinUntil(() => Waits(registrar) && Waits(refused), Patience);
             };
 
             graph.Pop();
 
             Assert.True(registrar.Join(Patience));
+            Assert.True(refused.Join(Patience));
             Assert.True(waited);
             Assert.Null(graph.Root.CurrentLevel);
-            var refused = Assert.IsType<ArgumentException>(caught);
-            Assert.Equal("Type Point is not registered; call ValueStore.Register.", refused.Message);
-            Assert.False(registered());
+            Assert.Null(failed);
+            Assert.NotNull(registered);
+            Assert.Equal(name, registered.Name);
+            Assert.Null(registered.Level);
+            Assert.True(graph.Values.Holds(registered));
+            Assert.True(graph.Values.Holds(((IFnColumnType)registered).Output));
+            Assert.Same(graph.Engine.ContainerValues.GetEnvironment<Relations.FunctionContainer>(), ((IContainerColumnType)registered).Environment);
+            var refusal = Assert.IsType<ArgumentException>(caught);
+            Assert.Equal("Type Point is not registered; call ValueStore.Register.", refusal.Message);
+            Assert.False(registeredInside());
             graph.Engine.ContainerValues.CheckInvariants();
         }
 

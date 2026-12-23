@@ -446,8 +446,8 @@ namespace Eggnog.Relations.Tests
             (typeof(Eggnog.Scope), RestoreClass.OutsideTheCopy, ["Graph", "IsRoot", "Path", "Engine", "ContainerView", "Runtime"],
                 "Fixed at construction: the root context's adapter, the root's view of the containers, whose environments the " +
                 "engine's restore moves in place, and the root context's runtime, a context-local value, which stays."),
-            (typeof(Eggnog.Scope), RestoreClass.OutsideTheCopy, ["PushHook"],
-                "A test hook, which the restore leaves as it is."),
+            (typeof(Eggnog.Scope), RestoreClass.OutsideTheCopy, ["PushHook", "PopHook"],
+                "Test hooks, which the restore leaves as they are."),
             (typeof(Eggnog.Scope), RestoreClass.OutsideTheCopy,
                 ["Parent", "schedulerSnapshot", "childrenLock", "children", "transientChildren", "released"],
                 "Child-only, or empty at a writable root: the root has no parent and takes no parent's states, only a frozen " +
@@ -503,8 +503,8 @@ namespace Eggnog.Relations.Tests
             (typeof(Eggnog.ValueStore), RestoreClass.Copied, ["containers"],
                 "The container environments, published copy-on-write: the frame keeps the push's reference, which the pop " +
                 "writes back with a volatile write."),
-            (typeof(Eggnog.ValueStore), RestoreClass.OutsideTheCopy, ["RegistrationHook", "RestoreTypesHook", "ResolveHook"],
-                "Test hooks, which the restore leaves as they are."),
+            (typeof(Eggnog.ValueStore), RestoreClass.OutsideTheCopy, ["ResolveHook"],
+                "A test hook, which the restore leaves as it is."),
             (typeof(Eggnog.ExtractionCatalog), RestoreClass.OutsideTheCopy, ["graph", "sync"],
                 "Fixed at construction; the pop takes the lock to drop the constructors."),
             (typeof(Eggnog.ExtractionCatalog), RestoreClass.MovedInPlace, ["constructors", "byFunction"],

@@ -30,6 +30,14 @@ namespace Eggnog
         internal Action<int>? PushHook { get; set; }
 
         /// <summary>
+        /// Gets or sets a test hook that a pop calls with the depth of each level it closes, and a failed push's
+        /// rollback with the depth of each level the push linked, as each closes it (<see cref="CloseLevel"/>): before
+        /// anything of the level is put back, holding the root's guard, the graph's definition lock and the value
+        /// store's lock. <c>null</c>, the default, calls nothing.
+        /// </summary>
+        internal Action<int>? PopHook { get; set; }
+
+        /// <summary>
         /// Sets the frame of the innermost push level the root holds open, or <c>null</c> for none: only the link that
         /// <see cref="CurrentLevel"/> reads. Nothing of the graph is saved or restored and no token is marked popped,
         /// so a test opens and closes a level by hand with it.
@@ -295,6 +303,7 @@ namespace Eggnog
         /// rollback faults it itself.</param>
         void CloseLevel(RootFrame frame, bool faultOnFailure)
         {
+            PopHook?.Invoke(frame.Level.Depth);
             var schedulers = Graph.CollectPoppedSchedulers(frame);
             var queries = Graph.CollectPoppedQueries(frame);
             Graph.Engine.RestoreRoot(frame.Snapshot);

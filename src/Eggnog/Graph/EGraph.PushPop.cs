@@ -103,11 +103,13 @@ namespace Eggnog
         /// for the copies waits for the restore, a rule local to the root throws for as long as the pop runs, and a
         /// table definition, the first container type of a kind or the first of a kind that holds classes that comes
         /// during the restore waits for it, then throws if the pop still holds the root, and otherwise lands in the
-        /// restored graph. A pop gives back the container environments registered inside its level, and an environment
-        /// that came to hold classes there holds none after it, so the next container type of such a kind is again the
-        /// first of its kind, and the next of such a kind that holds classes again the first of its kind that holds
-        /// classes. If putting the graph back fails midway, which only running out of memory can cause, the root is
-        /// faulted.
+        /// restored graph. A container type or function sort registration that comes during the restore returns its
+        /// type at once if it finds it registered, and otherwise looks up its types once the restore is done, so it
+        /// registers over the types the pop leaves: one over a type registered inside the level is refused, as that
+        /// type is. A pop gives back the container environments registered inside its level, and an environment that
+        /// came to hold classes there holds none after it, so the next container type of such a kind is again the first
+        /// of its kind, and the next of such a kind that holds classes again the first of its kind that holds classes.
+        /// If putting the graph back fails midway, which only running out of memory can cause, the root is faulted.
         /// </para>
         /// </remarks>
         /// <param name="count">The number of levels to close; at least 0.</param>

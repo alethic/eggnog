@@ -145,17 +145,18 @@ namespace Eggnog
         internal Relations.EGraph Engine { get; }
 
         /// <summary>
-        /// Gets the lock of definitions: table, sort, ruleset, query and rule definitions and container type registrations
-        /// take it; so do the schedulers' additions and removals, the building of a rule's scheduled form at its first
-        /// step and its freeing when the scope of a local rule is released; so does a scope's freeze around the engine
-        /// freeze, which lists the schedulers' rules it plans under it; and so do the root's push and pop, with the
-        /// value store's lock inside it (<see cref="ValueStore.DefinitionSync"/>), from a push's first capture to its
-        /// last save and around a pop's restores, so no definition or registration lands in the middle of a copy or a
-        /// restore. A push takes it only once it has brought the root up to date, so the merge functions its catch-up
-        /// runs hold no lock of the graph's. A disposed query's inline free takes it only when it is free at once, and
-        /// otherwise leaves the free to the graph's next drain (<see cref="CompiledQuery"/>), so a disposal never waits
-        /// for it. Nothing blocks while holding it except engine definitions, a freeze's engine work, and a push's
-        /// copies and a pop's restores; guards never block.
+        /// Gets the lock of definitions: table, sort, ruleset, query and rule definitions take it, and so does a
+        /// container or function sort registration that registers its type, from before it looks up its types until the
+        /// type is registered; so do the schedulers' additions and removals, the building of a rule's scheduled form at
+        /// its first step and its freeing when the scope of a local rule is released; so does a scope's freeze around
+        /// the engine freeze, which lists the schedulers' rules it plans under it; and so do the root's push and pop,
+        /// with the value store's lock inside it (<see cref="ValueStore.DefinitionSync"/>), from a push's first capture
+        /// to its last save and around a pop's restores, so no definition or registration lands in the middle of a copy
+        /// or a restore. A push takes it only once it has brought the root up to date, so the merge functions its
+        /// catch-up runs hold no lock of the graph's. A disposed query's inline free takes it only when it is free at
+        /// once, and otherwise leaves the free to the graph's next drain (<see cref="CompiledQuery"/>), so a disposal
+        /// never waits for it. Nothing blocks while holding it except engine definitions, a freeze's engine work, and a
+        /// push's copies and a pop's restores; guards never block.
         /// </summary>
         internal object DefinitionLock { get; } = new();
 
