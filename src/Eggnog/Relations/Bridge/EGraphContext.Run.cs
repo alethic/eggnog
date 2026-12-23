@@ -123,7 +123,7 @@ namespace Eggnog.Relations
         /// displaced before the last rebuild leaves its row stale until the next rebuild, as anywhere at the root
         /// (<see cref="Context.CheckInvariants"/>). A failure recorded before or during the catch-up stays recorded for
         /// the next run, unlike the context API's other flushes of host writes, which throw it: egglog's push takes no
-        /// panic (src/lib.rs:704-709), and its next <c>run_rules</c> does (egglog-bridge/src/lib.rs:596-598).
+        /// panic (src/lib.rs:704-709), and its next <c>run_rules</c> does (egglog-bridge/src/lib.rs:597-599).
         /// </summary>
         /// <remarks>
         /// <para>
