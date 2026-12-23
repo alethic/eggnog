@@ -189,10 +189,12 @@ namespace Eggnog
                     throw new InvalidOperationException($"Scope '{Path}' holds {frame.Level.Depth} push level(s) (EGraph.Push); pop them before freezing it.");
 
                 // A child is brought up to date first, its staged writes flushed and its layer rebuilt; a failure the
-                // catch-up leaves recorded faults it. The root is left to the engine's freeze, which rebuilds it.
+                // catch-up leaves recorded faults it. Only a stale record of a failure is dropped first, so a failure
+                // that an earlier call left held keeps its detail. The root is left to the engine's freeze, which
+                // rebuilds it.
                 if (IsRoot == false)
                 {
-                    Runtime.TakeFailure();
+                    Engine.DropStaleFailure();
                     try
                     {
                         CatchUp();

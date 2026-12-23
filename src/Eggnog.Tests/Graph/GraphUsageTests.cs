@@ -344,8 +344,9 @@ namespace Eggnog.Tests.Graph
         /// A merge failure that a union's rebuild recorded before the epochs ran out between its passes is not reported
         /// by the union, which throws <see cref="OverflowException"/> and leaves the child unfaulted, but by the
         /// child's next call that brings it up to date. Here that call is <c>Freeze</c>: it throws
-        /// <see cref="RuleEvaluationException"/>, does not freeze, and faults the child, which then refuses every call
-        /// with the failure as the cause. The root is not faulted.
+        /// <see cref="RuleEvaluationException"/> with the library's detail of the failure, the lattice's message and
+        /// exception, does not freeze, and faults the child, which then refuses every call with the failure as the
+        /// cause. The root is not faulted.
         /// </summary>
         [Fact]
         public void AMergeFailureTheEpochsLeftUnreportedFaultsTheChildAtItsFreeze()
@@ -354,8 +355,7 @@ namespace Eggnog.Tests.Graph
             var scope = ChildWithAMergeFailureLeftUnreported(t);
 
             var failure = Assert.Throws<RuleEvaluationException>(scope.Freeze);
-            Assert.Null(failure.RuleName);
-            Assert.Contains("picky", failure.Message);
+            AssertPickyFailed(failure);
             Assert.True(scope.IsFaulted);
             Assert.Same(failure, scope.Failure);
             Assert.False(scope.IsFrozen);
@@ -367,9 +367,9 @@ namespace Eggnog.Tests.Graph
         }
 
         /// <summary>
-        /// The same failure, with <c>Check</c> as the child's next call: the read reports it, throwing
-        /// <see cref="RuleEvaluationException"/>, and faults the child, which then refuses every call with the failure
-        /// as the cause.
+        /// The same failure, with <c>Check</c> as the child's next call: the read reports it with the same detail,
+        /// throwing <see cref="RuleEvaluationException"/>, and faults the child, which then refuses every call with the
+        /// failure as the cause.
         /// </summary>
         [Fact]
         public void AMergeFailureTheEpochsLeftUnreportedFaultsTheChildAtItsNextRead()
@@ -378,8 +378,7 @@ namespace Eggnog.Tests.Graph
             var scope = ChildWithAMergeFailureLeftUnreported(t);
 
             var failure = Assert.Throws<RuleEvaluationException>(() => scope.Check(t.Tag.Of(t.A.Of())));
-            Assert.Null(failure.RuleName);
-            Assert.Contains("picky", failure.Message);
+            AssertPickyFailed(failure);
             Assert.True(scope.IsFaulted);
             Assert.Same(failure, scope.Failure);
             var refused = Assert.Throws<InvalidOperationException>(() => scope.Check(t.Tag.Of(t.A.Of())));
@@ -480,6 +479,18 @@ namespace Eggnog.Tests.Graph
             Assert.False(scope.IsFaulted);
             Assert.Equal(1, t.Graph.Usage.FractionUsed);
             return scope;
+        }
+
+        /// <summary>
+        /// Asserts that a call reported the refusal of <c>f</c>'s lattice <c>picky</c> with the library's detail: its
+        /// message, no rule, and the exception the lattice threw as the inner exception, not the engine's message.
+        /// </summary>
+        /// <param name="e">The call's exception.</param>
+        static void AssertPickyFailed(RuleEvaluationException e)
+        {
+            Assert.Equal("the lattice 'picky' of function 'f' threw InvalidOperationException: merge refused", e.Message);
+            Assert.Null(e.RuleName);
+            Assert.Equal("merge refused", Assert.IsType<InvalidOperationException>(e.InnerException).Message);
         }
 
         /// <summary>
