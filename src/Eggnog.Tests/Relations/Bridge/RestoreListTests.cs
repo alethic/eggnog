@@ -647,9 +647,12 @@ namespace Eggnog.Relations.Tests
                 "The sort, fixed at registration, and the element types noted, whose sorts are its inner sorts: a pop has " +
                 "each function sort it keeps forget the types it drops, with their sorts (ValueStore.RestoreTypes, " +
                 "ForgetDroppedTypes, FunctionSort.RemoveInnerSorts), and a note takes only the types the store holds " +
-                "(NoteTypes), since a type of a dropped one's name may be registered again, and an extractor here refuses two " +
-                "sorts of one name. A departure from egglog, whose copies share partial_arcsorts (src/sort/fn.rs:79), which " +
-                "keep such a sort, and whose extractor tells sorts apart by name (src/extract.rs:248-264)."),
+                "(NoteTypes), so no sort of a type registered inside a popped level decides an extraction after the pop; a " +
+                "type registered before the push that a value made inside the level noted stays, as in egglog. egglog's " +
+                "copies share partial_arcsorts (src/sort/fn.rs:79), which keep the sorts a popped level added, and its " +
+                "extractor walks sorts by name in their order (src/extract.rs:246-286), so there the popped level goes on " +
+                "deciding later extractions, which a copy taken at the push would not let it: an egglog defect fixed here " +
+                "for the types registered inside the level (defect 30 of the engine map's list)."),
             (typeof(Eggnog.FnTargets), RestoreClass.OutsideTheCopy, ["graph", "sync"],
                 "Fixed at construction."),
             (typeof(Eggnog.FnTargets), RestoreClass.OutsideTheCopy, ["byTarget", "byId"],
@@ -658,7 +661,13 @@ namespace Eggnog.Relations.Tests
                 "is taken again while its types are, by reference, the ones the store holds (Resolve). One over a type a pop " +
                 "dropped is replaced in byTarget, under a new id, when it is resolved once the type is registered again, and " +
                 "until then its resolution fails, as the type is not registered; resolving a table defined inside a popped " +
-                "level is refused (PoppedHandles)."),
+                "level is refused (PoppedHandles). byTarget is keyed by the table's handle or the primitive, by reference, " +
+                "where egglog's resolved functions are equal when their table actions and the names of their partially " +
+                "applied arguments' sorts are, and a table action holds the table's id, layout and default " +
+                "(src/sort/fn.rs:486-511, 515-529, egglog-bridge/src/lib.rs:1251-1257), so there a function value over a " +
+                "table defined after a pop under the id, layout and default of one defined inside the level, and partially " +
+                "applied arguments of sorts with the same names, names that one, where here the table is a target of its own " +
+                "(defect 31 of the engine map's list)."),
 
             // The call sites, external functions the engine registers and the copy's registry shares, and their caches.
             (typeof(Eggnog.PrimitiveCall), RestoreClass.OutsideTheCopy,

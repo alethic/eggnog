@@ -29,12 +29,13 @@ of their parents and brings egglog's own push and pop to the root, which benchma
 - **Unions of a failed run or command.** egglog's run whose write fails, and its command that fails before its
   rebuild, leave their unions unrebuilt, unseen until a later command rebuilds; here the run and the host fact rebuild
   them (architecture 2.12, item 7).
-- **Push and pop.** egglog's `push` saves a copy of the e-graph and its `pop` goes back to that copy, after which the
-  e-graph takes commands again; here a child of a frozen scope takes the push's commands and disposing it goes back to
-  the frozen scope, but the frozen scope takes no more writes, and what is defined while the child lives, other than its
-  local rules, stays in the graph after it is disposed, where egglog's `pop` drops what its `push` defined. A child also
-  refuses writes to a function whose merge is not a lattice ([decisions](engine/decisions.md), row 2), which egglog's
-  pushed e-graph accepts (architecture 2.12, item 8).
+- **Push and pop.** egglog's `push` and `pop` are `EGraph.Push` and `EGraph.Pop`, at the writable root
+  (architecture 2.8; [decisions](engine/decisions.md), row 25). What remains restricts only the additions
+  (architecture 2.12, item 8): a root that holds a push level cannot be frozen, so a frozen scope never changes again;
+  a scope below the root does not push; and a faulted root refuses both, as only a failure with no egglog counterpart
+  faults one. Kept: the refusal of a class value whose identifier a pop gives out again, where egglog's raw value names
+  whichever class takes it, and the fixes of egglog's defects of its push and pop (defects 10 and 29 to 31 of the engine
+  map's list).
 - **egglog 3.0.0.** The engine follows `5e655cae` until the behaviour items of
   [`egglog-3.0.0-todo.md`](egglog-3.0.0-todo.md) are followed: join-key order, container term forms, escaped string
   literals, duplicate rule names, the thread count per graph.

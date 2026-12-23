@@ -944,8 +944,10 @@ namespace Eggnog.Tests.Values
         /// A function sort registered before a push forgets, at the level's pop, the vector type registered inside the
         /// level that its values partially applied there, with that type's sort among its inner sorts, and holds the
         /// vector type registered again once a value over it is made: extraction after the pop, of a class that
-        /// reaches the function sort and of one that does not, sees one sort of the name, as egglog's extractor, which
-        /// tells sorts apart by name (src/extract.rs:248-264), sees one.
+        /// reaches the function sort and of one that does not, sees one sort of the name, the one registered again. In
+        /// egglog the popped sort stays among the function sort's partial sorts, which its copies share, and its
+        /// extractor, which keeps the first sort of each name it meets (src/extract.rs:246-286), may meet it before
+        /// the one registered again (defect 30 of the engine map's list).
         /// </summary>
         [Fact]
         public void AFunctionSortForgetsTheTypesAPopDropsAndExtractsOverTheTypesRegisteredAgain()

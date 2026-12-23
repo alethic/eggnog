@@ -83,10 +83,14 @@ namespace Eggnog
         /// <inheritdoc />
         /// <remarks>The types of the partially applied arguments of the values made so far, as egglog's
         /// <c>inner_sorts</c> (src/sort/fn.rs:187-189), less those a pop of the root drops, which no value holds after
-        /// it (<see cref="ForgetDroppedTypes"/>). egglog's copies share a function sort's <c>partial_arcsorts</c>,
-        /// which keep such a sort, and its extractor tells sorts apart by name (src/extract.rs:248-264), so there a
-        /// sort of that name declared again after the pop stands for it, as the type registered again does here once
-        /// a value over it is made.</remarks>
+        /// it (<see cref="ForgetDroppedTypes"/>). egglog's copies of the e-graph share a function sort's
+        /// <c>partial_arcsorts</c> (src/sort/fn.rs:79), so its pop keeps the sorts a popped level added, which a copy
+        /// taken at the push would drop, and its extractor walks those sorts by name, in their order
+        /// (src/extract.rs:246-286): the popped level goes on deciding which of the terms of equal cost an extraction
+        /// picks, and its sort hides one of its name declared after the pop. The pop prunes here the types it drops, so
+        /// no sort of a type registered inside a popped level decides an extraction after it (defect 30 of the engine
+        /// map's list); a type registered before the push that a value made inside the level added stays, with its
+        /// sort, as in egglog.</remarks>
         public IReadOnlyList<ColumnType> ElementTypes => Volatile.Read(ref partialTypes);
 
         /// <inheritdoc />

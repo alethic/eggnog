@@ -64,10 +64,14 @@ namespace Eggnog.Relations
         /// <summary>
         /// Removes sorts from the inner sorts, keeping the others in their order: the sorts of the types a pop of the
         /// library's root drops, which no value of the sort holds once the engine's restore
-        /// (<see cref="EGraph.RestoreRoot"/>) has dropped the values made inside the level. egglog's copies share
-        /// <c>partial_arcsorts</c>, which keep such a sort, and its extractor tells sorts apart by name
-        /// (src/extract.rs:248-264); an extractor here tells them apart by reference and refuses two of one name, so
-        /// the inner sorts must not hold a removed sort beside the one of its name made after the pop.
+        /// (<see cref="EGraph.RestoreRoot"/>) has dropped the values made inside the level. egglog's copies of the
+        /// e-graph share <c>partial_arcsorts</c> (src/sort/fn.rs:79), so its pop keeps such a sort, which a copy taken
+        /// at the push would drop, and its extractor walks the inner sorts by name, in their order
+        /// (src/extract.rs:246-286): the popped level goes on deciding which of the terms of equal cost an extraction
+        /// picks, and its sort hides one of its name declared after the pop. With the removal, no sort of a type
+        /// registered inside a popped level decides an extraction after the pop (defect 30 of the engine map's list);
+        /// the sort of a type registered before the push stays, as in egglog, even when a value made inside the level
+        /// added it.
         /// </summary>
         /// <param name="sorts">The sorts.</param>
         public void RemoveInnerSorts(ReadOnlySpan<Sort> sorts)

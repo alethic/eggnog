@@ -16,7 +16,13 @@ namespace Eggnog
     /// resolved inside a level keeps its id after the level's pop, and no id is given out twice. A pop can drop a
     /// column type a target was resolved over, a type registered inside the level, so a target is taken again only
     /// while its types are the ones the store holds (<see cref="Resolve"/>), and a target that is a table defined
-    /// inside a popped level is refused.
+    /// inside a popped level is refused. A target is keyed by its table's handle or its primitive, by reference,
+    /// where egglog's resolved functions are equal when their table actions and the names of their partially applied
+    /// arguments' sorts are, and a table action holds the table's id, layout and default and nothing else of the table
+    /// (src/sort/fn.rs:486-511, 515-529, egglog-bridge/src/lib.rs:1251-1257): there a constructor or function defined
+    /// after a pop under the table id of one defined inside the level, with its layout and default and partially
+    /// applied arguments of sorts with the same names, resolves to the value interned for that one and is named for it
+    /// (src/sort/fn.rs:442-467), and here it is a target of its own (defect 31 of the engine map's list).
     /// </remarks>
     internal sealed class FnTargets
     {

@@ -55,10 +55,11 @@ namespace Eggnog
         Dictionary<string, ColumnType> byName = new(StringComparer.Ordinal);
 
         /// <summary>
-        /// Gets the store's lock, which every registration takes, and which a push and a pop of the root hold for the
-        /// whole call after the graph's definition lock (<see cref="EGraph.DefinitionLock"/>), in the order that
-        /// <see cref="EGraph.DefineSort{TSort}(string)"/> and a container or function sort registration that registers
-        /// its type take the two.
+        /// Gets the store's lock, which every registration takes, and which a push and a pop of the root hold inside
+        /// the graph's definition lock (<see cref="EGraph.DefinitionLock"/>), from a push's first capture until its
+        /// last level is linked or, when the push fails, until the levels it opened are closed again, and around a
+        /// pop's restores, in the order that <see cref="EGraph.DefineSort{TSort}(string)"/> and a container or function
+        /// sort registration that registers its type take the two.
         /// </summary>
         internal object DefinitionSync => sync;
 
