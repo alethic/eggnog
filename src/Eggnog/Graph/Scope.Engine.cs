@@ -23,10 +23,13 @@ namespace Eggnog
         /// end.</param>
         /// <returns>What the run did.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">A ruleset of the schedule belongs to another graph or was defined
-        /// inside a push level that has been popped, or an <c>Until</c> condition cannot be checked here: it names a
-        /// table or column type of another graph or defined inside a push level that has been popped, or a class this
-        /// scope cannot use. All are refused before any work, so nothing is written.</exception>
+        /// <exception cref="ArgumentException">A ruleset of the schedule belongs to another graph or was defined inside
+        /// a push level that has been popped; an <c>Until</c> condition cannot be checked here: it names a table or
+        /// column type of another graph or defined inside a push level that has been popped, or a class this scope
+        /// cannot use; or a <c>RunWith</c> step's scheduler was removed or was added inside a push level that has been
+        /// popped (<see cref="RuleScheduler.IsRemoved"/>), or a rule its ruleset reaches cannot be scheduled
+        /// (<see cref="Schedule.RunWith"/>) or shares its name with another. All are refused before any work, so
+        /// nothing is written.</exception>
         /// <exception cref="ArgumentOutOfRangeException">The iteration, time or row limit is negative.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen or faulted; a rule the schedule reaches
         /// writes a function whose merge is not a lattice and would run below the root (before any work); or the call

@@ -10,10 +10,11 @@ namespace Eggnog
     /// roots. Reads, queries and
     /// writes that change nothing never invalidate it; a write that changes the scope, or a run in it, may, and it then
     /// throws <see cref="InvalidOperationException"/>; so does a constructor defined after the
-    /// extractor once it has rows that extraction may use. A pop of the root (<see cref="EGraph.Pop"/>) makes every
-    /// extractor made before it stale, as does a push that fails once it has saved a level. Staleness ignores the
-    /// clock. Ties are broken as egglog's extractor breaks them, by the order in which its passes meet the rows, so a
-    /// serial graph extracts deterministically. Terms of any depth extract: nothing recurses once per level.
+    /// extractor once it has rows that extraction may use. A pop of the root (<see cref="EGraph.Pop"/>), even of a
+    /// level that changed nothing, makes every extractor made before it stale, as does a push that fails once it has
+    /// saved a level. Staleness ignores the clock. Ties are broken as egglog's extractor breaks them, by the order in
+    /// which its passes meet the rows, so a serial graph extracts deterministically. Terms of any depth extract:
+    /// nothing recurses once per level.
     /// </summary>
     /// <remarks>
     /// On a writable scope, a call takes the scope's thread domain: from another thread while the scope is in use it
@@ -66,8 +67,9 @@ namespace Eggnog
         /// <typeparam name="TSort">The sort.</typeparam>
         /// <param name="root">The class.</param>
         /// <returns>The term.</returns>
-        /// <exception cref="InvalidOperationException">No finite term exists, or the scope changed since the extractor
-        /// was created.</exception>
+        /// <exception cref="InvalidOperationException">No finite term exists; or the scope changed, or the root was
+        /// popped or a push of it failed after saving a level (<see cref="EGraph.Pop"/>, <see cref="EGraph.Push"/>),
+        /// since the extractor was created.</exception>
         /// <exception cref="ArgumentException">The class value is not usable in the scope.</exception>
         public ExtractedTerm Extract<TSort>(TSort root) where TSort : struct, ISort<TSort>
         {
@@ -84,7 +86,9 @@ namespace Eggnog
         /// <param name="root">The class.</param>
         /// <param name="term">The term, when the result is <c>true</c>.</param>
         /// <returns>Whether a finite term exists.</returns>
-        /// <exception cref="InvalidOperationException">The scope changed since the extractor was created.</exception>
+        /// <exception cref="InvalidOperationException">The scope changed, or the root was popped or a push of it failed
+        /// after saving a level (<see cref="EGraph.Pop"/>, <see cref="EGraph.Push"/>), since the extractor was
+        /// created.</exception>
         /// <exception cref="ArgumentException">The class value is not usable in the scope.</exception>
         public bool TryExtract<TSort>(TSort root, [NotNullWhen(true)] out ExtractedTerm? term) where TSort : struct, ISort<TSort>
         {
@@ -134,9 +138,10 @@ namespace Eggnog
         /// none when the class has no finite term or <paramref name="count"/> is 0.</returns>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The scope changed since the extractor was created, or an earlier
-        /// call of this extractor failed midway; or the scope is faulted; or it is writable and in use on another thread;
-        /// or the call comes from a primitive, lattice, filter or cost function.</exception>
+        /// <exception cref="InvalidOperationException">The scope changed, or the root was popped or a push of it failed
+        /// after saving a level (<see cref="EGraph.Pop"/>, <see cref="EGraph.Push"/>), since the extractor was created,
+        /// or an earlier call of this extractor failed midway; or the scope is faulted; or it is writable and in use on
+        /// another thread; or the call comes from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="ArgumentException">The class value is not usable in the scope.</exception>
         public IReadOnlyList<ExtractedTerm> ExtractVariants<TSort>(TSort root, int count) where TSort : struct, ISort<TSort>
         {
@@ -174,7 +179,9 @@ namespace Eggnog
         /// <param name="root">The class.</param>
         /// <param name="cost">The cost, when the result is <c>true</c>.</param>
         /// <returns>Whether a finite term exists.</returns>
-        /// <exception cref="InvalidOperationException">The scope changed since the extractor was created.</exception>
+        /// <exception cref="InvalidOperationException">The scope changed, or the root was popped or a push of it failed
+        /// after saving a level (<see cref="EGraph.Pop"/>, <see cref="EGraph.Push"/>), since the extractor was
+        /// created.</exception>
         /// <exception cref="ArgumentException">The class value is not usable in the scope.</exception>
         public bool TryGetCost<TSort>(TSort root, out ulong cost) where TSort : struct, ISort<TSort>
         {

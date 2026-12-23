@@ -293,10 +293,11 @@ namespace Eggnog
         /// each defined inside the level, are collected first, before the frame's catalogs replace the live ones and
         /// hide them. The engine then restores its copy of the root (<see cref="Relations.EGraph.RestoreRoot"/>), which
         /// takes the root as it is and drops the writes staged at it; the level is unlinked; the catalogs are put back
-        /// as the frame holds them; the level is marked popped, then the owners collected; and the root gets back the
-        /// origin the push replaced. A failure before the restore changes nothing. After it every step is a reference
-        /// write, a refill, a removal or a flag write, so only running out of memory fails one, which leaves the engine
-        /// at the push and the catalogs partly put back.
+        /// as the frame holds them; the level is marked popped, then the owners collected first are marked popped too;
+        /// and the root gets back the origin the push replaced. A failure before the restore changes nothing. After it
+        /// every step is a reference write, a refill, a removal, a flag write or a wait for a lock that a call on
+        /// another thread may hold, such as a query's, so only running out of memory, or an interrupt of the thread
+        /// while it waits, fails one, which leaves the engine at the push and the catalogs partly put back.
         /// </summary>
         /// <param name="frame">The frame of the innermost open level.</param>
         /// <param name="faultOnFailure">Whether a failure after the restore faults the root here; a failed push's

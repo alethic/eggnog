@@ -7,7 +7,7 @@ namespace Eggnog.Relations
 
     /// <summary>
     /// A function sort over <see cref="FunctionContainer"/>: egglog's <c>FunctionSort</c> as extraction sees it
-    /// (src/sort/fn.rs:72-240), whose elements are a value's partially applied arguments and whose term is
+    /// (src/sort/fn.rs:72-241), whose elements are a value's partially applied arguments and whose term is
     /// <c>(unstable-fn "name" args)</c>. Its inner sorts are those of the partially applied arguments of the values
     /// made so far, as egglog's <c>partial_arcsorts</c> collects them, and after a pop of the library's root those its
     /// push found (<see cref="RestoreInnerSorts"/>). Thread-safe.
@@ -75,15 +75,15 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Puts back the inner sorts a push's frame captured (<see cref="CaptureInnerSorts"/>), for the pop of the
-        /// library's root that closes its level, once the engine's restore (<see cref="EGraph.RestoreRoot"/>) has
-        /// dropped the values made inside the level: the sorts added since the push go, whether their types were
-        /// registered inside the level or before its push, and the others keep their order. egglog's copies of the
-        /// e-graph share <c>partial_arcsorts</c> (src/sort/fn.rs:79), so its pop keeps the sorts a popped level added,
-        /// which a copy taken at the push would not hold, and its extractor walks the inner sorts by name, in their
-        /// order (src/extract.rs:246-286): the popped level goes on deciding which of the terms of equal cost an
-        /// extraction picks, and the sort of a type registered inside it hides one of its name declared after the pop.
-        /// Put back, the inner sorts are those the push found, so over the same rows an extraction after the pop picks
-        /// as one with no push (defect 30 of the engine map's list).
+        /// library's root that closes its level, or a failed push's rollback, once the engine's restore
+        /// (<see cref="EGraph.RestoreRoot"/>) has dropped the values made inside the level: the sorts added since the
+        /// push go, whether their types were registered inside the level or before its push, and the others keep their
+        /// order. egglog's copies of the e-graph share <c>partial_arcsorts</c> (src/sort/fn.rs:79), so its pop keeps
+        /// the sorts a popped level added, which a copy taken at the push would not hold, and its extractor walks the
+        /// inner sorts by name, in their order (src/extract.rs:246-286): the popped level goes on deciding which of the
+        /// terms of equal cost an extraction picks, and the sort of a type registered inside it hides one of its name
+        /// declared after the pop. Put back, the inner sorts are those the push found, so over the same rows an
+        /// extraction after the pop picks as one with no push (defect 30 of the engine map's list).
         /// </summary>
         /// <param name="sorts">The inner sorts the frame captured.</param>
         public void RestoreInnerSorts(Sort[] sorts)
@@ -105,7 +105,7 @@ namespace Eggnog.Relations
         }
 
         /// <inheritdoc />
-        /// <remarks>egglog's <c>reconstruct_termdag_container</c> (fn.rs:225-238): the name's literal, then the
+        /// <remarks>egglog's <c>reconstruct_termdag_container</c> (fn.rs:226-240): the name's literal, then the
         /// arguments.</remarks>
         public override TermId Reconstruct(ContainerView containers, Value value, TermDag dag, ReadOnlySpan<TermId> elements)
         {

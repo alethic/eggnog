@@ -211,7 +211,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<TOut> DefineFunction<TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<TOut>(), name, TableKind.Function, Array.Empty<ColumnType>(), Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,
@@ -231,7 +233,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<T1, TOut> DefineFunction<T1, TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<T1, TOut>(), name, TableKind.Function, new ColumnType[] { Values.TypeOf<T1>() }, Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,
@@ -252,7 +256,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<T1, T2, TOut> DefineFunction<T1, T2, TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<T1, T2, TOut>(), name, TableKind.Function, new ColumnType[] { Values.TypeOf<T1>(), Values.TypeOf<T2>() }, Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,
@@ -274,7 +280,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<T1, T2, T3, TOut> DefineFunction<T1, T2, T3, TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<T1, T2, T3, TOut>(), name, TableKind.Function, new ColumnType[] { Values.TypeOf<T1>(), Values.TypeOf<T2>(), Values.TypeOf<T3>() }, Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,
@@ -297,7 +305,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<T1, T2, T3, T4, TOut> DefineFunction<T1, T2, T3, T4, TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<T1, T2, T3, T4, TOut>(), name, TableKind.Function, new ColumnType[] { Values.TypeOf<T1>(), Values.TypeOf<T2>(), Values.TypeOf<T3>(), Values.TypeOf<T4>() }, Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,

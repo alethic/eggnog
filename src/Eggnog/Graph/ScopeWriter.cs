@@ -48,7 +48,9 @@ namespace Eggnog
         /// Adds ground facts to the batch (see <see cref="Scope.Assume"/>).
         /// </summary>
         /// <param name="facts">The facts.</param>
-        /// <exception cref="ArgumentException">A fact is not a write.</exception>
+        /// <exception cref="ArgumentException">A fact is not a write; or a table or column type it uses, a function
+        /// value's target and the types that target takes or returns included, belongs to another graph or was defined
+        /// inside a push level that has been popped.</exception>
         /// <exception cref="FactConflictException">A function without a lattice would get a second value from the facts,
         /// and the fact that fails keeps the terms it made, but not its write; or a merge of the fact made two of its rows
         /// meet with different values or classes, and the fact stands, the rebuild keeping one of the rows.</exception>
@@ -78,7 +80,9 @@ namespace Eggnog
         /// <param name="term">The term.</param>
         /// <returns>The class, valid in this batch and, once it commits, in the scope.</returns>
         /// <exception cref="ArgumentException">A subterm reads a function, computes, is a variable, or holds a class
-        /// value this scope cannot use.</exception>
+        /// value this scope cannot use; or a table or column type the term uses, a function value's target and the
+        /// types that target takes or returns included, belongs to another graph or was defined inside a push level
+        /// that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The call came from another thread, or from a user delegate the
         /// engine invoked.</exception>
         /// <exception cref="ObjectDisposedException">The batch has ended.</exception>
@@ -132,8 +136,10 @@ namespace Eggnog
         /// <typeparam name="TSort">The sort.</typeparam>
         /// <param name="term">The term: an application of a subsumable constructor (<see
         /// cref="ConstructorOptions.Subsumable"/>).</param>
-        /// <exception cref="ArgumentException">The constructor is not subsumable, or a subterm reads a function,
-        /// computes, is a variable, or holds a class value this scope cannot use.</exception>
+        /// <exception cref="ArgumentException">The constructor is not subsumable; a subterm reads a function, computes,
+        /// is a variable, or holds a class value this scope cannot use; or a table or column type the term uses, a
+        /// function value's target and the types that target takes or returns included, belongs to another graph or was
+        /// defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The call came from another thread, or from a user delegate the
         /// engine invoked.</exception>
         /// <exception cref="ObjectDisposedException">The batch has ended.</exception>
@@ -157,7 +163,9 @@ namespace Eggnog
         /// </summary>
         /// <param name="rows">The rows, of subsumable relations (<see cref="RelationOptions.Subsumable"/>).</param>
         /// <exception cref="ArgumentException">A fact is not a relation row of the scope written, a relation is not
-        /// subsumable, or a term in a row is not ground or holds a class value this scope cannot use.</exception>
+        /// subsumable, or a term in a row is not ground or holds a class value this scope cannot use; or a table or
+        /// column type a row uses, a function value's target and the types that target takes or returns included,
+        /// belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The call came from another thread, or from a user delegate the
         /// engine invoked.</exception>
         /// <exception cref="ObjectDisposedException">The batch has ended.</exception>

@@ -765,9 +765,9 @@ Extractors over a frozen scope may run concurrently, one per thread.
   instead, once the scope's next read, write, run or freeze that brings it up to date reports the failure; an exception
   the engine cannot undo in a child (section 3.8); and at the root, a freeze that reports a merge failure a push left
   recorded, and a pop that fails once it has put back the engine's copy of a level, or a failed push that cannot close
-  the levels it opened, which only running out of memory brings about (section 2.8). `Failure` keeps the exception, and
-  every later call except `Dispose` throws `InvalidOperationException` with it as the inner exception. A faulted root
-  makes the graph unusable.
+  the levels it opened, which only running out of memory, or an interrupt of the thread while it waits for a lock that a
+  call on another thread holds, brings about (section 2.8). `Failure` keeps the exception, and every later call except
+  `Dispose` throws `InvalidOperationException` with it as the inner exception. A faulted root makes the graph unusable.
 - Refusals made before anything changes (`ArgumentException`, a write's `FactConflictException`, a definition error)
   do not fault, nor does the `FactConflictException` of a merge whose rows conflict, which comes after its rebuild.
 - A disposed scope gives back its own state, but not what it drew from the graph:
@@ -795,10 +795,9 @@ Extractors over a frozen scope may run concurrently, one per thread.
   passes committed, so the scope reads it without an epoch unless that rebuild left work undone. Every later call that
   needs an id or an epoch throws the same way, and once the epochs are out the graph creates no more children, until a
   pop of the root gives back the ids and epochs its levels used: a pop takes neither, so a root that ran out inside a
-  level still pops (section 2.8). A
-  long-lived host therefore retires a graph before `FractionUsed` reaches 1: it defines a new graph from the same
-  definitions, sends new work to it, and lets the old one go once its last scope is disposed. The library has no helper
-  for this; the host owns its definitions.
+  level still pops (section 2.8). A long-lived host therefore retires a graph before `FractionUsed` reaches 1: it
+  defines a new graph from the same definitions, sends new work to it, and lets the old one go once its last scope is
+  disposed. The library has no helper for this; the host owns its definitions.
 
 ### 2.12 Differences from egglog
 

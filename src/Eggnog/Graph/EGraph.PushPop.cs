@@ -115,7 +115,8 @@ namespace Eggnog
         /// type is. A pop gives back the container environments registered inside its level, and an environment that
         /// came to hold classes there holds none after it, so the next container type of such a kind is again the first
         /// of its kind, and the next of such a kind that holds classes again the first of its kind that holds classes.
-        /// If putting the graph back fails midway, which only running out of memory can cause, the root is faulted.
+        /// If putting the graph back fails midway, which only running out of memory, or an interrupt of the popping
+        /// thread while it waits for a lock that a call on another thread holds, can cause, the root is faulted.
         /// </para>
         /// </remarks>
         /// <param name="count">The number of levels to close; at least 0.</param>

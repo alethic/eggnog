@@ -961,13 +961,14 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Puts back the store's types a push's frame captured (<see cref="CaptureTypes"/>), for its pop, so a type
-        /// registered inside the level is unknown: the copies are installed as the live maps, the one by CLR type with
-        /// a volatile write, since lookups read it without the lock, and never cleared and refilled, since
-        /// <see cref="TypeOf(Type)"/> throws on a miss; the environments with a volatile write. Each function sort the
-        /// frame holds then gets back the types it had noted at the push, with its sort's inner sorts, under the type's
-        /// lock (<see cref="IFnColumnType.RestoreNotedTypes"/>), so a note made after that reads the store the pop
-        /// leaves; a function sort registered inside the level goes with it. Called under the store's lock.
+        /// Puts back the store's types a push's frame captured (<see cref="CaptureTypes"/>), for its pop or a failed
+        /// push's rollback, so a type registered inside the level is unknown: the copies are installed as the live
+        /// maps, the one by CLR type with a volatile write, since lookups read it without the lock, and never cleared
+        /// and refilled, since <see cref="TypeOf(Type)"/> throws on a miss; the environments with a volatile write.
+        /// Each function sort the frame holds then gets back the types it had noted at the push, with its sort's inner
+        /// sorts, under the type's lock (<see cref="IFnColumnType.RestoreNotedTypes"/>), so a note made after that
+        /// reads the store the pop or rollback leaves; a function sort registered inside the level goes with it. Called
+        /// under the store's lock.
         /// </summary>
         /// <param name="frame">The frame being popped.</param>
         internal void RestoreTypes(RootFrame frame)

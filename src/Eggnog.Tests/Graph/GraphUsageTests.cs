@@ -15,8 +15,8 @@ namespace Eggnog.Tests.Graph
     /// makes one, at the root and in a child, a write batch, a child's creation, and a run that runs out part-way. A
     /// merge failure that a rebuild cut short by the epochs left pending faults a child at its next call that brings it
     /// up to date. A pop of the root gives back the ids, the epochs and the containers its level took, and keeps the
-    /// base values the level interned. The tests move the store's counters to just below their limits, as a long-lived
-    /// graph would reach them.
+    /// base values the level interned in types registered before its push. The tests move the store's counters to just
+    /// below their limits, as a long-lived graph would reach them.
     /// </summary>
     public sealed class GraphUsageTests
     {
@@ -83,9 +83,9 @@ namespace Eggnog.Tests.Graph
         /// puts back the clone its push kept, and keeps the base values the level interned in types registered before
         /// the push, whose intern tables the clone shares, as egglog's copies share theirs. After it the gauge's ids
         /// and epochs are their values at the push, though the level ran both out, and its interned values are their
-        /// value at the push and one: a string interned inside stays, and the string's singleton set, a set of classes
-        /// of a type registered inside and a vector, of a kind first registered inside, go with their types. A level
-        /// with nothing inside changes none of it.
+        /// value at the push and one: a string interned inside stays; its singleton set goes, as every container made
+        /// inside a level does; and a set of classes of a type registered inside and a vector, of a kind first
+        /// registered inside, go with their types. A level with nothing inside changes none of it.
         /// </summary>
         [Fact]
         public void APopGivesBackTheIdsEpochsAndContainersOfItsLevelAndKeepsItsBaseValues()

@@ -20,8 +20,10 @@ namespace Eggnog
         /// <param name="keys">One value per key column.</param>
         /// <param name="value">The value, when the key has a row.</param>
         /// <returns>Whether the key has a row.</returns>
-        /// <exception cref="ArgumentException">The function is not of the call's graph, or a value is not of its column's
-        /// type.</exception>
+        /// <exception cref="ArgumentException">The function is not of the call's graph or was defined inside a push
+        /// level that has been popped (<see cref="EGraph.Pop"/>); or a value is not of its column's type, or is or
+        /// holds a function value whose target, or a type that target takes or returns, belongs to another graph or was
+        /// defined inside such a level.</exception>
         bool TryLookup<TOut>(FunctionHandle<TOut> function, ReadOnlySpan<object> keys, [MaybeNullWhen(false)] out TOut value);
 
         /// <summary>
@@ -33,8 +35,10 @@ namespace Eggnog
         /// <param name="keys">One value per child.</param>
         /// <param name="value">The term's class, when the key has a row.</param>
         /// <returns>Whether the key has a row.</returns>
-        /// <exception cref="ArgumentException">The constructor is not of the call's graph, or a value is not of its column's
-        /// type.</exception>
+        /// <exception cref="ArgumentException">The constructor is not of the call's graph or was defined inside a push
+        /// level that has been popped (<see cref="EGraph.Pop"/>); or a value is not of its column's type, or is or
+        /// holds a function value whose target, or a type that target takes or returns, belongs to another graph or was
+        /// defined inside such a level.</exception>
         bool TryLookup<TSort>(ConstructorHandle<TSort> constructor, ReadOnlySpan<object> keys, out TSort value) where TSort : struct, ISort<TSort>;
 
         /// <summary>
@@ -43,8 +47,10 @@ namespace Eggnog
         /// <param name="relation">The relation, of the call's graph.</param>
         /// <param name="keys">One value per column.</param>
         /// <returns>Whether the row is there.</returns>
-        /// <exception cref="ArgumentException">The relation is not of the call's graph, or a value is not of its column's
-        /// type.</exception>
+        /// <exception cref="ArgumentException">The relation is not of the call's graph or was defined inside a push
+        /// level that has been popped (<see cref="EGraph.Pop"/>); or a value is not of its column's type, or is or
+        /// holds a function value whose target, or a type that target takes or returns, belongs to another graph or was
+        /// defined inside such a level.</exception>
         bool Contains(RelationHandle relation, params ReadOnlySpan<object> keys);
 
         /// <summary>
@@ -52,7 +58,8 @@ namespace Eggnog
         /// </summary>
         /// <param name="table">The table, of the call's graph.</param>
         /// <returns>The number of rows.</returns>
-        /// <exception cref="ArgumentException">The table is not of the call's graph.</exception>
+        /// <exception cref="ArgumentException">The table is not of the call's graph, or was defined inside a push level
+        /// that has been popped (<see cref="EGraph.Pop"/>).</exception>
         long TableSize(TableHandle table);
 
     }

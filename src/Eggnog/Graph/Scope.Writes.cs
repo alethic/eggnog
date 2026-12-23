@@ -17,8 +17,10 @@ namespace Eggnog
         /// itself, and the class stays usable in its live descendants. Made at the root inside a push level, it stays
         /// usable after the level's pop only as <see cref="ClassId"/> says.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">A subterm is a variable, or holds a class value this scope cannot use; nothing
-        /// is written.</exception>
+        /// <exception cref="ArgumentException">A subterm is a variable or holds a class value this scope cannot use; or
+        /// a table or column type the term uses, a function value's target and the types that target takes or returns
+        /// included, belongs to another graph or was defined inside a push level that has been popped. Nothing is
+        /// written.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen (write in a child of it) or faulted, or in use on
         /// another thread; or the call comes from a run observer or a user delegate the engine invoked; or a function a
         /// subterm reads has no value, and the terms made before it stand, as egglog's failed command keeps
@@ -75,8 +77,9 @@ namespace Eggnog
         /// <exception cref="FactConflictException">A function without a lattice holds another value, and the write is not
         /// made; or a merge the facts make merges two of its keys that hold different values, and the merge stands, the
         /// rebuild keeping one of the rows, as egglog's.</exception>
-        /// <exception cref="ArgumentException">A fact is a value equality that is not a function write or a
-        /// filter.</exception>
+        /// <exception cref="ArgumentException">A fact is a value equality that is not a function write or a filter; or
+        /// a table or column type it uses, a function value's target and the types that target takes or returns
+        /// included, belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen (write in a child of it) or faulted, or in use on
         /// another thread; or the call comes from a run observer or a user delegate the engine invoked.</exception>
         /// <exception cref="RuleEvaluationException">A primitive had no result or threw, or a merge failed, as egglog's
@@ -180,8 +183,10 @@ namespace Eggnog
         /// <param name="term">The term: an application of a subsumable constructor (<see
         /// cref="ConstructorOptions.Subsumable"/>).</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">The constructor is not subsumable, or a subterm reads a function
-        /// (<c>Get</c> it first), computes, is a variable, or holds a class value this scope cannot use.</exception>
+        /// <exception cref="ArgumentException">The constructor is not subsumable; a subterm reads a function
+        /// (<c>Get</c> it first), computes, is a variable, or holds a class value this scope cannot use; or a table or
+        /// column type the term uses, a function value's target and the types that target takes or returns included,
+        /// belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen (write in a child of it) or faulted, or in
         /// use on another thread; or the call comes from a run observer or a user delegate the engine
         /// invoked.</exception>
@@ -231,7 +236,9 @@ namespace Eggnog
         /// <param name="rows">The rows, of subsumable relations (<see cref="RelationOptions.Subsumable"/>).</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
         /// <exception cref="ArgumentException">A fact is not a relation row, a relation is not subsumable, or a term in
-        /// a row is not ground or holds a class value this scope cannot use.</exception>
+        /// a row is not ground or holds a class value this scope cannot use; or a table or column type a row uses, a
+        /// function value's target and the types that target takes or returns included, belongs to another graph or was
+        /// defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen (write in a child of it) or faulted, or in
         /// use on another thread; or the call comes from a run observer or a user delegate the engine
         /// invoked.</exception>
@@ -281,8 +288,10 @@ namespace Eggnog
         /// <typeparam name="T">The application's type.</typeparam>
         /// <param name="term">The application: <c>f.Of(k)</c> of a function or a constructor.</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">The term is not an application of a function or a constructor, or a
-        /// term in its keys is a variable or holds a class value this scope cannot use.</exception>
+        /// <exception cref="ArgumentException">The term is not an application of a function or a constructor, or a term
+        /// in its keys is a variable or holds a class value this scope cannot use; or a table or column type the term
+        /// uses, a function value's target and the types that target takes or returns included, belongs to another
+        /// graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The function's merge is not a lattice and the scope is not the
         /// root, so it may not delete there; the scope is frozen or faulted, or in use on another thread; a function
         /// read in the keys has no value, and the terms the keys made before it stand, as egglog's failed command keeps
@@ -325,8 +334,10 @@ namespace Eggnog
         /// </summary>
         /// <param name="rows">The rows.</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">A fact is not a relation row, or a term in a row is a variable or holds a
-        /// class value this scope cannot use.</exception>
+        /// <exception cref="ArgumentException">A fact is not a relation row, or a term in a row is a variable or holds
+        /// a class value this scope cannot use; or a table or column type a row uses, a function value's target and the
+        /// types that target takes or returns included, belongs to another graph or was defined inside a push level
+        /// that has been popped.</exception>
         /// <exception cref="InvalidOperationException">As for <see cref="Delete{T}"/>. The row deletes nothing, and the
         /// rows before it stand.</exception>
         /// <exception cref="RuleEvaluationException">As for <see cref="Delete{T}"/>.</exception>

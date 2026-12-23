@@ -20,11 +20,15 @@ namespace Eggnog
     /// A <see cref="RuleEvaluationException"/> from a run or a write leaves the scope usable, as egglog's failed run or
     /// command leaves its e-graph: what the run's matches or the write's calls staged before they failed stands, merged
     /// and rebuilt. A failure with no egglog counterpart faults the scope, and every later call except
-    /// <see cref="Dispose"/> throws; a faulted root makes its graph unusable. So it is after a scheduler that throws,
-    /// and, below the root, after a merge failure that a write or run left pending when the graph's epochs ran out in
-    /// its rebuild (it threw <see cref="OverflowException"/>), once the scope's next read, write, run or
-    /// <see cref="Freeze"/> that brings it up to date reports the failure. <see cref="Dispose"/> never throws: it makes
-    /// the scope unusable at once, and releases its engine state once nothing defers it.
+    /// <see cref="Dispose"/> throws; a faulted root makes its graph unusable. So it is after a scheduler that throws;
+    /// below the root, after a merge failure that a write or run left pending when the graph's epochs ran out in its
+    /// rebuild (it threw <see cref="OverflowException"/>), once the scope's next read, write, run or
+    /// <see cref="Freeze"/> that brings it up to date reports the failure; at the root, after a merge failure that a
+    /// push left recorded (<see cref="EGraph.Push"/>) and no call has reported, once a <see cref="Freeze"/> reports it;
+    /// and after a push or pop of the root fails partway: a failed push that could not close the levels it opened, or a
+    /// pop that failed once it began putting the graph back (<see cref="EGraph.Push"/>, <see cref="EGraph.Pop"/>).
+    /// <see cref="Dispose"/> never throws: it makes the scope unusable at once, and releases its engine state once
+    /// nothing defers it.
     /// </para>
     /// <para>
     /// A child starts as a copy of its parent, which is frozen and so never changes again: what the child writes and
@@ -100,11 +104,15 @@ namespace Eggnog
 
         /// <summary>
         /// Gets whether the scope is faulted: set after a <see cref="RuleEvaluationException"/> with no egglog
-        /// counterpart (a scheduler that threw; or, below the root, a merge failure that a write or run left pending
-        /// when the graph's epochs ran out in its rebuild, which the scope's next read, write, run or
-        /// <see cref="Freeze"/> that brings it up to date reports), or after the engine faulted the scope's context
-        /// because an exception escaped one of its writes, runs or rebuilds (an ancestor row the scope stopped seeing
-        /// before its rewritten copy was merged would stay lost, so the scope cannot be repaired).
+        /// counterpart (a scheduler that threw; below the root, a merge failure that a write or run left pending when
+        /// the graph's epochs ran out in its rebuild, which the scope's next read, write, run or <see cref="Freeze"/>
+        /// that brings it up to date reports; or, at the root, a merge failure that a push left recorded
+        /// (<see cref="EGraph.Push"/>) and no call has reported, which a <see cref="Freeze"/> reports), or after the
+        /// engine faulted the scope's context because an exception escaped one of its writes, runs or rebuilds (an
+        /// ancestor row the scope stopped seeing before its rewritten copy was merged would stay lost, so the scope
+        /// cannot be repaired), or after a push or pop of the root failed partway: a failed push that could not close
+        /// the levels it opened, or a pop that failed once it began putting the graph back (<see cref="EGraph.Push"/>,
+        /// <see cref="EGraph.Pop"/>).
         /// </summary>
         public bool IsFaulted => Failure is not null;
 
