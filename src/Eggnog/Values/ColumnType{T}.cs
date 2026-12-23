@@ -48,12 +48,15 @@ namespace Eggnog
         /// <summary>
         /// Compares two values in content order: strings by code point, numbers numeric, <c>false &lt; true</c>, sets
         /// lexicographic over their sorted elements, registered types by their comparer (else
-        /// <c>Comparer&lt;T&gt;.Default</c> when comparable, else their cells), classes by id. Host reads that list
-        /// rows sort by this order. Comparing is a read: it never interns. Ordered by cell, a value that was never
-        /// interned comes after every interned one, and two such values compare by hash code (zero when they are
-        /// equal). A type registered inside a push level that has been popped refuses, as every use of it is refused
-        /// after the pop (<see cref="EGraph.Pop"/>); the type registered again after the pop is a new handle, and one
-        /// ordered by cell orders by its own cells.
+        /// <c>Comparer&lt;T&gt;.Default</c> when comparable, else their cells), classes by id, function values by their
+        /// cells, as egglog orders them. Host reads that list rows sort by this order. Comparing is a read: it never
+        /// interns. Ordered by cell, a value that was never interned comes after every interned one, and two such
+        /// values compare by hash code (zero when they are equal). The cells are the root's, in every scope: a function
+        /// value that holds classes and that a child made itself (<see cref="Scope.CreateChild"/>) has none there, so
+        /// it compares as one never interned, while the child's rows sort it by the cell the child holds. A type
+        /// registered inside a push level that has been popped refuses, as every use of it is refused after the pop
+        /// (<see cref="EGraph.Pop"/>); the type registered again after the pop is a new handle, and one ordered by cell
+        /// orders by its own cells.
         /// </summary>
         /// <param name="x">One value.</param>
         /// <param name="y">The other value.</param>
@@ -191,9 +194,6 @@ namespace Eggnog
 
         /// <inheritdoc />
         internal override uint EncodeInObject(object value, Scope? scope) => EncodeIn(Cast(value), scope);
-
-        /// <inheritdoc />
-        internal override int CompareObjects(object x, object y) => CompareValues(Cast(x), Cast(y));
 
         /// <inheritdoc />
         internal override uint EncodeCanonicalObject(object value, Scope scope, Func<uint, uint> find, ScopeOrigin? openBatch) =>

@@ -619,12 +619,18 @@ namespace Eggnog.Relations.Tests
             (typeof(Eggnog.SetColumnType<>), RestoreClass.OutsideTheCopy, ["rootCellOrder"],
                 "Made on first use over the root's view of the containers, whose environments the engine's restore moves in " +
                 "place, and the element type: nothing in it depends on an id a pop gives out again."),
+            (typeof(Eggnog.SetColumnType<>), RestoreClass.OutsideTheCopy, ["valueOrder"],
+                "Made on first use over the element type alone, which reads the graph's cells at each comparison: nothing " +
+                "in it depends on an id a pop gives out again."),
             (typeof(Eggnog.MultiSetColumnType<>), RestoreClass.OutsideTheCopy, ["element", "rebuild", "env", "counters", "sort"],
                 "Fixed at registration: the element type and its flag, the type's environment and the database's counters, " +
                 "which the engine's restore moves in place, and the extraction sort."),
             (typeof(Eggnog.MultiSetColumnType<>), RestoreClass.OutsideTheCopy, ["rootEntryOrder"],
                 "Made on first use over the root's view of the containers, whose environments the engine's restore moves in " +
                 "place, and the element type: nothing in it depends on an id a pop gives out again."),
+            (typeof(Eggnog.MultiSetColumnType<>), RestoreClass.OutsideTheCopy, ["valueEntryOrder"],
+                "Made on first use over the element type alone, which reads the graph's cells at each comparison: nothing " +
+                "in it depends on an id a pop gives out again."),
             (typeof(Eggnog.MapColumnType<,>), RestoreClass.OutsideTheCopy,
                 ["key", "value", "rebuildKeys", "rebuildValues", "env", "counters", "sort"],
                 "Fixed at registration: the key and value types and their flags, the type's environment and the database's " +
@@ -632,6 +638,9 @@ namespace Eggnog.Relations.Tests
             (typeof(Eggnog.MapColumnType<,>), RestoreClass.OutsideTheCopy, ["rootKeyOrder"],
                 "Made on first use over the root's view of the containers, whose environments the engine's restore moves in " +
                 "place, and the key type: nothing in it depends on an id a pop gives out again."),
+            (typeof(Eggnog.MapColumnType<,>), RestoreClass.OutsideTheCopy, ["valueKeyOrder"],
+                "Made on first use over the key type alone, which reads the graph's cells at each comparison: nothing in it " +
+                "depends on an id a pop gives out again."),
             (typeof(Eggnog.PairColumnType<,>), RestoreClass.OutsideTheCopy,
                 ["first", "second", "rebuildFirst", "rebuildSecond", "env", "counters", "sort"],
                 "Fixed at registration: the element types and their flags, the type's environment and the database's " +
@@ -661,8 +670,10 @@ namespace Eggnog.Relations.Tests
                 "Fixed at construction."),
             (typeof(Eggnog.FnTargets), RestoreClass.OutsideTheCopy, ["byTarget", "byId"],
                 "A pop leaves both as they are, as egglog's resolved functions are base values (src/lib.rs:1363), interned " +
-                "in tables an e-graph and its push's copy share: byId only grows, so no id is given out twice, and a target " +
-                "is taken again while its types are, by reference, the ones the store holds (Resolve). One over a type a pop " +
+                "in tables an e-graph and its push's copy share: byId only grows, so no id is given out twice; a target keeps " +
+                "its id, which decides no order, since function values order by the cells the graph minted for them, as " +
+                "egglog's do, cells which the pop gives back; and a target is taken again while its types are, " +
+                "by reference, the ones the store holds (Resolve). One over a type a pop " +
                 "dropped is replaced in byTarget, under a new id, when it is resolved once the type is registered again, and " +
                 "until then its resolution fails, as the type is not registered; resolving a table defined inside a popped " +
                 "level is refused (PoppedHandles). byTarget is keyed by the table's handle or the primitive, by reference, " +

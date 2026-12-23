@@ -218,13 +218,15 @@ A column holds either a class or a value.
     makes its term where the context writes, a function reads its row where the context reads, and a primitive runs
     where its access is allowed. Anywhere else the application fails, egglog's panic: in a rule, it needs `Naive()`
     to read a function.
-  - Its cell is a container id. Its arguments may hold classes whatever the sort's inputs, so a value that holds
-    classes is a container of classes, as above, rebuilt when they merge and made at a writable root or in a writable
-    child's own container layers, whenever its type was registered, while the root was frozen too. A nested function
-    value is rebuilt when it holds classes, where egglog's `rebuild_contents` decides by its sort's inputs. For the same
-    reason the type counts as one of classes, so a set, a vector, a pair, a map or a multiset of function values is a
-    container of classes, made as above, and rebuilds the values it holds, which egglog's leaves stale when the sort's
-    inputs hold no classes, a lasting departure (decisions row 9).
+  - Its cell is a container id, and the graph orders function values by it, as egglog orders them by their containers'
+    ids (`src/sort/set.rs:7`, `122`; `src/lib.rs:456-461`): host reads that list rows and `ColumnType<T>.Compare` order
+    them so, not by name. Its arguments may hold classes whatever the sort's inputs, so a value that holds classes is a
+    container of classes, as above, rebuilt when they merge and made at a writable root or in a writable child's own
+    container layers, whenever its type was registered, while the root was frozen too. A nested function value is
+    rebuilt when it holds classes, where egglog's `rebuild_contents` decides by its sort's inputs. For the same reason
+    the type counts as one of classes, so a set, a vector, a pair, a map or a multiset of function values is a container
+    of classes, made as above, and rebuilds the values it holds, which egglog's leaves stale when the sort's inputs hold
+    no classes, a lasting departure (decisions row 9).
   - It serializes as a node of its target's name, its arguments the children, and extracts as
     `(unstable-fn "name" args)`, costing what its arguments cost.
   - egglog's higher-order container primitives apply one: `Primitives.UnstableVecMap` (`unstable-vec-map`, an element
@@ -697,7 +699,8 @@ root              frozen: empty, or a shared theory
   or fails an extraction after the pop, which over the same rows picks as one with no push; and a function value of a
   constructor or function defined after the pop names that one: both fix egglog defects (decision 25 of
   [`engine/decisions.md`](engine/decisions.md)). A run after a pop may meet its matches in another order than the same
-  run with no push, and so number new classes differently, as decisions row 24 records; egglog's pop promises no more.
+  run with no push, and so number new classes and containers differently, which orders the function values it makes
+  differently, as decisions row 24 records; egglog's pop promises no more.
 
 ### 2.9 Extraction
 

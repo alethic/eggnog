@@ -10,8 +10,8 @@ namespace Eggnog.Tests.Values
 
     /// <summary>
     /// Sets, multisets and maps keep their elements in element order, which an order given to
-    /// <see cref="ValueStore.Register{T}"/> is not, and compare in it: by value (<see cref="ColumnType{T}.Compare"/>) and
-    /// by cell (the content order host reads sort rows by) alike.
+    /// <see cref="ValueStore.Register{T}"/> is not, and those of values compare in it: by value
+    /// (<see cref="ColumnType{T}.Compare"/>) and by cell (the content order host reads sort rows by) alike.
     /// </summary>
     public sealed class ContainerOrderTests
     {

@@ -79,7 +79,9 @@ namespace Eggnog
         /// before its push (<see cref="ValueStore.InternedCount"/>); a function value's target resolved inside it whose
         /// table or primitive, and the types it takes and returns, come from before the push, so the value applies
         /// after the pop as it did, as egglog's resolved functions are base values whose intern tables an e-graph and
-        /// its push's copy share (src/lib.rs:1363); and a merge failure recorded and not yet reported.
+        /// its push's copy share (src/lib.rs:1363): the target keeps its id, which decides no order, since function
+        /// values order by the cells the graph minted for them, as egglog's do, cells which the pop gives back; and a
+        /// merge failure recorded and not yet reported.
         /// <see cref="Scope.Version"/> never goes back: it moves once when the level changed the root. A pop runs no
         /// merge and takes no epoch, so a root whose ids or epochs ran out inside a level still pops, which gives them
         /// back; writes left staged at the root are dropped, as egglog's pop drops the e-graph it replaces.
@@ -99,8 +101,8 @@ namespace Eggnog
         /// sort's values, which can decide which of the terms of equal cost an extraction picks, are after a pop those
         /// its push found, so an extraction after the pop picks as one over the same rows with no push, where egglog's
         /// copies of the e-graph share them and its pop keeps those the level added (src/sort/fn.rs:79). A run after a
-        /// pop may meet its matches in another order than the same run with no push, and so number new classes
-        /// differently, as egglog's may.
+        /// pop may meet its matches in another order than the same run with no push, and so number new classes and
+        /// containers differently, which orders the function values it makes differently, as egglog's may.
         /// </para>
         /// <para>
         /// Other threads see a pop as they see a push, with the pop's restore in place of the push's copies: what waits

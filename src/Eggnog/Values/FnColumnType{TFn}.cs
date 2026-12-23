@@ -107,6 +107,9 @@ namespace Eggnog
         public Relations.ContainerEnvBase Environment => env;
 
         /// <inheritdoc />
+        /// <remarks>By the values' own order (<see cref="IComparable{T}"/>), in which a <see cref="Set{T}"/>, a
+        /// <see cref="MultiSet{T}"/> or a <see cref="Map{TKey, TValue}"/> keeps them on the host; the graph orders them
+        /// by cell (<see cref="CompareValues"/>).</remarks>
         internal override bool IsOrdered => true;
 
         /// <inheritdoc />
@@ -283,7 +286,7 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Formats a function value as egglog reconstructs one: <c>(unstable-fn "name" args)</c> (fn.rs:225-238).
+        /// Formats a function value as egglog reconstructs one: <c>(unstable-fn "name" args)</c> (fn.rs:226-240).
         /// </summary>
         /// <param name="value">The value.</param>
         /// <returns>The literal.</returns>
@@ -324,47 +327,62 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Compares two function values: by name, by code point, then by target, then argument by argument. Never interns.
+        /// Compares two function values by the cells the graph minted for them, as egglog orders its function values:
+        /// neither the function's name nor its partially applied arguments decide, nor its target's id, which a pop
+        /// leaves as it is (<see cref="FnTargets"/>). Cells are read with <see cref="TryEncodeExisting"/> through the
+        /// root's containers, as a type ordered by cell reads them, so comparing never interns, which would mint an id:
+        /// a value never interned comes after every interned one, and two such values compare by hash code (zero when
+        /// they are equal). The root's containers are read in every scope, as the comparison takes none: a value of
+        /// classes that a child made in its own containers is not among them, so it compares as one never interned,
+        /// while the child's rows sort it by the cell the child holds (<see cref="CompareCells"/>).
         /// </summary>
+        /// <remarks>egglog's function value is a container (src/sort/fn.rs:21, 56, 160) whose value is an id from the
+        /// e-graph's id counter (egglog-bridge/src/lib.rs:242-246, core-relations/src/containers/mod.rs:375), and
+        /// whatever orders values orders it by that id: a set's elements, which <c>set-get</c> reads
+        /// (src/sort/set.rs:7, 122), a multiset's (src/sort/multiset.rs:9, 841-846), a map's keys (src/sort/map.rs:8),
+        /// and <c>ordering-min</c> and <c>ordering-max</c> (src/lib.rs:456-461).</remarks>
         /// <param name="x">One value.</param>
         /// <param name="y">The other value.</param>
         /// <returns>The order.</returns>
         internal override int CompareValues(TFn x, TFn y)
         {
-            var (left, leftTarget) = Content(x);
-            var (right, rightTarget) = Content(y);
-            var order = CompareTargets(leftTarget, rightTarget);
-            var a = left.ArgumentArray;
-            var b = right.ArgumentArray;
-            for (var i = 0; order == 0 && i < a.Length; i++)
-                order = leftTarget.Partial[i].CompareObjects(a[i], b[i]);
+            bool hasX, hasY;
+            uint cellX, cellY;
+            Relations.ContainerView.EnterRootRead();
+            try
+            {
+                hasX = TryEncodeExisting(x, default, out cellX);
+                hasY = TryEncodeExisting(y, default, out cellY);
+            }
+            finally
+            {
+                Relations.ContainerView.ExitRootRead();
+            }
 
-            return order;
+            if (hasX && hasY)
+                return cellX.CompareTo(cellY);
+
+            if (hasX)
+                return -1;
+
+            if (hasY)
+                return 1;
+
+            if (EqualityComparer<TFn>.Default.Equals(x, y))
+                return 0;
+
+            return EqualityComparer<TFn>.Default.GetHashCode(x).CompareTo(EqualityComparer<TFn>.Default.GetHashCode(y));
         }
 
         /// <summary>
-        /// Compares two function values' cells as <see cref="CompareValues"/> compares the values, through their arguments'
-        /// cells.
+        /// Compares two function values' cells as <see cref="CompareValues"/> compares the values: by the cells
+        /// themselves, which reads no container.
         /// </summary>
         /// <param name="x">One cell.</param>
         /// <param name="y">The other cell.</param>
         /// <param name="view">The containers of the scope the cells belong to.</param>
         /// <returns>The order.</returns>
-        internal override int CompareCells(uint x, uint y, Relations.ContainerView view)
-        {
-            if (x == y)
-                return 0;
-
-            var (left, leftTarget) = Read(x, view);
-            var (right, rightTarget) = Read(y, view);
-            var order = CompareTargets(leftTarget, rightTarget);
-            var a = left.Arguments;
-            var b = right.Arguments;
-            for (var i = 0; order == 0 && i < a.Length; i++)
-                order = leftTarget.Partial[i].CompareCells(a[i], b[i], view);
-
-            return order;
-        }
+        internal override int CompareCells(uint x, uint y, Relations.ContainerView view) => x.CompareTo(y);
 
         /// <inheritdoc />
         internal override bool ValuesEqual(TFn x, TFn y)
@@ -470,7 +488,7 @@ namespace Eggnog
         }
 
         /// <inheritdoc />
-        /// <remarks>The function's name, as egglog's <c>serialized_name</c> (fn.rs:178-183).</remarks>
+        /// <remarks>The function's name, as egglog's <c>serialized_name</c> (fn.rs:180-185).</remarks>
         public string SerializedName(uint cell, Relations.ContainerView view) => Read(cell, view).Target.Name;
 
         /// <summary>
@@ -490,8 +508,8 @@ namespace Eggnog
         /// <summary>
         /// Gets which of a value's partially applied arguments hold classes, which its container rebuilds: those of its
         /// target's that do (<see cref="FnTarget.Rebuild"/>), but a nested function value that holds none. egglog's
-        /// <c>rebuild_contents</c> (src/sort/fn.rs:57-66) decides a nested one by its sort's inputs; a value's own arguments
-        /// decide it here, so a function value of values is one in any scope, and one of classes is rebuilt.
+        /// <c>rebuild_contents</c> (src/sort/fn.rs:57-67) decides a nested one by its sort's inputs; a value's own
+        /// arguments decide it here, so a function value of values is one in any scope, and one of classes is rebuilt.
         /// </summary>
         static Relations.ArgumentFlags MaskOf(FnValue content, FnTarget target)
         {
@@ -521,15 +539,6 @@ namespace Eggnog
                 throw new InvalidOperationException($"No {Name} has cell {cell}.");
 
             return (fn, targets[fn.Target]);
-        }
-
-        /// <summary>
-        /// Compares two targets: by name, by code point, then by id.
-        /// </summary>
-        static int CompareTargets(FnTarget x, FnTarget y)
-        {
-            var order = Relations.CodePointComparer.Instance.Compare(x.Name, y.Name);
-            return order != 0 ? order : x.Id.CompareTo(y.Id);
         }
 
         /// <summary>
