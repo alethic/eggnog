@@ -846,9 +846,9 @@ namespace Eggnog.Tests.Values
         /// <summary>
         /// A function value over a column type registered inside a push level, the vector type its primitive partially
         /// applies, is refused after the level's pop as that type is, and resolves its target again once the type is
-        /// registered again: its function sort, registered before the push, keeps the target it took inside the level
-        /// and takes it again only while that target's types are the store's, and its element types hold the type
-        /// registered again, not the one the pop dropped.
+        /// registered again: the graph keeps the target its function sort, registered before the push, took inside the
+        /// level, and takes it again only while that target's types are the store's, and the sort's element types hold
+        /// the type registered again, not the one the pop dropped.
         /// </summary>
         [Fact]
         public void AFunctionValueOverATypeRegisteredInsideALevelResolvesAgainAfterItsPop()

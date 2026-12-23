@@ -648,11 +648,6 @@ namespace Eggnog.Relations.Tests
                 "(NoteTypes), since a type of a dropped one's name may be registered again, and an extractor here refuses two " +
                 "sorts of one name. A departure from egglog, whose copies share partial_arcsorts (src/sort/fn.rs:79), which " +
                 "keep such a sort, and whose extractor tells sorts apart by name (src/extract.rs:248-264)."),
-            (typeof(Eggnog.FnColumnType<>), RestoreClass.OutsideTheCopy, ["resolved"],
-                "The target resolved for each function the values apply, which a pop leaves as it is: an entry is checked " +
-                "each time a value takes it (Content), so a table defined inside a popped level is refused, and a target " +
-                "over a type a pop dropped is resolved again, which refuses the value until the type is registered again and " +
-                "then replaces the entry."),
             (typeof(Eggnog.FnTargets), RestoreClass.OutsideTheCopy, ["graph", "sync"],
                 "Fixed at construction."),
             (typeof(Eggnog.FnTargets), RestoreClass.OutsideTheCopy, ["byTarget", "byId"],

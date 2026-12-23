@@ -30,13 +30,6 @@ namespace Eggnog
         readonly Relations.FunctionSort sort;
         readonly object sync = new();
 
-        /// <summary>
-        /// The target this type resolved for each function its values apply. Outside every push level of the root, as
-        /// the graph's targets are (<see cref="FnTargets"/>), so a target is checked each time it is taken
-        /// (<see cref="Content(TFn)"/>).
-        /// </summary>
-        readonly System.Collections.Concurrent.ConcurrentDictionary<object, FnTarget> resolved = new(ReferenceEqualityComparer.Instance);
-
         ColumnType[] partialTypes = [];
 
         /// <summary>
@@ -467,9 +460,9 @@ namespace Eggnog
         public string SerializedName(uint cell, Relations.ContainerView view) => Read(cell, view).Target.Name;
 
         /// <summary>
-        /// Gets a value's content and its target resolved for this type. The target resolved before for the value's
-        /// function is taken while it holds: a table defined inside a push level that has been popped is refused, as
-        /// its resolution refuses it, and a target over a column type a pop has dropped is resolved again.
+        /// Gets a value's content and its target, resolved for this type at each call (<see cref="Resolve"/>), as the
+        /// graph's targets resolve it (<see cref="FnTargets.Resolve"/>): a table defined inside a push level that has
+        /// been popped is refused, and a target over a column type a pop has dropped is resolved again.
         /// </summary>
         /// <exception cref="ArgumentException">The value is a default one; its target's signature is not this type's or
         /// names a type that is not registered; or its target is a table defined inside a push level that has been
@@ -477,34 +470,7 @@ namespace Eggnog
         (FnValue Content, FnTarget Target) Content(TFn value)
         {
             var content = value.Content ?? throw new ArgumentException($"A default {Name} applies nothing; make one with UnstableFn.Of or unstable-fn.", nameof(value));
-            if (resolved.TryGetValue(content.Target, out var target) == false)
-                return (content, resolved.GetOrAdd(content.Target, Resolve(content.Target)));
-
-            // Checked as a resolution checks it (FnTargets.Resolve): a table defined inside a popped level is refused
-            // with the same text, and a target over a type that a pop dropped is resolved again.
-            if (target.Table is { } table && PoppedHandles.IsPopped(table))
-                throw new ArgumentException(PoppedHandles.Message(table), "target");
-
-            if (HoldsPoppedType(target))
-            {
-                target = Resolve(content.Target);
-                resolved[content.Target] = target;
-            }
-
-            return (content, target);
-        }
-
-        /// <summary>
-        /// Gets whether a target holds a column type registered inside a push level that has been popped, a type the
-        /// store does not hold: that of a partially applied argument, an input or the output.
-        /// </summary>
-        static bool HoldsPoppedType(FnTarget target)
-        {
-            foreach (var type in target.Parameters)
-                if (PoppedHandles.IsPopped(type))
-                    return true;
-
-            return PoppedHandles.IsPopped(target.Output);
+            return (content, Resolve(content.Target));
         }
 
         /// <summary>
