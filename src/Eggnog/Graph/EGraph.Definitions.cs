@@ -9,8 +9,8 @@ namespace Eggnog
     public sealed partial class EGraph
     {
 
-        readonly Dictionary<string, TableHandle> tablesByName = new(StringComparer.Ordinal);
-        readonly Dictionary<string, Ruleset> rulesetsByName = new(StringComparer.Ordinal);
+        Dictionary<string, TableHandle> tablesByName = new(StringComparer.Ordinal);
+        Dictionary<string, Ruleset> rulesetsByName = new(StringComparer.Ordinal);
         TableHandle[] tables = Array.Empty<TableHandle>();
         ReadOnlyCollection<TableHandle> tablesView = Array.AsReadOnly(Array.Empty<TableHandle>());
         TableHandle?[] tablesByFunction = Array.Empty<TableHandle?>();
@@ -211,7 +211,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<TOut> DefineFunction<TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<TOut>(), name, TableKind.Function, Array.Empty<ColumnType>(), Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,
@@ -231,7 +233,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<T1, TOut> DefineFunction<T1, TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<T1, TOut>(), name, TableKind.Function, new ColumnType[] { Values.TypeOf<T1>() }, Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,
@@ -252,7 +256,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<T1, T2, TOut> DefineFunction<T1, T2, TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<T1, T2, TOut>(), name, TableKind.Function, new ColumnType[] { Values.TypeOf<T1>(), Values.TypeOf<T2>() }, Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,
@@ -274,7 +280,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<T1, T2, T3, TOut> DefineFunction<T1, T2, T3, TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<T1, T2, T3, TOut>(), name, TableKind.Function, new ColumnType[] { Values.TypeOf<T1>(), Values.TypeOf<T2>(), Values.TypeOf<T3>() }, Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,
@@ -297,7 +305,9 @@ namespace Eggnog
         /// <returns>The function.</returns>
         /// <exception cref="ArgumentException">The name is invalid or taken, a type is unknown, the merge is a
         /// default value, or the output is a sort and the merge is a function of values (<see
-        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes).</exception>
+        /// cref="FunctionMerge.Of{T}"/>; <c>New</c>, <c>Old</c> and an expression merge classes); or the merge is an
+        /// expression that holds a class constant the root may not use, or in which a table it calls or a term's
+        /// column type belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the root.</exception>
         public Function<T1, T2, T3, T4, TOut> DefineFunction<T1, T2, T3, T4, TOut>(string name, FunctionMerge<TOut> merge, FunctionOptions? options = null) =>
             DefineTable(static () => new Function<T1, T2, T3, T4, TOut>(), name, TableKind.Function, new ColumnType[] { Values.TypeOf<T1>(), Values.TypeOf<T2>(), Values.TypeOf<T3>(), Values.TypeOf<T4>() }, Values.TypeOf<TOut>(), TableSettings.Of(options), null, 0,
@@ -401,7 +411,7 @@ namespace Eggnog
                 if (rulesetsByName.ContainsKey(name))
                     throw new ArgumentException($"A ruleset named '{name}' is already defined.", nameof(name));
 
-                var ruleset = new Ruleset(this, name);
+                var ruleset = new Ruleset(this, name, Root.CurrentLevel);
                 rulesetsByName.Add(name, ruleset);
                 var next = new Ruleset[rulesets.Length + 1];
                 rulesets.CopyTo(next, 0);
@@ -524,9 +534,9 @@ namespace Eggnog
             DefineTable(() => sort.CreateUntypedConstructor(), name, TableKind.Constructor, Copy(keys), sort ?? throw new ArgumentNullException(nameof(sort)), TableSettings.Of(options), null, cost);
 
         /// <summary>
-        /// Defines a table: validates, then under the definition lock adds the engine function
-        /// (<see cref="AddEngineTable"/>, which enters the root's guard while the root is writable) and publishes the
-        /// handle.
+        /// Defines a table: validates, then under the definition lock checks that no column type was registered inside
+        /// a push level that has been popped, adds the engine function (<see cref="AddEngineTable"/>, which enters the
+        /// root's guard while the root is writable) and publishes the handle.
         /// </summary>
         T DefineTable<T>(Func<T> create, string name, TableKind kind, ColumnType[] keys, ColumnType? output, TableSettings settings, ValueLattice? lattice, ulong cost,
             FunctionMergeDefinition? merge = null)
@@ -574,6 +584,12 @@ namespace Eggnog
 
             lock (DefinitionLock)
             {
+                foreach (var key in keys)
+                    CheckOwnLevel(key);
+
+                if (output is not null)
+                    CheckOwnLevel(output);
+
                 if (tablesByName.ContainsKey(name))
                     throw new ArgumentException($"A table named '{name}' is already defined.", nameof(name));
 
@@ -594,6 +610,7 @@ namespace Eggnog
                 handle.Subsumable = subsumable;
                 handle.Function = function;
                 handle.Columns = columns;
+                handle.Level = Root.CurrentLevel;
                 if (handle is FunctionHandle functionHandle)
                 {
                     functionHandle.Lattice = lattice;
@@ -719,12 +736,65 @@ namespace Eggnog
         }
 
         /// <summary>
+        /// Captures the tables and the rulesets for a push's frame: the tables, their view and the tables by engine
+        /// function, published copy-on-write and kept by reference; a copy of the tables by name; the rulesets and
+        /// their view, kept by reference; a copy of the rulesets by name; and the global rules of each ruleset
+        /// (<see cref="Ruleset.CaptureRules"/>). Called under the definition lock, which every definition of a table, a
+        /// worklist, a ruleset or a global rule takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureDefinitions(RootFrame frame)
+        {
+            frame.Tables = tables;
+            frame.TablesView = tablesView;
+            frame.TablesByFunction = tablesByFunction;
+            frame.TablesByName = new Dictionary<string, TableHandle>(tablesByName, StringComparer.Ordinal);
+            frame.Rulesets = rulesets;
+            frame.RulesetsView = rulesetsView;
+            frame.RulesetsByName = new Dictionary<string, Ruleset>(rulesetsByName, StringComparer.Ordinal);
+            foreach (var ruleset in rulesets)
+                ruleset.CaptureRules(frame);
+        }
+
+        /// <summary>
+        /// Puts back the tables and the rulesets a push's frame captured (<see cref="CaptureDefinitions"/>), for its
+        /// pop, so a table, a worklist or a ruleset defined inside the level is in no catalog: the references are
+        /// written back, with volatile writes where lookups read them without the lock (<see cref="Tables"/>,
+        /// <see cref="TableOf"/>, <see cref="Rulesets"/>); the copies by name are installed as the live maps; and each
+        /// push-time ruleset gets its global rules back (<see cref="Ruleset.RestoreRules"/>). Called under the
+        /// definition lock.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreDefinitions(RootFrame frame)
+        {
+            tables = frame.Tables;
+            Volatile.Write(ref tablesView, frame.TablesView);
+            Volatile.Write(ref tablesByFunction, frame.TablesByFunction);
+            tablesByName = frame.TablesByName;
+            rulesets = frame.Rulesets;
+            Volatile.Write(ref rulesetsView, frame.RulesetsView);
+            rulesetsByName = frame.RulesetsByName;
+            foreach (var (ruleset, compiled, rules, rulesView) in frame.RulesetRules)
+                ruleset.RestoreRules(compiled, rules, rulesView);
+        }
+
+        /// <summary>
         /// Checks that a column type belongs to this graph.
         /// </summary>
         void CheckOwnType(ColumnType type)
         {
             if (ReferenceEquals(type.Store, Values) == false)
                 throw new ArgumentException($"Column type {type.Name} belongs to another graph.");
+        }
+
+        /// <summary>
+        /// Checks that a column type of a table being defined was not registered inside a push level that has been
+        /// popped. Called under the definition lock, under which the table records its own level.
+        /// </summary>
+        static void CheckOwnLevel(ColumnType type)
+        {
+            if (PoppedHandles.IsPopped(type))
+                throw new ArgumentException(PoppedHandles.Message(type));
         }
 
         /// <summary>

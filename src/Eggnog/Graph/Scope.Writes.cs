@@ -14,10 +14,13 @@ namespace Eggnog
         /// <typeparam name="TSort">The sort.</typeparam>
         /// <param name="term">The term.</param>
         /// <returns>The class, usable in this scope and its descendants; once this scope is disposed it refuses new calls
-        /// itself, and the class stays usable in its live descendants.</returns>
+        /// itself, and the class stays usable in its live descendants. Made at the root inside a push level, it stays
+        /// usable after the level's pop only as <see cref="ClassId"/> says.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">A subterm is a variable, or holds a class value this scope cannot use; nothing
-        /// is written.</exception>
+        /// <exception cref="ArgumentException">A subterm is a variable or holds a class value this scope cannot use; or
+        /// a table or column type the term uses, a function value's target and the types that target takes or returns
+        /// included, belongs to another graph or was defined inside a push level that has been popped. Nothing is
+        /// written.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen (write in a child of it) or faulted, or in use on
         /// another thread; or the call comes from a run observer or a user delegate the engine invoked; or a function a
         /// subterm reads has no value, and the terms made before it stand, as egglog's failed command keeps
@@ -28,8 +31,8 @@ namespace Eggnog
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and the
         /// scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the epochs
         /// ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the scope's reads
-        /// throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws the same
-        /// way.</exception>
+        /// throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>) gives back
+        /// what its levels used, every later call that needs an id or an epoch throws the same way.</exception>
         public TSort Make<TSort>(ConstructorTerm<TSort> term) where TSort : struct, ISort<TSort>
         {
             ArgumentNullException.ThrowIfNull(term);
@@ -74,20 +77,22 @@ namespace Eggnog
         /// <exception cref="FactConflictException">A function without a lattice holds another value, and the write is not
         /// made; or a merge the facts make merges two of its keys that hold different values, and the merge stands, the
         /// rebuild keeping one of the rows, as egglog's.</exception>
-        /// <exception cref="ArgumentException">A fact is a value equality that is not a function write or a
-        /// filter.</exception>
+        /// <exception cref="ArgumentException">A fact is a value equality that is not a function write or a filter; or
+        /// a table or column type it uses, a function value's target and the types that target takes or returns
+        /// included, belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen (write in a child of it) or faulted, or in use on
         /// another thread; or the call comes from a run observer or a user delegate the engine invoked.</exception>
         /// <exception cref="RuleEvaluationException">A primitive had no result or threw, or a merge failed, as egglog's
         /// failed command: while planning a fact, which keeps what it staged before, the facts before it standing; or
         /// while merging, and what the facts staged stands. The scope is not faulted. Or the call reported a merge
-        /// failure that an earlier write or run left unreported (<see cref="IsFaulted"/>): the scope is then
-        /// faulted.</exception>
+        /// failure that an earlier write or run left unreported (<see cref="IsFaulted"/>): the scope is then faulted.
+        /// Or, at the root, the call reported a merge failure that a push left recorded (<see cref="EGraph.Push"/>), as
+        /// one of its own: the root is not faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and the
         /// scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the epochs
         /// ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the scope's reads
-        /// throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws the same
-        /// way.</exception>
+        /// throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>) gives back
+        /// what its levels used, every later call that needs an id or an epoch throws the same way.</exception>
         public void Assume(params ReadOnlySpan<Fact> facts)
         {
             EnterWrite();
@@ -134,8 +139,8 @@ namespace Eggnog
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and the
         /// scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the epochs
         /// ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the scope's reads
-        /// throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws the same
-        /// way.</exception>
+        /// throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>) gives back
+        /// what its levels used, every later call that needs an id or an epoch throws the same way.</exception>
         public bool Union<TSort>(TSort a, TSort b) where TSort : struct, ISort<TSort>
         {
             EnterWrite();
@@ -178,8 +183,10 @@ namespace Eggnog
         /// <param name="term">The term: an application of a subsumable constructor (<see
         /// cref="ConstructorOptions.Subsumable"/>).</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">The constructor is not subsumable, or a subterm reads a function
-        /// (<c>Get</c> it first), computes, is a variable, or holds a class value this scope cannot use.</exception>
+        /// <exception cref="ArgumentException">The constructor is not subsumable; a subterm reads a function
+        /// (<c>Get</c> it first), computes, is a variable, or holds a class value this scope cannot use; or a table or
+        /// column type the term uses, a function value's target and the types that target takes or returns included,
+        /// belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen (write in a child of it) or faulted, or in
         /// use on another thread; or the call comes from a run observer or a user delegate the engine
         /// invoked.</exception>
@@ -188,8 +195,9 @@ namespace Eggnog
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and
         /// the scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the
         /// epochs ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the
-        /// scope's reads throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws
-        /// the same way.</exception>
+        /// scope's reads throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>)
+        /// gives back what its levels used, every later call that needs an id or an epoch throws the same
+        /// way.</exception>
         public void Subsume<TSort>(ConstructorTerm<TSort> term) where TSort : struct, ISort<TSort>
         {
             ArgumentNullException.ThrowIfNull(term);
@@ -228,7 +236,9 @@ namespace Eggnog
         /// <param name="rows">The rows, of subsumable relations (<see cref="RelationOptions.Subsumable"/>).</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
         /// <exception cref="ArgumentException">A fact is not a relation row, a relation is not subsumable, or a term in
-        /// a row is not ground or holds a class value this scope cannot use.</exception>
+        /// a row is not ground or holds a class value this scope cannot use; or a table or column type a row uses, a
+        /// function value's target and the types that target takes or returns included, belongs to another graph or was
+        /// defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen (write in a child of it) or faulted, or in
         /// use on another thread; or the call comes from a run observer or a user delegate the engine
         /// invoked.</exception>
@@ -237,8 +247,9 @@ namespace Eggnog
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), and
         /// the scope is not faulted. When the ids ran out, or the epochs before the merge, nothing is written. When the
         /// epochs ran out in the rebuild after the merge, the write stays, and if that rebuild left work undone the
-        /// scope's reads throw the same way (<see cref="Check"/>). Every later call that needs an id or an epoch throws
-        /// the same way.</exception>
+        /// scope's reads throw the same way (<see cref="Check"/>). Until a pop of the root (<see cref="EGraph.Pop"/>)
+        /// gives back what its levels used, every later call that needs an id or an epoch throws the same
+        /// way.</exception>
         public void Subsume(params ReadOnlySpan<Fact> rows)
         {
             EnterWrite();
@@ -277,8 +288,10 @@ namespace Eggnog
         /// <typeparam name="T">The application's type.</typeparam>
         /// <param name="term">The application: <c>f.Of(k)</c> of a function or a constructor.</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">The term is not an application of a function or a constructor, or a
-        /// term in its keys is a variable or holds a class value this scope cannot use.</exception>
+        /// <exception cref="ArgumentException">The term is not an application of a function or a constructor, or a term
+        /// in its keys is a variable or holds a class value this scope cannot use; or a table or column type the term
+        /// uses, a function value's target and the types that target takes or returns included, belongs to another
+        /// graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The function's merge is not a lattice and the scope is not the
         /// root, so it may not delete there; the scope is frozen or faulted, or in use on another thread; a function
         /// read in the keys has no value, and the terms the keys made before it stand, as egglog's failed command keeps
@@ -321,8 +334,10 @@ namespace Eggnog
         /// </summary>
         /// <param name="rows">The rows.</param>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">A fact is not a relation row, or a term in a row is a variable or holds a
-        /// class value this scope cannot use.</exception>
+        /// <exception cref="ArgumentException">A fact is not a relation row, or a term in a row is a variable or holds
+        /// a class value this scope cannot use; or a table or column type a row uses, a function value's target and the
+        /// types that target takes or returns included, belongs to another graph or was defined inside a push level
+        /// that has been popped.</exception>
         /// <exception cref="InvalidOperationException">As for <see cref="Delete{T}"/>. The row deletes nothing, and the
         /// rows before it stand.</exception>
         /// <exception cref="RuleEvaluationException">As for <see cref="Delete{T}"/>.</exception>
@@ -396,13 +411,16 @@ namespace Eggnog
         /// staged stands, as egglog's failed command keeps it, and the scope is not faulted. A flush before a later call
         /// fails that call, which writes nothing, and the batch goes on, as egglog's later commands do. Or the call, or
         /// a call of the batch, reported a merge failure that an earlier write or run, or a flush of the batch, left
-        /// unreported (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
+        /// unreported (<see cref="IsFaulted"/>): the scope is then faulted. Or, at the root, the batch's first flush
+        /// reported a merge failure that a push left recorded (<see cref="EGraph.Push"/>), as one of its own: the root
+        /// is not faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>), in a
         /// call of the batch or as it commits, and the scope is not faulted. When the ids ran out in a call, its fact
         /// writes nothing; when they or the epochs ran out before a flush's merge, the flush writes nothing, and the batch
         /// nothing more. When the epochs ran out in the rebuild after the merge, the flush stays written, and if that
-        /// rebuild left work undone the scope's reads throw the same way (<see cref="Check"/>). Every later call that needs
-        /// an id or an epoch throws the same way.</exception>
+        /// rebuild left work undone the scope's reads throw the same way (<see cref="Check"/>). Until a pop of the root
+        /// (<see cref="EGraph.Pop"/>) gives back what its levels used, every later call that needs an id or an epoch
+        /// throws the same way.</exception>
         public void Write(Action<ScopeWriter> write)
         {
             ArgumentNullException.ThrowIfNull(write);
@@ -444,7 +462,7 @@ namespace Eggnog
                 // scope, and takes a failure, so that the commit's flush makes only the batch's changes.
                 if (batch.IsEmpty == false)
                 {
-                    Runtime.TakeFailure();
+                    Engine.DropStaleFailure();
                     try
                     {
                         CatchUp();
@@ -486,7 +504,7 @@ namespace Eggnog
         {
             if (batch.IsEmpty == false)
             {
-                Runtime.TakeFailure();
+                Engine.DropStaleFailure();
                 try
                 {
                     batch.Commit();

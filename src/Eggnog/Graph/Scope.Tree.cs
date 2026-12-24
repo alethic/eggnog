@@ -153,12 +153,14 @@ namespace Eggnog
         /// when they outnumber the rows still current and number more than 16, and always when its scope freezes.
         /// </remarks>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread; or the call
-        /// comes from a run observer ("Not allowed inside a run observer"), from inside another call of its thread
-        /// domain (a query callback, a write), or from a primitive, lattice, filter or cost function.</exception>
+        /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread; or it is the
+        /// root and holds push levels (<see cref="EGraph.Push"/>), which must be popped first; or the call comes from a
+        /// run observer ("Not allowed inside a run observer"), from inside another call of its thread domain (a query
+        /// callback, a write), or from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="RuleEvaluationException">Below the root, a merge failure that an earlier write or run left
-        /// pending when the graph's epochs ran out in its rebuild (<see cref="IsFaulted"/>); the scope is then
-        /// faulted.</exception>
+        /// pending when the graph's epochs ran out in its rebuild; at the root, a merge failure that a push left
+        /// recorded (<see cref="EGraph.Push"/>) and no call has reported. The scope is then faulted
+        /// (<see cref="IsFaulted"/>).</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>) while the freeze
         /// brought the scope up to date: the scope is neither frozen nor faulted.</exception>
         public void Freeze()
@@ -181,11 +183,18 @@ namespace Eggnog
                 if (IsFrozen)
                     return;
 
+                // A frozen scope's children read its rows and ids, which a pop would take back, so a root that holds
+                // push levels does not freeze. Push and pop hold the guard, so the link read here is exact.
+                if (IsRoot && Volatile.Read(ref pushed) is { } frame)
+                    throw new InvalidOperationException($"Scope '{Path}' holds {frame.Level.Depth} push level(s) (EGraph.Push); pop them before freezing it.");
+
                 // A child is brought up to date first, its staged writes flushed and its layer rebuilt; a failure the
-                // catch-up leaves recorded faults it. The root is left to the engine's freeze, which rebuilds it.
+                // catch-up leaves recorded faults it. Only a stale record of a failure is dropped first, so a failure
+                // that an earlier call left held keeps its detail. The root is left to the engine's freeze, which
+                // rebuilds it.
                 if (IsRoot == false)
                 {
-                    Runtime.TakeFailure();
+                    Engine.DropStaleFailure();
                     try
                     {
                         CatchUp();
@@ -214,7 +223,9 @@ namespace Eggnog
         /// <summary>
         /// Defines a rule local to this scope: active in it and its descendants, scheduled with
         /// <paramref name="ruleset"/>. The engine rule is global; only the schedule's choice of rules makes it local.
-        /// Its class constants may come from this scope or its ancestors. It is freed when the scope is released.
+        /// Its class constants may come from this scope or its ancestors, and one the root returned inside a push level
+        /// that has been popped only as <see cref="ClassId"/> says. It is freed when the scope is released; one defined
+        /// at the root while it holds a push level goes at that level's pop (<see cref="EGraph.Pop"/>).
         /// </summary>
         /// <remarks>
         /// Its value constants are interned when it is defined, into the graph's pools, which every scope shares: they
@@ -225,7 +236,8 @@ namespace Eggnog
         /// <param name="name">The rule's name.</param>
         /// <param name="define">Collects the rule.</param>
         /// <returns>The rule.</returns>
-        /// <exception cref="ArgumentException">The ruleset belongs to another graph, or the name is empty.</exception>
+        /// <exception cref="ArgumentException">The ruleset belongs to another graph or was defined inside a push level
+        /// that has been popped, or the name is empty.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen, faulted, or in use on another thread; or the
         /// call comes from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
@@ -248,6 +260,10 @@ namespace Eggnog
             {
                 if (IsFrozen)
                     throw new InvalidOperationException($"Scope '{Path}' is frozen; its local rules are fixed");
+
+                // Tested under the guard: a pop holds the root's, and a child's root is frozen and holds no level.
+                if (PoppedHandles.IsPopped(ruleset))
+                    throw new ArgumentException(PoppedHandles.Message(ruleset), nameof(ruleset));
 
                 if (Guard.InObserver)
                     throw new InvalidOperationException("Not allowed inside a run observer");
@@ -287,7 +303,8 @@ namespace Eggnog
         /// <param name="define">Called once for each rule with its builder: declares the variables, adds the conditions
         /// (When and Where) and returns the two sides, each of which must be a pattern.</param>
         /// <returns>The two rules.</returns>
-        /// <exception cref="ArgumentException">The ruleset belongs to another graph, or the name is empty.</exception>
+        /// <exception cref="ArgumentException">The ruleset belongs to another graph or was defined inside a push level
+        /// that has been popped, or the name is empty.</exception>
         /// <exception cref="InvalidOperationException">As for <see cref="DefineRule"/>.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
         /// <exception cref="RuleDefinitionException">A rule is not valid; nothing is registered.</exception>
@@ -311,6 +328,10 @@ namespace Eggnog
             {
                 if (IsFrozen)
                     throw new InvalidOperationException($"Scope '{Path}' is frozen; its local rules are fixed");
+
+                // Tested under the guard: a pop holds the root's, and a child's root is frozen and holds no level.
+                if (PoppedHandles.IsPopped(ruleset))
+                    throw new ArgumentException(PoppedHandles.Message(ruleset), nameof(ruleset));
 
                 if (Guard.InObserver)
                     throw new InvalidOperationException("Not allowed inside a run observer");
@@ -351,6 +372,31 @@ namespace Eggnog
         /// Gets the compiled local rules, in definition order (a snapshot read without locks).
         /// </summary>
         internal CompiledRule[] LocalCompiled => Volatile.Read(ref localCompiled);
+
+        /// <summary>
+        /// Captures the root's local rules for a push's frame, as published: the compiled rules and their view, written
+        /// copy-on-write and kept by reference. Called on the root, under the graph's definition lock and the root's
+        /// guard, which every local rule's definition takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureLocalRules(RootFrame frame)
+        {
+            frame.LocalCompiled = localCompiled;
+            frame.LocalRulesView = localRulesView;
+        }
+
+        /// <summary>
+        /// Puts back the root's local rules a push's frame captured (<see cref="CaptureLocalRules"/>), for its pop, so
+        /// a local rule defined inside the level is not among them: with volatile writes, since runs and
+        /// <see cref="LocalRules"/> read them without locks. Called on the root, under the graph's definition lock and
+        /// the root's guard.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreLocalRules(RootFrame frame)
+        {
+            Volatile.Write(ref localCompiled, frame.LocalCompiled);
+            Volatile.Write(ref localRulesView, frame.LocalRulesView);
+        }
 
         /// <summary>
         /// Creates a transient child for one query on this frozen scope: a new engine child, counted in this scope's
@@ -501,7 +547,7 @@ namespace Eggnog
             try
             {
                 var plans = IsRoot ? new List<Relations.EGraphRuleId>() : CollectPlanRules(held);
-                Runtime.TakeFailure();
+                Engine.DropStaleFailure();
                 try
                 {
                     Engine.Freeze(plans);

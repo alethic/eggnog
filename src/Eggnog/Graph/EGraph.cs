@@ -15,13 +15,28 @@ namespace Eggnog
     /// Threads: rule, ruleset and query definitions may be made from any thread at any time and take part from the next
     /// iteration of every run, in the iterations where they may run. A table definition may be made from any thread
     /// once the root is frozen; while it is not, it throws <see cref="InvalidOperationException"/> if another thread is
-    /// using the root at that moment. Sorts and value types may be registered from any thread. User delegates the
-    /// engine invokes (primitives, lattices, filters, cost functions) must not call into a graph.
+    /// using the root at that moment. Sorts and value types may be registered from any thread. While a push or pop of
+    /// the root (<see cref="Push"/>, <see cref="Pop"/>) copies or restores the graph, the rulesets, global rules,
+    /// queries, sorts, value types and container types of a kind whose environment is registered that other threads
+    /// define, and the schedulers they add or remove, wait for it. A rule local to the root throws while a push or pop
+    /// runs, as while a run uses the root; a table definition, the first container type of a kind or the first of a
+    /// kind that holds classes throws so when it comes before the copy, while a push brings the root up to date, and
+    /// one that comes during the copy or restore waits for it, then throws if the push or pop still holds the root, and
+    /// otherwise proceeds. User delegates the engine invokes (primitives, lattices, filters, cost functions) must not
+    /// call into a graph.
     /// </para>
     /// <para>
     /// Every scope is a context of one e-graph, the <see cref="Root"/> included, and a child costs in proportion to
     /// what it touches. A graph defined with nothing written at its root serves an empty frozen root, a frozen
     /// scope per schema (children of the root), and a transient child per query beneath it.
+    /// </para>
+    /// <para>
+    /// Push and pop: <see cref="Push"/> and <see cref="Pop"/> are egglog's, at the writable root. The tables, rulesets,
+    /// rules, queries, schedulers, sorts and value and container types defined while the root holds a push level belong
+    /// to that level and go at its pop, so their names may be used again; a query disposed or a scheduler removed while
+    /// the level is open comes back at its pop; and the ids, epochs and scheduler numbers given out while it is open
+    /// are given out again after it. A definition or registration that waits for a push or pop on another thread
+    /// belongs to the level open when it lands.
     /// </para>
     /// </remarks>
     public sealed partial class EGraph
@@ -109,10 +124,11 @@ namespace Eggnog
 
         /// <summary>
         /// Gets how far the graph has used its interned values, ids and epochs, none of which a disposed scope gives
-        /// back: a snapshot, from any thread, at the cost of two counter reads and a sum over the intern pools. A host
-        /// that keeps a graph for a long time watches <see cref="GraphUsage.FractionUsed"/> and retires the graph before
-        /// it reaches 1, when the next write, run or child that needs an id or an epoch throws
-        /// <see cref="OverflowException"/>.
+        /// back, while a pop of the root (<see cref="Pop"/>) gives back the ids and epochs used inside its levels, the
+        /// containers made there and the types registered there with their values: a snapshot, from any thread, at the
+        /// cost of two counter reads and a sum over the intern pools. A host that keeps a graph for a long time watches
+        /// <see cref="GraphUsage.FractionUsed"/> and retires the graph before it reaches 1, when the next write, run or
+        /// child that needs an id or an epoch throws <see cref="OverflowException"/>.
         /// </summary>
         public GraphUsage Usage
         {
@@ -129,11 +145,19 @@ namespace Eggnog
         internal Relations.EGraph Engine { get; }
 
         /// <summary>
-        /// Gets the lock of definitions: table, sort, ruleset, query and rule definitions and container type registrations
-        /// take it; so do the schedulers' additions and removals, the building of a rule's scheduled form at its first
-        /// step and its freeing when the scope of a local rule is released; and so does a scope's freeze around the
-        /// engine freeze, which lists the schedulers' rules it plans under it. Nothing blocks while holding it except
-        /// engine definitions and a freeze's engine work; guards never block.
+        /// Gets the lock of definitions: table, sort, ruleset, query and rule definitions take it, and so does a
+        /// container or function sort registration that registers its type, from before it looks up its types until the
+        /// type is registered; so do the schedulers' additions and removals, the building of a rule's scheduled form at
+        /// its first step and its freeing when the scope of a local rule is released; so does a scope's freeze around
+        /// the engine freeze, which lists the schedulers' rules it plans under it; and so do the root's push and pop,
+        /// with the value store's lock inside it (<see cref="ValueStore.DefinitionSync"/>), from a push's first capture
+        /// until its last level is linked or, when the push fails, until the levels it opened are closed again, and
+        /// around a pop's restores, so no definition or registration lands in the middle of a copy or a restore. A push
+        /// takes it only once it has brought the root up to date, so the merge functions its
+        /// catch-up runs hold no lock of the graph's. A disposed query's inline free takes it only when it is free at
+        /// once, and otherwise leaves the free to the graph's next drain (<see cref="CompiledQuery"/>), so a disposal
+        /// never waits for it. Nothing blocks while holding it except engine definitions, a freeze's engine work, and a
+        /// push's copies and a pop's restores; guards never block.
         /// </summary>
         internal object DefinitionLock { get; } = new();
 
@@ -159,8 +183,8 @@ namespace Eggnog
 
         /// <summary>
         /// Gets the number of engine calls that may run user delegates (runs, queries, flushes, freezes) in progress on
-        /// any thread: while it is not zero, a disposed query hands its variants to the graph instead of freeing them.
-        /// One volatile read.
+        /// any thread: while it is not zero, a disposed query leaves its variants to the graph's next drain instead of
+        /// freeing them inline (<see cref="FreeDeferred"/>). One volatile read.
         /// </summary>
         internal int ActiveEngineCalls => Volatile.Read(ref engineCalls);
 
@@ -217,7 +241,8 @@ namespace Eggnog
         internal EGraphOptions Options { get; }
 
         /// <summary>
-        /// Gets the root's origin.
+        /// Gets the graph's first origin: the root's while it holds no push level (<see cref="Scope.Origin"/>), and the
+        /// last of every origin's chain of parents.
         /// </summary>
         internal ScopeOrigin RootOrigin { get; }
 
@@ -240,6 +265,56 @@ namespace Eggnog
                 return table;
 
             throw new ArgumentException($"Function {function} is not a table of this graph.", nameof(function));
+        }
+
+        /// <summary>
+        /// Captures the lowered forms and the lowering log for a push's frame, after its drain and after the captures
+        /// of the owners (<see cref="CaptureDefinitions"/>, <see cref="Scope.CaptureLocalRules"/>,
+        /// <see cref="CaptureLiveQueries"/>, <see cref="CaptureSchedulers"/>): the variants of every owner the frame
+        /// holds (<see cref="RuleVariants.CaptureForms"/>), the rulesets' rules, the root's local rules, the live
+        /// queries, and the query and action of every scheduled rule of a live scheduler; and the pairs of
+        /// <see cref="VariantsByDescription"/>. Called under the definition lock and the root's guard, which keep out
+        /// every lowering and every free of a variant while the root is writable.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureLowering(RootFrame frame)
+        {
+            foreach (var (_, compiled, _, _) in frame.RulesetRules)
+                foreach (var rule in compiled)
+                    rule.Variants.CaptureForms(frame);
+
+            foreach (var rule in frame.LocalCompiled)
+                rule.Variants.CaptureForms(frame);
+
+            foreach (var query in frame.Queries)
+                query.Variants.CaptureForms(frame);
+
+            foreach (var (_, rules) in frame.SchedulerRules)
+            {
+                foreach (var scheduled in rules.Values)
+                {
+                    scheduled.Query.CaptureForms(frame);
+                    scheduled.Action.CaptureForms(frame);
+                }
+            }
+
+            frame.LoweringLog = VariantsByDescription.ToArray();
+        }
+
+        /// <summary>
+        /// Puts back the lowered forms and the lowering log a push's frame captured (<see cref="CaptureLowering"/>),
+        /// for its pop: each owner's variants (<see cref="RuleVariants.RestoreForms"/>), then the log, cleared and
+        /// refilled in place, since only tests read it. Called under the definition lock and the root's guard.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreLowering(RootFrame frame)
+        {
+            foreach (var (variants, semiNaive, naive) in frame.Forms)
+                variants.RestoreForms(semiNaive, naive);
+
+            VariantsByDescription.Clear();
+            foreach (var (description, variant) in frame.LoweringLog)
+                VariantsByDescription[description] = variant;
         }
 
     }

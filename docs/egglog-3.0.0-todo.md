@@ -251,3 +251,46 @@ One more overlaps Eggnog's own open work. It is to be evaluated once a release c
   later empty header ([decisions](engine/decisions.md), row 19). Compare #1052 with that commit, and port it if it gains
   as much with more fidelity. The cache commit, on the branch `idle-rule-cache`, keeps iteration rule lists on a scope
   and is decided separately (roadmap, "Idle local rules").
+
+Upstream `main` at `04249aea` (2026-12-20) has more that bears on push and pop, some of it from before `0df778b0`.
+egglog's push and pop themselves are the same at 3.0.0 and there, only at other lines (at `v3.0.0`,
+`src/lib.rs:697-702`, `708-721`, `1768-1783` and `2900`), so following 3.0.0 changes nothing in Eggnog's
+([decisions](engine/decisions.md), rows 24 and 25). These are to be evaluated once a release contains them:
+
+- [ ] **Table identities** (#1003, `77e75ed8`, *behaviour*). Each table has an identity that a restore never gives out
+  again, and a table action holds it and the table's name. The registry stays shared by every copy, and its lookups by
+  name and `table_sizes` skip an action whose table is not live (`TableAction::is_live`), so a table that a `pop`
+  dropped reads as missing: main's fix of defect 29. A program then gets Eggnog's result, but for a name registered
+  both before a push and inside it, which main reads as missing after the pop and Eggnog's restored registry resolves
+  to the earlier table. The identity and the name also take part in the action's equality, which ends the alias of
+  defect 31. Upstream at `04249aea`: `core-relations/src/free_join/mod.rs:154-169`, `egglog-bridge/src/lib.rs:86-92`,
+  `1485-1494`, `1523-1531`, `src/exec_state.rs:719-734`. Eggnog: at a re-pin past it, decisions row 24, defects 29 and
+  31, and the comments on `ActionRegistry` and `SaveRoot` (`Relations/Bridge/ActionRegistry.cs`,
+  `Relations/Bridge/EGraph.Snapshots.cs`) are to say what main does.
+- [ ] **Fresh names for the schedulers' decided tables** (#1005, `ea9f1fa9` from #1007). A scheduler's decided table is
+  registered under a fresh `scheduler_decided` name, where at `5e655cae` and 3.0.0 each is registered as `backend`
+  (`src/scheduler.rs:343` at `5e655cae`, `389` at `v3.0.0`): with schedulers added before a push and inside it, that is
+  the name #1003 leaves resolving otherwise than Eggnog after the pop. Upstream at `04249aea`:
+  `src/scheduler.rs:495-497`. Eggnog: a worklist is an internal table, never entered among the user's table names
+  (`src/Eggnog/Scheduling/ScheduledRule.cs`).
+- [ ] **Fresh ids reserved per execution state** (#954, `b846a005` with `5e36ce77`, *behaviour*). Each execution state
+  takes ids in blocks of 256 and gives a block's unused tail to a recycled list, which later states take from first,
+  and a counter's clone copies only the high-water mark. After a pop ids start from the push's mark, and the first ids
+  a level gives out may come from ranges recycled below it, so a class made inside a level could pass the `ClassId`
+  rule's test, a cell below the id counter at the push, and name no class of the restored graph. Decide it as an
+  engine item before following it: keep exact counters, or follow it and have the save record the recycled ranges for
+  the rule. Upstream at `04249aea`: `core-relations/src/free_join/mod.rs:333-433`, `667-682`,
+  `egglog-bridge/src/lib.rs:37`, `214`. Eggnog: `Relations/Database/CounterSet.cs`, `src/Eggnog/Graph/ClassChecks.cs`
+  (decisions row 25).
+- [ ] **Rule data shared across copies** (#1039, `028bb375`, `bc441c5c`). A bridge rule's query and a frontend rule's
+  core are `Arc`s, which every copy of the e-graph shares, as Eggnog's `RuleTable.Clone` shares the rules; what a pop
+  restores is the same. Upstream at `04249aea`: `egglog-bridge/src/lib.rs:1181-1183`, `src/ast/mod.rs:57-58`. Eggnog:
+  `Relations/Bridge/RuleTable.cs`.
+- [ ] **Incremental rebuilds chosen by staleness** (#1060, `5ec48a00`, `b789a1d8`; #1061, `b5385038`). A table of up to
+  100 rows always rebuilds with a full scan; a larger one rebuilds incrementally when visiting its dirty ids costs no
+  more than the scan and either refreshing its stale index rows as well costs no more either or the full scans it chose
+  while the index was stale add up to the refresh (`full_scan_credit`). A table's clone starts the credit at 0, as it
+  starts its subset tracker over, so decisions row 24's paragraph on exactness holds, at other lines; if Eggnog follows
+  the rule, its copy starts the credit over too. Eggnog's incremental path stages the full path's writes (row 24), so
+  the path a rebuild takes changes no result here. Upstream at `04249aea`: `core-relations/src/table/rebuild.rs:61-75`,
+  `309`, `329-351`, `core-relations/src/table/mod.rs:262-300`. Eggnog: `Relations/Tables/SortedWritesTable.Rebuild.cs`.

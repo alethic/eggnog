@@ -492,6 +492,50 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
+        /// A term extracted inside a level renders the same text after the restore, which drops or gives out again what
+        /// the level made that the term names: a <see cref="VecSort"/> vector interned inside, a value of a base type
+        /// registered inside, and a function value, whose id the function value interned first after the restore takes
+        /// again.
+        /// </summary>
+        [Fact]
+        public void ATermExtractedInsideALevelRendersTheSameTextAfterTheRestore()
+        {
+            var fx = new ExtractionFixture();
+            var e = fx.EGraph;
+            var node = new EqSort("Node");
+            var vec = new VecSort("VecI", fx.I64);
+            string[] targets = ["inside", "after"];
+            var fn = new FunctionSort("Fn", id => (targets[id], Array.Empty<Sort>()), e.BaseValues.GetTypeId<StringCodec, string>());
+            var i32 = new BaseSort<Int32Codec, int>("i32");
+            var snapshot = e.SaveRoot();
+
+            var function = e.GetContainerValue(new FunctionContainer(0, default, []));
+            var i32Type = e.BaseValues.RegisterType<Int32Codec, int>();
+            var holder = e.AddTable(new FunctionConfig
+            {
+                Schema = [ColumnTy.Base(i32Type), ColumnTy.Id, ColumnTy.Id, ColumnTy.Id],
+                Default = DefaultVal.FreshId,
+                Merge = MergeFn.UnionId,
+                Name = "holder",
+                CanSubsume = true,
+            });
+            fx.Schema.Declare(holder, new FunctionSignature { Inputs = [i32, vec, fn], Output = node, IsConstructor = true, Cost = 1 });
+            var items = e.GetContainerValue(new Relations.VecContainer(false, [fx.Int(1).Rep, fx.Int(2).Rep]));
+            var held = fx.Make(holder, e.BaseValues.Get<Int32Codec, int>(7), items, function);
+            var term = Extractor.CreateOnDemand(fx.Schema).ExtractTerm(node, held);
+            var text = term.ToString();
+            Assert.Equal("(holder 7 (vec-of 1 2) (unstable-fn \"inside\"))", text);
+
+            e.RestoreRoot(snapshot);
+            e.Root.CheckInvariants();
+            Assert.Throws<InvalidOperationException>(() => e.BaseValues.GetTypeId<Int32Codec, int>());
+            Assert.Equal(function, e.GetContainerValue(new FunctionContainer(1, default, [])));
+            Assert.Equal(text, term.ToString());
+            var dag = new TermDag();
+            Assert.Equal(text, dag.ToString(term.AddTo(dag)));
+        }
+
+        /// <summary>
         /// Three nested levels restore innermost first, each to its own save; a restore out of order, or of a level
         /// restored already, is refused.
         /// </summary>

@@ -142,6 +142,12 @@ namespace Eggnog.Relations
         /// frozen, before the save takes the e-graph's definition locks, so the merge functions it runs hold the domain
         /// alone, as in any flush.
         /// </para>
+        /// <para>
+        /// The library's push catches up first, through this member, before it takes its own definition locks, and
+        /// leaves a failure the catch-up recorded as this member leaves it, for the library's next call that takes a
+        /// failure; the save's own catch-up then finds nothing to do (<see cref="NeedsCatchUp"/>), so no merge function
+        /// runs under the library's locks.
+        /// </para>
         /// </remarks>
         /// <exception cref="OverflowException">The clock or the ids ran out.</exception>
         internal void CatchUpForSave()
@@ -172,6 +178,18 @@ namespace Eggnog.Relations
             if (staged)
                 FlushCore(throwOnFailure: false);
         }
+
+        /// <summary>
+        /// Gets whether a save's catch-up has work at the root (<see cref="CatchUpForSave"/>): host writes staged here,
+        /// a union-find that grew since the last rebuild, or tables notified. The library's push catches the root up
+        /// before it takes its own definition locks and checks, in DEBUG builds, that this is <c>false</c> when it
+        /// saves, so that the save's catch-up merges nothing and runs no merge function under those locks. Three
+        /// tests, read on the thread that has the root to itself, as the library's guard of the root gives it.
+        /// </summary>
+        internal bool NeedsCatchUp =>
+            hostWrites.IsEmpty == false
+            || context.DisplacedCount != context.JournalMark
+            || context.Database.Catalog.Notifications.IsEmpty == false;
 
         /// <summary>
         /// Rebuilds the context (<see cref="Context.Rebuild"/>, the one loop of every level): makes a child's rows

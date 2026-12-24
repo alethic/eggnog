@@ -96,8 +96,11 @@ namespace Eggnog
         /// <remarks>Only where the scope may delete, as a rule that deletes.</remarks>
         /// <param name="table">The relation, function or constructor, of the call's graph.</param>
         /// <param name="keys">One value per key column.</param>
-        /// <exception cref="ArgumentException">The table, or a value, is not one the call may write: below the root, a
-        /// function whose merge is not a lattice.</exception>
+        /// <exception cref="ArgumentException">The table, or a value, is not one the call may write: a table of another
+        /// graph or one defined inside a push level that has been popped (<see cref="EGraph.Pop"/>), or, below the
+        /// root, a function whose merge is not a lattice; or a value that is or holds a function value whose target, or
+        /// a type that target takes or returns, belongs to another graph or was defined inside such a
+        /// level.</exception>
         public void Remove(TableHandle table, params ReadOnlySpan<object> keys) => Tables.Remove(table, keys);
 
         /// <inheritdoc />

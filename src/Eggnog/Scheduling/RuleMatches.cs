@@ -17,6 +17,7 @@ namespace Eggnog
         readonly ColumnType[] types;
         readonly Scope scope;
         readonly List<int> chosen = new();
+        bool ended;
 
         /// <summary>
         /// Initializes a new instance.
@@ -93,12 +94,23 @@ namespace Eggnog
         internal List<int> Chosen => chosen;
 
         /// <summary>
+        /// Ends the <see cref="IRuleScheduler.FilterMatches"/> call that was given the matches: they answer no value
+        /// after, since the step goes on to reorder the cells they read.
+        /// </summary>
+        internal void End() => ended = true;
+
+        /// <summary>
         /// Gets the value of variable <paramref name="variable"/> in match <paramref name="index"/>.
         /// </summary>
         /// <exception cref="ArgumentException">No variable of the match has the name.</exception>
+        /// <exception cref="InvalidOperationException">The <see cref="IRuleScheduler.FilterMatches"/> call that was
+        /// given the matches has returned.</exception>
         internal object Get(int index, string variable)
         {
             ArgumentNullException.ThrowIfNull(variable);
+            if (ended)
+                throw new InvalidOperationException("A rule's matches are valid only during the FilterMatches call they were given to.");
+
             for (var i = 0; i < types.Length; i++)
                 if (string.Equals(Variables[i], variable, StringComparison.Ordinal))
                     return types[i].DecodeObject(cells[index * types.Length + i], scope);

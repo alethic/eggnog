@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace Eggnog
 {
@@ -34,6 +35,12 @@ namespace Eggnog
         /// so that ordering a map's entries at the root allocates no comparison.
         /// </summary>
         Comparison<(uint Key, uint Value)>? rootKeyOrder;
+
+        /// <summary>
+        /// The order of entries by their keys' content order, the key type's (<see cref="ColumnType{T}.Compare"/>),
+        /// made on first use, so that ordering a map's entries by value allocates no comparison.
+        /// </summary>
+        Comparison<KeyValuePair<TKey, TValue>>? valueKeyOrder;
 
         /// <summary>
         /// Initializes a new instance.
@@ -316,8 +323,8 @@ namespace Eggnog
 
         /// <summary>
         /// Compares two maps' cells as <see cref="CompareValues"/> compares the maps: a map of values by its entries,
-        /// decoded; a map of classes through its keys' and values' cells, which order as its classes do, so that it
-        /// compares without a scope.
+        /// decoded; a map whose keys or values involve classes through its keys' and values' cells, which order as its
+        /// keys and values do, so that it compares without a scope.
         /// </summary>
         /// <param name="x">One cell.</param>
         /// <param name="y">The other cell.</param>
@@ -347,7 +354,8 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets a map's entries' cells in key order, the content order of <see cref="CompareValues"/>.
+        /// Gets a map's entries' cells in their keys' content order, as <see cref="Entries(Map{TKey, TValue})"/> sorts
+        /// the entries.
         /// </summary>
         (uint Key, uint Value)[] Entries(uint cell, Relations.ContainerView view)
         {
@@ -366,6 +374,26 @@ namespace Eggnog
         /// </summary>
         static Comparison<(uint Key, uint Value)> KeyOrder(ColumnType<TKey> key, Relations.ContainerView view) =>
             (a, b) => key.CompareCells(a.Key, b.Key, view);
+
+        /// <summary>
+        /// Gets a map's entries in their keys' content order, as <see cref="Entries(uint, Relations.ContainerView)"/>
+        /// sorts their cells. What the key type refuses, such as a function value of a table defined inside a push
+        /// level that has been popped, throws as it is, not wrapped by the sort.
+        /// </summary>
+        KeyValuePair<TKey, TValue>[] Entries(Map<TKey, TValue> map)
+        {
+            var entries = new List<KeyValuePair<TKey, TValue>>(map).ToArray();
+            try
+            {
+                Array.Sort(entries, valueKeyOrder ??= (p, q) => key.CompareValues(p.Key, q.Key));
+            }
+            catch (InvalidOperationException sort) when (sort.InnerException is { } refusal)
+            {
+                ExceptionDispatchInfo.Throw(refusal);
+            }
+
+            return entries;
+        }
 
         /// <inheritdoc />
         public void AppendDistinctElements(uint cell, Relations.ContainerView view, List<(ColumnType Type, uint Cell)> destination) =>
@@ -471,14 +499,37 @@ namespace Eggnog
             new($"Two keys of the map {map} are distinct in their order but one value to {key.Name}, which stores them in one cell: the type's comparer must agree with its equality.", nameof(map));
 
         /// <summary>
-        /// Compares two maps in element order, as <see cref="Map{TKey, TValue}.CompareTo"/> does: their entries in key
-        /// order, each by key then value, a shorter prefix first. An order given to <see cref="ValueStore.Register{T}"/>
-        /// is not the element order, so it orders neither the keys nor the maps. Never interns.
+        /// Compares two maps as <see cref="CompareCells"/> compares their cells: their entries in key order, each by
+        /// key then value, a shorter prefix first. A map of values compares in element order, as
+        /// <see cref="Map{TKey, TValue}.CompareTo"/> does, and an order given to <see cref="ValueStore.Register{T}"/>
+        /// is not the element order, so it orders neither the keys nor the maps. A map whose keys or values involve
+        /// classes, as function values do (<see cref="ColumnType.HoldsClasses"/>), compares its entries sorted in their
+        /// keys' content order, each in its key's and its value's (<see cref="ColumnType{T}.Compare"/>), which orders
+        /// classes by id, as the element order does, and function values by the cells the graph minted for them, as
+        /// egglog orders them. Never interns.
         /// </summary>
         /// <param name="x">One map.</param>
         /// <param name="y">The other map.</param>
         /// <returns>The order.</returns>
-        internal override int CompareValues(Map<TKey, TValue> x, Map<TKey, TValue> y) => x.CompareTo(y);
+        internal override int CompareValues(Map<TKey, TValue> x, Map<TKey, TValue> y)
+        {
+            if (rebuildKeys == false && rebuildValues == false)
+                return x.CompareTo(y);
+
+            var left = Entries(x);
+            var right = Entries(y);
+            for (var i = 0; i < left.Length && i < right.Length; i++)
+            {
+                var order = key.CompareValues(left[i].Key, right[i].Key);
+                if (order == 0)
+                    order = value.CompareValues(left[i].Value, right[i].Value);
+
+                if (order != 0)
+                    return order;
+            }
+
+            return left.Length.CompareTo(right.Length);
+        }
 
         /// <inheritdoc />
         internal override bool ValuesEqual(Map<TKey, TValue> x, Map<TKey, TValue> y)

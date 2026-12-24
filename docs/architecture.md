@@ -83,7 +83,11 @@ Definitions are never sealed. Rules, rulesets and queries may be defined from an
 from the next iteration of every run, in the iterations where they may run (sections 2.3 and 2.5). A table definition
 may be made from any thread once the root is frozen; before that it throws `InvalidOperationException` if another
 thread is using the root at that moment. Definitions are taken under the graph's definition lock and published
-copy-on-write to the engine.
+copy-on-write to the engine. While a push or pop of the root (section 2.8) copies or restores the graph, definitions
+and type registrations on other threads wait for it. A table definition, and a kind's first container type or its
+first that holds classes, enter the root as well, so they throw if the push or pop holds the root when they come or
+once they have waited; a rule local to the root throws while either runs, as any call of the root does while another
+thread uses it. What is defined while the root holds a push level goes at the level's pop.
 
 `EGraphOptions` sets the root's degree of parallelism (default 1: serial and deterministic; 0 for every processor, as
 egglog's `-j 0` when `RAYON_NUM_THREADS` is unset) and whether rule statistics record each rule's query plan.
@@ -96,9 +100,14 @@ A column holds either a class or a value.
   is registered with `EGraph.DefineSort<TSort>(name)`. A `ClassId` carries the scope that returned it (its origin): it
   is usable in that scope and its descendants, and every entry point that takes one checks this and throws
   `ArgumentException` otherwise. Disposing the scope does not change that: its classes stay usable in its live
-  descendants and in its calls already in progress, which keep it from being released. Only the library makes
-  `ClassId`s; `default(ClassId)` names no class. Two `ClassId`s of one class may differ (`Find` returns the canonical
-  one), so classes are compared with `Scope.AreEqual`.
+  descendants and in its calls already in progress, which keep it from being released. At the root each push level
+  has an origin of its own (section 2.8), so a `ClassId` the root returned inside a level falls off the root's chain at
+  the level's pop. It still passes when its identifier was given out before the push of every popped level it was
+  returned in, and then names that identifier's class in the restored graph, with the unions made inside the levels
+  undone, as egglog's raw value does; one whose identifier was given out inside a popped level is refused, since the
+  pop gives that identifier out again (decision 25 of [`engine/decisions.md`](engine/decisions.md)). Only the library
+  makes `ClassId`s; `default(ClassId)` names no class. Two `ClassId`s of one class may differ (`Find` returns the
+  canonical one), so classes are compared with `Scope.AreEqual`.
 - **Value types** are plain .NET values. Built in: `long`, `int`, `bool`, `double` (egglog's `f64`, with its
   `OrderedFloat` semantics: both zeros are one value, and so are all NaNs, which equal each other and sort above every
   other value; each reads back as the one the graph interned first), `string`, `BigInteger` (egglog's `BigInt`, rendered as egglog renders it, `(from-string "123")`),
@@ -209,13 +218,15 @@ A column holds either a class or a value.
     makes its term where the context writes, a function reads its row where the context reads, and a primitive runs
     where its access is allowed. Anywhere else the application fails, egglog's panic: in a rule, it needs `Naive()`
     to read a function.
-  - Its cell is a container id. Its arguments may hold classes whatever the sort's inputs, so a value that holds
-    classes is a container of classes, as above, rebuilt when they merge and made at a writable root or in a writable
-    child's own container layers, whenever its type was registered, while the root was frozen too. A nested function
-    value is rebuilt when it holds classes, where egglog's `rebuild_contents` decides by its sort's inputs. For the same
-    reason the type counts as one of classes, so a set, a vector, a pair, a map or a multiset of function values is a
-    container of classes, made as above, and rebuilds the values it holds, which egglog's leaves stale when the sort's
-    inputs hold no classes, a lasting departure (decisions row 9).
+  - Its cell is a container id, and the graph orders function values by it, as egglog orders them by their containers'
+    ids (`src/sort/set.rs:7`, `122`; `src/lib.rs:456-461`): host reads that list rows and `ColumnType<T>.Compare` order
+    them so, not by name. Its arguments may hold classes whatever the sort's inputs, so a value that holds classes is a
+    container of classes, as above, rebuilt when they merge and made at a writable root or in a writable child's own
+    container layers, whenever its type was registered, while the root was frozen too. A nested function value is
+    rebuilt when it holds classes, where egglog's `rebuild_contents` decides by its sort's inputs. For the same reason
+    the type counts as one of classes, so a set, a vector, a pair, a map or a multiset of function values is a container
+    of classes, made as above, and rebuilds the values it holds, which egglog's leaves stale when the sort's inputs hold
+    no classes, a lasting departure (decisions row 9).
   - It serializes as a node of its target's name, its arguments the children, and extracts as
     `(unstable-fn "name" args)`, costing what its arguments cost.
   - egglog's higher-order container primitives apply one: `Primitives.UnstableVecMap` (`unstable-vec-map`, an element
@@ -239,8 +250,10 @@ A column holds either a class or a value.
 
 In the engine every cell is a 32-bit `uint`. Classes are ids; small non-negative integers and booleans are stored
 inline; a container (a set, a pair, a vector, a map, a multiset, a function value) is a container id; every other value is interned and stored
-as its intern index. Interning pools are
-permanent for the life of the graph (egglog's are too): `ValueStore.InternedCount` reports their growth, so a long-lived
+as its intern index. Interning pools last as long as the graph, as egglog's do, except that a pop of the root
+(section 2.8) drops the containers made inside its levels and the types registered there with their values, as egglog's
+pop puts back its database; a value interned inside a level in a type registered before its push stays, as egglog's
+copies of the e-graph share their intern tables. `ValueStore.InternedCount` reports the pools' growth, so a long-lived
 host can retire a graph and build a new one. Host reads never intern, and answer as egglog's `check`, which interns: a
 value no write interned, a constant or a computation's result, equals only itself and reads back as itself, and as a
 key or an output it is in no row, as egglog's newly interned one is in none. A container egglog's `check` interns takes
@@ -657,6 +670,37 @@ root              frozen: empty, or a shared theory
   condition and assumes the condition, runs the theory there, and extracts the then-branch's best term; it then goes on
   in another child of the frozen scope, where it `Make`s that term inside the theory's if-then-else constructor and
   `Union`s it with the original term.
+- **Push and pop.** `EGraph.Push(count)` and `EGraph.Pop(count)` are egglog's `(push n)` and `(pop n)`
+  (`src/lib.rs:704-728`, `1652-1667`), at the writable root. A push first brings the root up to date, as a write's flush
+  does; a merge failure there does not fail it, as egglog's push takes no panic, and stays recorded: the root's next
+  write, run or query reports it, inside the level or after its pop, and so does a freeze of the root once its levels
+  are popped, which faults the root. It then saves a copy of the whole graph per level, at a cost in proportion to the
+  root's rows and the graph's definitions: the root's database through the bridge's `SaveRoot` (section 3.6), and the
+  library's catalogs in a frame (`RootFrame`): the tables, the rulesets and their rules, the root's local rules, the
+  queries, the lowered forms of rules and queries, the schedulers with the root's states of them, the sorts and value
+  and container types with the container environments and the types each function sort has noted, the constructors
+  extraction knows, and the root's origin. A push of several levels opens all of them or none. A pop puts the innermost
+  level's copy back into the objects the host holds. What was defined inside the level goes, and its names may be used
+  again: a handle from it is refused wherever it is used, a query of it reports `IsDisposed` and a scheduler
+  `IsRemoved`. A query disposed or a scheduler removed inside the level comes back; the ids, epochs and scheduler
+  numbers used inside it are given out again; and a class value returned inside it passes only under the rule of section
+  2.2. What the level does not hold stays, as what egglog's copies share stays: a value other than a container interned
+  inside it in a type registered before its push, a function value's target resolved inside it over a table or primitive
+  and types from before the push, a merge failure recorded and not yet reported, and the serial numbers that name rules,
+  queries and worklists, as egglog's pop keeps its symbol generator. `Version` never goes back, and every extractor made
+  before a pop is stale after it (section 2.9). A pop of more levels than the root holds closes those and throws "Tried
+  to pop too much", as egglog's does. A frozen root never pushes, and a root that holds a level cannot be frozen, so a
+  frozen scope never changes again and no child exists while a level is open. Push and pop are refused on a faulted
+  root, from inside another call of the root's thread domain, from a user delegate the engine invokes, and from one that
+  a definition runs under its locks, though not from the define callback of a ruleset's rule or of a query, which runs
+  before the definition takes them; definitions on other threads wait while a level is copied or restored (section 2.1).
+  A pop puts back the types each function sort has noted, with their sorts among its inner sorts, as its push found
+  them, so no sort a function value made inside the level added, of a type registered there or before the push, decides
+  or fails an extraction after the pop, which over the same rows picks as one with no push; and a function value of a
+  constructor or function defined after the pop names that one: both fix egglog defects (decision 25 of
+  [`engine/decisions.md`](engine/decisions.md)). A run after a pop may meet its matches in another order than the same
+  run with no push, and so number new classes and containers differently, which orders the function values it makes
+  differently, as decisions row 24 records; egglog's pop promises no more.
 
 ### 2.9 Extraction
 
@@ -676,7 +720,8 @@ their costs before the class did in egglog's passes, so the chosen terms are fin
 are `ulong`s and saturate at `ulong.MaxValue`, as egglog's `u64` costs do at `u64::MAX`; a saturated class with no such
 row, where egglog's reconstruction panics, extracts as the first of its rows whose arguments had a cost before it did.
 An extractor reads the scope as it was when it was made; using it after a write or run that changed the tables it reads throws, and
-so does using it once a constructor defined after it has rows extraction may use.
+so does using it once a constructor defined after it has rows extraction may use, and using one of the root once a pop
+of the root, or a push that failed after it saved a level, has come after it (sections 2.8 and 3.7).
 Extractors over a frozen scope may run concurrently, one per thread.
 
 ### 2.10 Threading
@@ -717,8 +762,11 @@ Extractors over a frozen scope may run concurrently, one per thread.
   batch goes on.
 - A failure with no egglog counterpart faults the scope: a scheduler that throws; below the root, a merge failure that
   a write or run left pending when the epochs ran out in its rebuild, so that the call threw `OverflowException`
-  instead, once the scope's next read, write, run or freeze that brings it up to date reports the failure; and an
-  exception the engine cannot undo in a child (section 3.8). `Failure` keeps the exception, and every later call except
+  instead, once the scope's next read, write, run or freeze that brings it up to date reports the failure; an exception
+  the engine cannot undo in a child (section 3.8); and at the root, a freeze that reports a merge failure a push left
+  recorded, and a pop that fails once it has put back the engine's copy of a level, or a failed push that cannot close
+  the levels it opened, which only running out of memory, or an interrupt of the thread while it waits for a lock that a
+  call on another thread holds, brings about (section 2.8). `Failure` keeps the exception, and every later call except
   `Dispose` throws `InvalidOperationException` with it as the inner exception. A faulted root makes the graph unusable.
 - Refusals made before anything changes (`ArgumentException`, a write's `FactConflictException`, a definition error)
   do not fault, nor does the `FactConflictException` of a merge whose rows conflict, which comes after its rebuild.
@@ -745,10 +793,11 @@ Extractors over a frozen scope may run concurrently, one per thread.
 - Running out is not a fault, and the scope can be disposed. A write that ran out before its merge is dropped, so the
   scope reads as before. One that ran out in the rebuild after its merge stays written, with the rebuild's finished
   passes committed, so the scope reads it without an epoch unless that rebuild left work undone. Every later call that
-  needs an id or an epoch throws the same way, and once the epochs are out the graph creates no more children. A
-  long-lived host therefore retires a graph before `FractionUsed` reaches 1: it defines a new graph from the same
-  definitions, sends new work to it, and lets the old one go once its last scope is disposed. The library has no helper
-  for this; the host owns its definitions.
+  needs an id or an epoch throws the same way, and once the epochs are out the graph creates no more children, until a
+  pop of the root gives back the ids and epochs its levels used: a pop takes neither, so a root that ran out inside a
+  level still pops (section 2.8). A long-lived host therefore retires a graph before `FractionUsed` reaches 1: it
+  defines a new graph from the same definitions, sends new work to it, and lets the old one go once its last scope is
+  disposed. The library has no helper for this; the host owns its definitions.
 
 ### 2.12 Differences from egglog
 
@@ -781,16 +830,18 @@ lists:
    `(rule ((tag x) (= y (W x))) ((union x y)))` and `(rule ((tag x)) ((set (h x) 3)))` after `(set (h (Num 4)) 2)
    (tag (Num 4)) (W (Num 4))`, the run fails in both, and `(check (= (Num 4) (W (Num 4))))` passes here, and in egglog
    only after another command's union.
-8. There is no `push` and `pop`. A child of a frozen scope starts as egglog's copy of it at a push (section 2.8), and
-   disposing the child goes back to the scope, but the frozen scope takes no more writes, where egglog's e-graph takes
-   commands again after its `pop`; and what is defined while the child lives, other than its local rules, stays in the
-   graph after it is disposed, where egglog's `pop` drops what its `push` defined. A child also refuses writes to a
-   function whose merge is not a lattice (decision 2 of [`engine/decisions.md`](engine/decisions.md)), which egglog's
-   pushed e-graph accepts.
+8. Push and pop are the writable root's, egglog's own (`EGraph.Push`, `EGraph.Pop`, section 2.8), and what they do not
+   do restricts only the additions: a root that holds a push level cannot be frozen, a scope below the root does not
+   push, and a faulted root refuses both, as only a failure with no egglog counterpart faults one (section 2.11). A
+   child of a frozen scope, which starts as egglog's copy of the scope at a push, refuses writes to a function whose
+   merge is not a lattice (decision 2 of [`engine/decisions.md`](engine/decisions.md)), which egglog's pushed e-graph
+   accepts, as the root accepts them inside a push level.
 
 Kept by choice, and not a departure to remove: there is no `.egg` front end. Programs are written in C#, and egglog's
 tests are ported to the C# API, its `push` and `pop` programs among them (section 5.3), their answers checked against
-the egglog binary (the roadmap's "Closed").
+the egglog binary (the roadmap's "Closed"). And a class value that the root returned inside a push level is refused
+after a pop that gives its identifier out again, where egglog's raw value names whichever class takes the identifier
+(decision 25 of [`engine/decisions.md`](engine/decisions.md)).
 
 ---
 
@@ -1167,7 +1218,7 @@ own may together use more than the root's, since nothing bounds parallelism acro
 |---|---|
 | `EGraph` | one bridge `Relations.EGraph` on a `Store` |
 | `Scope` | one `EGraphContext` (the root included), reached through `ContextEngineScope`, plus a `ScopeGuard` for its thread domain and a `ScopeOrigin` for its class values |
-| `ClassId` | a class id cell plus the `ScopeOrigin` of the scope that returned it |
+| `ClassId` | a class id cell plus the `ScopeOrigin` of the scope that returned it, at the root the push origin of the innermost push level open then, if any |
 | `Relation<...>` | a bridge function `[keys..., unit]`, default the unit value, merge assert-equal |
 | `Function<..., TOut>` | a bridge function `[keys..., TOut]`, no default, merge the lattice (flagged as a lattice merge, so children may write it) or assert-equal |
 | `Constructor<..., TSort>` | a bridge function `[keys..., id]`, default a fresh id, merge union |
@@ -1178,6 +1229,7 @@ own may together use more than the root's, since nothing bounds parallelism acro
 | Host reads | `TryLookup`, `Find`, `TableSize`, `ForEach` on the context |
 | Queries | a naive engine rule whose only action is a collector; in a frozen scope, run in a transient child |
 | `Freeze`, `CreateChild`, `Dispose` | the context's, with the plans the library asks the freeze to make |
+| `EGraph.Push`, `EGraph.Pop` | the bridge's `SaveRoot` and `RestoreRoot` (section 3.6), with a frame of the library's catalogs and the root's origin per level (`RootFrame`) |
 | Extraction | the on-demand `Extractor` over the context, through the graph's `ExtractionCatalog` |
 
 The path of one `Scope.Run`:
@@ -1242,7 +1294,7 @@ harnesses shrink it first), and each family's seed count can be raised with an e
 | Contexts (`Relations/Contexts`) | random storage programs over context trees (writes, unions, retractions, rebuilds, freeze, dispose), every child created under a frozen context, so only leaves are written | a reference context that copies its parent's chain as it was at its creation, as egglog's push copies the e-graph, and replays it and then its own assertions into a naive e-graph; a reference union-find context that copies its parent's ids and unions at its creation |
 | Containers in contexts (`Relations/Contexts`) | random vectors and sets of classes and of containers, with rows naming them, at a root; batches of row writes and unions in a child of the frozen root, and in a grandchild under the child, frozen in turn | a fresh root replaying the batches, the copy egglog's push makes, exactly: every id's class, every container by id and by content, the containers the view holds (each content once), every row; and a naive partition closed under congruence of the containers and of a constructor |
 | Rules in contexts (`Relations/Colors`) | random rule programs over context trees, every child created under a frozen context | an operational reference of rules in contexts, in lockstep; the *context = copy* property (a context's saturated view equals a fresh root that replays the chain's writes); seeded against unseeded watermarks |
-| Rule layer (`Differential`) | random rule-layer programs with host writes, runs and queries | three ways: semi-naive, naive twins, and a reference interpreter |
+| Rule layer (`Differential`) | random rule-layer programs with host writes, runs and queries, with push levels opened and closed at the root between them through `EGraph.Push` and `EGraph.Pop` (at most three deep, a pop now and then asking for one more level than are open) | three ways: semi-naive, naive twins, and a reference interpreter, which saves a deep copy of its database at each push and puts it back at the pop |
 | Scopes (`Differential`) | random scope trees, every child created under a frozen scope, with host writes and runs in the writable scopes, local rules and queries | the same program's literal encoding at one root, with contexts as data |
 | Case rules (`Differential`) | random discriminated schemas of the predicate test fixture and queries over them | a model-based oracle: what `PredicateTheory`'s case rules derive holds in every model of the program |
 
@@ -1269,12 +1321,15 @@ counts and thread counts.
   in, and a `pop` whose `push` found the log tainted skips its check. `bdd.egg`'s push block runs at the root its `push`
   saved and, in a second test, in a child of the frozen root, which its `pop` disposes; both are compared with the same
   commands run at a root that never pushes. There is no `.egg` reader; the translations are C#.
-- egglog's programs and probes that use `push` and `pop`, ported by hand to the library, freeze the scope a push copies
-  and run the push's commands in a child of it, as egglog runs them in the e-graph its `push` copied. After the `pop`,
-  checks of what the `pop` restores read the frozen scope, and a later `push` is another child of it. From the first
-  write or run after the `pop`, the commands, and the checks after them, run at the root of a fresh graph that runs the
-  commands before the `push` again: the e-graph egglog's `pop` restores. A port of a push block that nothing follows in
-  the port may run the block at a fresh root, without the `push`.
+- egglog's programs and probes that use `push` and `pop`, ported by hand to the library, run every command at the root
+  of one graph, a `push` as `EGraph.Push` and a `pop` as `EGraph.Pop`, and must give egglog's answers; where the
+  library's pop departs from egglog's (decision 25 of [`engine/decisions.md`](engine/decisions.md)), a command after the
+  `pop` must give what egglog gives for the program without the push block. A port whose subject is a child of a frozen
+  scope runs a push block in a child instead: it freezes the scope a push copies and runs the push's commands in a child
+  of it, as egglog runs them in the e-graph its `push` copied. After the `pop`, checks of what the `pop` restores read
+  the frozen scope, and a later `push` is another child of it. From the first write or run after the `pop`, the
+  commands, and the checks after them, run at the root of a fresh graph that runs the commands before the `push` again:
+  the e-graph egglog's `pop` restores.
 
 ### 5.4 Invariant checkers
 

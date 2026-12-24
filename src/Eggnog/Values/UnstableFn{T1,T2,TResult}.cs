@@ -61,8 +61,10 @@ namespace Eggnog
         public override int GetHashCode() => content?.GetHashCode() ?? 0;
 
         /// <summary>
-        /// Compares in content order: by name, by code point, then argument by argument as <see cref="Set{T}"/> orders
-        /// its elements; a default value first.
+        /// Compares in the values' own order, which is no graph's: by name, by code point, distinct functions of one
+        /// name in the order they were first compared, then argument by argument as <see cref="Set{T}"/> orders its
+        /// elements; a default value first. A graph orders function values by the cells it minted for them, as egglog
+        /// does (<see cref="ColumnType{T}.Compare"/>).
         /// </summary>
         /// <param name="other">The other value.</param>
         /// <returns>Negative, zero or positive.</returns>

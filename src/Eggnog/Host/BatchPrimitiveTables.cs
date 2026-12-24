@@ -215,7 +215,8 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Converts the keys of a write to its terms, refusing a count or a type that does not match.
+        /// Converts the keys of a write to its terms, refusing a table of another graph or one defined inside a push
+        /// level that has been popped, and a count or a type that does not match.
         /// </summary>
         Term[] ArgumentsOf(TableHandle table, ReadOnlySpan<object> keys)
         {
@@ -223,6 +224,9 @@ namespace Eggnog
             {
                 if (ReferenceEquals(table.Graph, Scope.Graph) == false)
                     throw new ArgumentException($"Table '{table.Name}' belongs to another graph.", nameof(table));
+
+                if (PoppedHandles.IsPopped(table))
+                    throw new ArgumentException(PoppedHandles.Message(table), nameof(table));
 
                 return table.ToArguments(keys);
             }

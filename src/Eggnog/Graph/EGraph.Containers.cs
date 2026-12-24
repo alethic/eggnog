@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Threading;
 
 namespace Eggnog
 {
@@ -7,9 +8,10 @@ namespace Eggnog
     {
 
         /// <summary>
-        /// The environments of the container types of values registered so far, by container type.
+        /// The environments of the container types of values registered so far, by container type. A pop swaps the map
+        /// whole (<see cref="RestoreContainers"/>), so the lookups that take no lock read it with a volatile read.
         /// </summary>
-        readonly ConcurrentDictionary<System.Type, Relations.ContainerEnvBase> valueContainers = new();
+        ConcurrentDictionary<System.Type, Relations.ContainerEnvBase> valueContainers = new();
 
         /// <summary>
         /// Gets the graph's environment of the container type <typeparamref name="TContainer"/>, registering it on first
@@ -34,7 +36,7 @@ namespace Eggnog
         internal Relations.ContainerEnv<TContainer> ValueContainers<TContainer>()
             where TContainer : struct, Relations.IContainerValue<TContainer>
         {
-            if (valueContainers.TryGetValue(typeof(TContainer), out var known))
+            if (Volatile.Read(ref valueContainers).TryGetValue(typeof(TContainer), out var known))
                 return (Relations.ContainerEnv<TContainer>)known;
 
             lock (DefinitionLock)
@@ -87,7 +89,7 @@ namespace Eggnog
         internal Relations.ContainerEnv<TContainer> ClassContainers<TContainer>()
             where TContainer : struct, Relations.IContainerValue<TContainer>
         {
-            if (valueContainers.TryGetValue(typeof(TContainer), out var known) && known.HoldsIds)
+            if (Volatile.Read(ref valueContainers).TryGetValue(typeof(TContainer), out var known) && known.HoldsIds)
                 return (Relations.ContainerEnv<TContainer>)known;
 
             lock (DefinitionLock)
@@ -113,6 +115,23 @@ namespace Eggnog
                 }
             }
         }
+
+        /// <summary>
+        /// Captures the environments of container types for a push's frame: a copy of the map by container type. Called
+        /// under the definition lock, which every registration of an environment takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureContainers(RootFrame frame) =>
+            frame.ValueContainers = new ConcurrentDictionary<System.Type, Relations.ContainerEnvBase>(valueContainers);
+
+        /// <summary>
+        /// Puts back the environments of container types a push's frame captured (<see cref="CaptureContainers"/>), for
+        /// its pop, so an environment first registered inside the level is unknown and its next use registers it again:
+        /// the copy is installed as the live map with a volatile write, so a lookup that takes no lock sees the map
+        /// before the pop or after it, whole. Called under the definition lock.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreContainers(RootFrame frame) => Volatile.Write(ref valueContainers, frame.ValueContainers);
 
     }
 

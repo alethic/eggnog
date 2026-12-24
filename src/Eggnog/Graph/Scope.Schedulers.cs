@@ -62,6 +62,23 @@ namespace Eggnog
             return snapshot;
         }
 
+        /// <summary>
+        /// Captures the root's scheduler states for a push's frame (<see cref="CaptureSchedulerStates()"/>), each
+        /// marked taken, so that the root copies a state before it changes it inside the level
+        /// (<see cref="TakeSchedulerState"/>). Called on the root, under its guard.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureSchedulerStates(RootFrame frame) => frame.SchedulerStates = CaptureSchedulerStates();
+
+        /// <summary>
+        /// Puts back the root's scheduler states a push's frame captured
+        /// (<see cref="CaptureSchedulerStates(RootFrame)"/>), for its pop: the frame's dictionary is installed, not
+        /// copied, since a frame is put back once and a taken state is copied before it changes. Called on the root,
+        /// under its guard.
+        /// </summary>
+        /// <param name="frame">The frame being popped.</param>
+        internal void RestoreSchedulerStates(RootFrame frame) => schedulerStates = frame.SchedulerStates;
+
     }
 
 }

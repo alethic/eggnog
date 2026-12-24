@@ -27,7 +27,7 @@ namespace Eggnog
         readonly ColumnType result;
         readonly bool overClasses;
         readonly Relations.UnionAction unionAction;
-        readonly ConcurrentDictionary<Relations.FunctionId, Relations.TableAction>? actions;
+        readonly ConcurrentDictionary<Relations.FunctionId, CachedTableAction>? actions;
 
         /// <summary>
         /// Initializes a new instance.

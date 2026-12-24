@@ -5,10 +5,11 @@ namespace Eggnog.Tests.Scheduling
 
     /// <summary>
     /// <see cref="BackOffScheduler"/>, egglog-experimental's back-off: its tests of the scheduler, ported
-    /// (egglog-experimental 1.0.0, <c>tests/integration_test.rs</c>), where a <c>push</c> is a child of the frozen root
-    /// and an e-graph's clone a child too, and the commands after a <c>pop</c>, or the original's after a clone, run in
-    /// another child of the frozen root and at the root of a fresh graph that runs the commands before it again; a
-    /// saturation after <c>tests/repro-scheduler-scopes.egg</c>; and its bans.
+    /// (egglog-experimental 1.0.0, <c>tests/integration_test.rs</c>), where a <c>push</c> is a push level of the root,
+    /// or a child of the frozen root, and an e-graph's clone a push level or a child too, and the commands after a
+    /// <c>pop</c>, or the original's after a clone, run at the root after the pop, or in another child of the frozen
+    /// root and at the root of a fresh graph that runs the commands before it again; a saturation after
+    /// <c>tests/repro-scheduler-scopes.egg</c>; and its bans.
     /// </summary>
     public sealed class BackOffSchedulerTests
     {
@@ -72,6 +73,30 @@ namespace Eggnog.Tests.Scheduling
         }
 
         /// <summary>
+        /// test_top_level_let_scheduler_survives_egraph_clone, with a push level of the root as the clone, as egglog's
+        /// <c>push</c> clones the e-graph, and three rows of <c>R</c>, more than the limit: the level's step bans the
+        /// rule, and the ban is fast-forwarded, as nothing changed, so that the level's next step would fire the
+        /// matches against the doubled limit; after the pop the root steps its own back-off, as the push found it,
+        /// which bans the rule again and fires the matches at the step after.
+        /// </summary>
+        [Fact]
+        public void ALevelAndTheRootAfterItsPopStepTheirOwn()
+        {
+            var (graph, copy, s) = CopyGraph(rows: 3);
+            var bo = graph.AddScheduler(new BackOffScheduler(matchLimit: 2, banLength: 2));
+            graph.Push();
+            graph.Root.Run(Schedule.RunWith(bo, copy));
+            Assert.Equal(0, graph.Root.CountRows(s));
+            graph.Pop();
+            Assert.Equal(0, graph.Root.CountRows(s));
+
+            graph.Root.Run(Schedule.RunWith(bo, copy));
+            Assert.Equal(0, graph.Root.CountRows(s));
+            graph.Root.Run(Schedule.RunWith(bo, copy));
+            Assert.Equal(3, graph.Root.CountRows(s));
+        }
+
+        /// <summary>
         /// test_top_level_let_scheduler_survives_pop_when_declared_before_push: a scheduler added before a push, here a
         /// child of the frozen root, still steps after the pop: in a new child of the frozen root, and at the root of a
         /// fresh graph that runs the commands before the push again, the e-graph egglog's pop restores.
@@ -95,6 +120,26 @@ namespace Eggnog.Tests.Scheduling
 
             (graph, copy, s) = CopyGraph();
             bo = graph.AddScheduler(new BackOffScheduler(matchLimit: 2, banLength: 2));
+            graph.Root.Run(Schedule.RunWith(bo, copy));
+            Assert.Equal(1, graph.Root.CountRows(s));
+        }
+
+        /// <summary>
+        /// test_top_level_let_scheduler_survives_pop_when_declared_before_push, at the root: a scheduler added before a
+        /// push steps inside its level, and after the pop, which leaves it added, it steps again, to the same row.
+        /// </summary>
+        [Fact]
+        public void ASchedulerAddedBeforeAPushStepsInsideItsLevelAndAfterItsPop()
+        {
+            var (graph, copy, s) = CopyGraph();
+            var bo = graph.AddScheduler(new BackOffScheduler(matchLimit: 2, banLength: 2));
+            graph.Push();
+            graph.Root.Run(Schedule.RunWith(bo, copy));
+            Assert.Equal(1, graph.Root.CountRows(s));
+            graph.Pop();
+            Assert.Equal(0, graph.Root.CountRows(s));
+            Assert.False(bo.IsRemoved);
+
             graph.Root.Run(Schedule.RunWith(bo, copy));
             Assert.Equal(1, graph.Root.CountRows(s));
         }
@@ -179,15 +224,16 @@ namespace Eggnog.Tests.Scheduling
 
         /// <summary>
         /// egglog-experimental's <c>new_copy_egraph</c>: <c>R</c> holding 0 and a ruleset <c>copy</c> copying it into
-        /// <c>S</c>.
+        /// <c>S</c>; with <paramref name="rows"/> above 1, <c>R</c> holds each number from 0 below it.
         /// </summary>
-        static (EGraph Graph, Ruleset Copy, Relation<long> S) CopyGraph()
+        static (EGraph Graph, Ruleset Copy, Relation<long> S) CopyGraph(int rows = 1)
         {
             var graph = new EGraph();
             var copy = graph.DefineRuleset("copy");
             var r = graph.DefineRelation<long>("R");
             var s = graph.DefineRelation<long>("S");
-            graph.Root.Assume(r.Of(0L));
+            for (var i = 0L; i < rows; i++)
+                graph.Root.Assume(r.Of(i));
             copy.DefineRule("copy", rule =>
             {
                 var x = rule.Var<long>("x");

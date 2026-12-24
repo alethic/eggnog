@@ -109,7 +109,7 @@ namespace Eggnog
                 ids[i] = actions[i].Id;
             }
 
-            scope.Runtime.TakeFailure();
+            engine.DropStaleFailure();
             EngineIteration iteration;
             try
             {
@@ -180,7 +180,7 @@ namespace Eggnog
 
             var runtime = scope.Runtime;
             runtime.SchedulerMatches = buffers;
-            runtime.TakeFailure();
+            engine.DropStaleFailure();
             EngineIteration iteration;
             try
             {
@@ -343,7 +343,17 @@ namespace Eggnog
 
                 var matches = new RuleMatches(cells, count, rule.Variables, rule.Types, scope);
                 var name = names[i];
-                var seek = Call(scope, scheduler, name, () => state.Instance.FilterMatches(name, ruleset.Name, matches));
+                bool seek;
+                try
+                {
+                    seek = Call(scope, scheduler, name, () => state.Instance.FilterMatches(name, ruleset.Name, matches));
+                }
+                finally
+                {
+                    // Instantiate reorders the cells the matches read.
+                    matches.End();
+                }
+
                 var progress = held.Progress;
                 if (sought && engine.TryGetProgress(queries[i].Id, out var ran))
                     progress = ran;

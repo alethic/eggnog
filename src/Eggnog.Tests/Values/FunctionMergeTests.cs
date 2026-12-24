@@ -443,6 +443,96 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
+        /// Probe root-only-container-merge.egg, which egglog at 5e655cae runs clean, on one graph, each push a level of
+        /// the root, which writes such functions: in the first level (union (A) (B)) rebuilds (k) to (vec-of (A)),
+        /// which keeps the id of (k)'s vector, and rewrites the rows of sum, last and nest; in the second
+        /// (vec-union (k5) (last2)) rewrites last2's; and in the third (union (B) (C)), whose losing class no vector
+        /// holds, rewrites none. Each pop puts back the classes and the rows, so the program's checks after its pops
+        /// hold after each.
+        /// </summary>
+        [Fact]
+        public void ALevelMergesClassesVectorsHoldAndRewritesTheRowsTheirRebuildsMeetUntilItsPop()
+        {
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var a = graph.DefineConstructor<Node>("A");
+            var b = graph.DefineConstructor<Node>("B");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            var c = graph.DefineConstructor<Node>("C");
+            graph.Values.RegisterVec<Node>();
+            graph.Values.RegisterVec<Vec<Node>>();
+            var k = graph.DefineFunction<Vec<Node>>("k");
+            var sum = graph.DefineFunction<Vec<Node>, long>("sum", Sum);
+            var last = graph.DefineFunction<Vec<Node>>("last", FunctionMerge.New<Vec<Node>>());
+            var nest = graph.DefineFunction<Vec<Vec<Node>>, long>("nest", Sum);
+            var k5 = graph.DefineFunction<Vec<Node>>("k5");
+            var last2 = graph.DefineFunction<Vec<Node>>("last2", FunctionMerge.New<Vec<Node>>());
+            var of = Primitives.VecOf<Node>();
+            var root = graph.Root;
+            var na = root.Make(a.Of());
+            var nb = root.Make(b.Of());
+            var zero = root.Make(num.Of(0L));
+            root.Assume(k.Of().Is(of.Of(b.Of())), sum.Of(of.Of(a.Of())).Is(2L), last.Of().Is(of.Of(a.Of())));
+            root.Assume(nest.Of(Primitives.VecOf<Vec<Node>>().Of(of.Of(a.Of()))).Is(3L));
+            root.Assume(k5.Of().Is(of.Of(num.Of(5L))), last2.Of().Is(of.Of(num.Of(0L))));
+            var five = root.Make(num.Of(5L));
+            var nc = root.Make(c.Of());
+
+            // (push) (union (A) (B)) (check (= (sum (vec-of (A))) 2)) (check (= (sum (vec-of (B))) 2))
+            // (check (= (k) (vec-of (A)))) (check (= (last) (k))) (check (= (nest (vec-of (vec-of (B)))) 3)) (pop)
+            graph.Push();
+            Assert.True(root.Union(na, nb));
+            Assert.False(root.IsFaulted);
+            Assert.True(root.Check(sum.Of(of.Of(a.Of())).Is(2L)));
+            Assert.True(root.Check(sum.Of(of.Of(b.Of())).Is(2L)));
+            Assert.True(root.Check(k.Of().Is(of.Of(a.Of()))));
+            Assert.True(root.Check(last.Of().Is(k.Of())));
+            Assert.True(root.Check(nest.Of(Primitives.VecOf<Vec<Node>>().Of(of.Of(b.Of()))).Is(3L)));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+            Restored();
+
+            // (push) (vec-union (k5) (last2)) (check (= (Num 0) (Num 5))) (check (= (last2) (k5))) (pop)
+            graph.Push();
+            root.Assume(Fact.Exists(Primitives.VecUnion<Node>().Of(k5.Of(), last2.Of())));
+            Assert.False(root.IsFaulted);
+            Assert.True(root.AreEqual(zero, five));
+            Assert.True(root.Check(last2.Of().Is(k5.Of())));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+            Restored();
+
+            // (push) (union (B) (C)) (check (= (k) (vec-of (C)))) (check (= (sum (vec-of (A))) 2))
+            // (check (!= (last) (k))) (pop)
+            graph.Push();
+            Assert.True(root.Union(nb, nc));
+            Assert.True(root.Check(k.Of().Is(of.Of(c.Of()))));
+            Assert.True(root.Check(sum.Of(of.Of(a.Of())).Is(2L)));
+            Assert.False(root.Check(last.Of().Is(k.Of())));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+            Restored();
+
+            // (check (= (sum (vec-of (A))) 2)) (fail (check (= (A) (B)))) (fail (check (= (B) (C))))
+            // (fail (check (= (sum (vec-of (B))) 2))) (check (!= (last) (k))) (fail (check (= (Num 0) (Num 5))))
+            // (check (!= (last2) (k5)))
+            void Restored()
+            {
+                Assert.True(root.Check(sum.Of(of.Of(a.Of())).Is(2L)));
+                Assert.False(root.AreEqual(na, nb));
+                Assert.False(root.AreEqual(nb, nc));
+                Assert.False(root.Check(sum.Of(of.Of(b.Of())).Is(2L)));
+                Assert.False(root.Check(last.Of().Is(k.Of())));
+                Assert.False(root.AreEqual(zero, five));
+                Assert.False(root.Check(last2.Of().Is(k5.Of())));
+                Assert.Equal(Vec.Of([nb]), root.Get(k.Of()));
+                Assert.Equal(Vec.Of([five]), root.Get(k5.Of()));
+                Assert.Equal(new long[] { 1, 1, 1, 1 }, new[] { root.CountRows(sum), root.CountRows(last), root.CountRows(nest), root.CountRows(last2) });
+                root.Engine.Context.CheckInvariants();
+            }
+        }
+
+        /// <summary>
         /// A child's union in which a container holding the class that loses rebuilds to the content of a container that
         /// a row of such a function names, or holds, is refused exactly when the row's container is the one of the two
         /// that loses its id: the other has the smaller id, or, a pass later, a vector holding the other has a smaller id
@@ -600,6 +690,47 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
+        /// The program of <see cref="AChildMergesClassesAVectorHoldsWhereARowIsKeyedByAVectorOfAnotherSort"/> at the
+        /// root, its push a level: (union (A) (B)) rebuilds (k) to (vec-of (A)) and leaves (sum (vec-of (X))) at 2
+        /// there, as in egglog's push (probe root-only-other-sort.egg), and the pop restores (k).
+        /// </summary>
+        [Fact]
+        public void ALevelMergesClassesAVectorHoldsWhereARowIsKeyedByAVectorOfAnotherSortUntilItsPop()
+        {
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            graph.DefineSort<NodeList>("Expr");
+            var a = graph.DefineConstructor<Node>("A");
+            var b = graph.DefineConstructor<Node>("B");
+            var x = graph.DefineConstructor<NodeList>("X");
+            graph.Values.RegisterVec<Node>();
+            graph.Values.RegisterVec<NodeList>();
+            var k = graph.DefineFunction<Vec<Node>>("k");
+            var sum = graph.DefineFunction<Vec<NodeList>, long>("sum", Sum);
+            var of = Primitives.VecOf<Node>();
+            var keyed = sum.Of(Primitives.VecOf<NodeList>().Of(x.Of()));
+            var root = graph.Root;
+            var na = root.Make(a.Of());
+            var nb = root.Make(b.Of());
+            root.Assume(k.Of().Is(of.Of(b.Of())), keyed.Is(2L));
+
+            graph.Push();
+            Assert.True(root.Union(na, nb));
+            Assert.False(root.IsFaulted);
+            Assert.True(root.Check(k.Of().Is(of.Of(a.Of()))));
+            Assert.Equal(2L, root.Get(keyed));
+            Assert.Equal(1, root.CountRows(sum));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            Assert.False(root.AreEqual(na, nb));
+            Assert.True(root.Check(k.Of().Is(of.Of(b.Of()))));
+            Assert.Equal(2L, root.Get(keyed));
+            Assert.Equal(1, root.CountRows(sum));
+            root.Engine.Context.CheckInvariants();
+        }
+
+        /// <summary>
         /// A child's union in which a class that containers hold loses goes through where their rebuilt contents are none
         /// that a row of such a function names: the row's container keeps its content and its id, and the row stands.
         /// Probe root-only-never-meet.egg, which egglog at 5e655cae runs clean: (A) and (B), then
@@ -640,6 +771,47 @@ namespace Eggnog.Tests.Values
 
             Assert.False(root.AreEqual(na, nb));
             Assert.True(root.Check(k.Of().Is(of.Of(b.Of(), b.Of())), k2.Of().Is(set.Of(b.Of(), c.Of()))));
+        }
+
+        /// <summary>
+        /// The program of <see cref="AChildMergesAClassContainersHoldWhoseRebuildsMeetNoRowOfAFunctionWithAMerge"/> at
+        /// the root, its push a level: (union (A) (B)) rebuilds (k) to (vec-of (A) (A)) and (k2) to (set-of (A) (C))
+        /// and leaves the row at 2 there, as in egglog's push (probe root-only-never-meet.egg), and the pop restores
+        /// them.
+        /// </summary>
+        [Fact]
+        public void ALevelMergesAClassContainersHoldWhoseRebuildsMeetNoRowOfAFunctionWithAMergeUntilItsPop()
+        {
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var a = graph.DefineConstructor<Node>("A");
+            var b = graph.DefineConstructor<Node>("B");
+            var c = graph.DefineConstructor<Node>("C");
+            graph.Values.RegisterVec<Node>();
+            graph.Values.RegisterSet<Node>();
+            var k = graph.DefineFunction<Vec<Node>>("k");
+            var k2 = graph.DefineFunction<Set<Node>>("k2");
+            var sum = graph.DefineFunction<Vec<Node>, long>("sum", Sum);
+            var of = Primitives.VecOf<Node>();
+            var set = Primitives.SetOf<Node>();
+            var root = graph.Root;
+            var na = root.Make(a.Of());
+            var nb = root.Make(b.Of());
+            root.Assume(k.Of().Is(of.Of(b.Of(), b.Of())), k2.Of().Is(set.Of(b.Of(), c.Of())), sum.Of(of.Of(a.Of())).Is(2L));
+
+            graph.Push();
+            Assert.True(root.Union(na, nb));
+            Assert.False(root.IsFaulted);
+            Assert.True(root.Check(k.Of().Is(of.Of(a.Of(), a.Of())), k2.Of().Is(set.Of(a.Of(), c.Of()))));
+            Assert.Equal(2L, root.Get(sum.Of(of.Of(a.Of()))));
+            Assert.Equal(1, root.CountRows(sum));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            Assert.False(root.AreEqual(na, nb));
+            Assert.True(root.Check(k.Of().Is(of.Of(b.Of(), b.Of())), k2.Of().Is(set.Of(b.Of(), c.Of()))));
+            Assert.Equal(2L, root.Get(sum.Of(of.Of(a.Of()))));
+            root.Engine.Context.CheckInvariants();
         }
 
         /// <summary>
@@ -785,6 +957,112 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
+        /// The program of <see cref="AChildCannotMergeAwayARowsContainerThatAnotherTypeOfItsLayoutMade"/> at the root,
+        /// its push a level: (union (Num 0) (Num 1)) goes through there, the holder's pair, or map, rebuilds to the
+        /// row's container and the row is 1 under it, as in egglog's push (probe root-only-same-layout.egg, which
+        /// egglog at 5e655cae runs clean), and the pop puts back the classes, the holder, the row and the containers'
+        /// ids.
+        /// </summary>
+        [Theory]
+        [InlineData("constructor")]
+        [InlineData("function")]
+        [InlineData("map")]
+        public void ALevelMergesAwayARowsContainerThatAnotherTypeOfItsLayoutMadeUntilItsPop(string alias)
+        {
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            var pairs = graph.Values.RegisterPair<Node, long>();
+            var narrowPairs = graph.Values.RegisterPair<Node, int>();
+            var maps = graph.Values.RegisterMap<Node, long>();
+            var flagMaps = graph.Values.RegisterMap<Node, bool>();
+            var rp = graph.DefineFunction<Pair<Node, long>, long>("rp", Sum);
+            var rm = graph.DefineFunction<Map<Node, long>, long>("rm", Sum);
+            var kpi = graph.DefineFunction<Pair<Node, int>, long>("kpi");
+            var kmb = graph.DefineFunction<Map<Node, bool>, long>("kmb");
+            var kp = graph.DefineConstructor<Pair<Node, int>, Node>("KP");
+            var hp = graph.DefineFunction<long, Pair<Node, long>>("hp");
+            var hm = graph.DefineFunction<long, Map<Node, long>>("hm");
+            var pair = Primitives.PairOf<Node, long>();
+            var narrowPair = Primitives.PairOf<Node, int>();
+            var empty = Primitives.MapEmpty<Node, long>().Of();
+            var insert = Primitives.MapInsert<Node, long>();
+            var root = graph.Root;
+            var a = root.Make(num.Of(0L));
+            var b = root.Make(num.Of(1L));
+            TableHandle row;
+            Fact keyed, kept, moved, rewritten;
+            uint held, named, made;
+            if (alias == "map")
+            {
+                root.Assume(hm.Of(0L).Is(insert.Of(empty, num.Of(1L), 1L)));
+                root.Assume(kmb.Of(Primitives.MapInsert<Node, bool>().Of(Primitives.MapEmpty<Node, bool>().Of(), num.Of(0L), true)).Is(0L));
+                (row, keyed) = (rm, rm.Of(insert.Of(empty, num.Of(0L), 1L)).Is(1L));
+                root.Assume(keyed);
+                kept = hm.Of(0L).Is(insert.Of(empty, num.Of(1L), 1L));
+                moved = hm.Of(0L).Is(insert.Of(empty, num.Of(0L), 1L));
+                rewritten = rm.Of(hm.Of(0L)).Is(1L);
+                Assert.True(maps.TryEncodeExisting(Map.Of((b, 1L)), root.ContainerView, out held));
+                Assert.True(maps.TryEncodeExisting(Map.Of((a, 1L)), root.ContainerView, out named));
+                Assert.True(flagMaps.TryEncodeExisting(Map.Of((a, true)), root.ContainerView, out made));
+            }
+            else
+            {
+                root.Assume(hp.Of(0L).Is(pair.Of(num.Of(1L), 1L)));
+                if (alias == "constructor")
+                    root.Make(kp.Of(narrowPair.Of(num.Of(0L), 1)));
+                else
+                    root.Assume(kpi.Of(narrowPair.Of(num.Of(0L), 1)).Is(0L));
+
+                (row, keyed) = (rp, rp.Of(pair.Of(num.Of(0L), 1L)).Is(1L));
+                root.Assume(keyed);
+                kept = hp.Of(0L).Is(pair.Of(num.Of(1L), 1L));
+                moved = hp.Of(0L).Is(pair.Of(num.Of(0L), 1L));
+                rewritten = rp.Of(hp.Of(0L)).Is(1L);
+                Assert.True(pairs.TryEncodeExisting(new Pair<Node, long>(b, 1L), root.ContainerView, out held));
+                Assert.True(pairs.TryEncodeExisting(new Pair<Node, long>(a, 1L), root.ContainerView, out named));
+                Assert.True(narrowPairs.TryEncodeExisting(new Pair<Node, int>(a, 1), root.ContainerView, out made));
+            }
+
+            // The other type made the row's container, and the holder's id is the smaller.
+            Assert.Equal(made, named);
+            Assert.True(held < named);
+
+            // (push) (union (Num 0) (Num 1)) (check (= (hp 0) (pair (Num 0) 1))) (check (= (rp (hp 0)) 1)) (pop), and
+            // the same of the maps.
+            graph.Push();
+            Assert.True(root.Union(a, b));
+            Assert.False(root.IsFaulted);
+            Assert.True(root.Check(moved));
+            Assert.True(root.Check(rewritten));
+            Assert.True(root.Check(keyed));
+            Assert.Equal(1, root.CountRows(row));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            // (check (= (hp 0) (pair (Num 1) 1))) (check (= (rp (pair (Num 0) 1)) 1)), and the same of the maps.
+            Assert.False(root.AreEqual(a, b));
+            Assert.True(root.Check(kept));
+            Assert.True(root.Check(keyed));
+            Assert.Equal(1, root.CountRows(row));
+            uint heldAfter, namedAfter;
+            if (alias == "map")
+            {
+                Assert.True(maps.TryEncodeExisting(Map.Of((b, 1L)), root.ContainerView, out heldAfter));
+                Assert.True(maps.TryEncodeExisting(Map.Of((a, 1L)), root.ContainerView, out namedAfter));
+            }
+            else
+            {
+                Assert.True(pairs.TryEncodeExisting(new Pair<Node, long>(b, 1L), root.ContainerView, out heldAfter));
+                Assert.True(pairs.TryEncodeExisting(new Pair<Node, long>(a, 1L), root.ContainerView, out namedAfter));
+            }
+
+            Assert.Equal(held, heldAfter);
+            Assert.Equal(named, namedAfter);
+            root.Engine.Context.CheckInvariants();
+        }
+
+        /// <summary>
         /// A child's union of two classes that maps hold, each map the key of a row of a constructor, makes the maps one,
         /// so the constructor's rows meet in the rebuild's next pass and their classes become one, the larger losing.
         /// Where a row of such a function names the class that loses, as its key or inside the vector it is keyed by, the
@@ -854,6 +1132,67 @@ namespace Eggnog.Tests.Values
             Assert.False(root.AreEqual(k1, k2));
             Assert.Equal(2, root.CountRows(k));
             Assert.Equal(1, root.CountRows(named));
+        }
+
+        /// <summary>
+        /// Probe root-only-map-congruence.egg, which egglog at 5e655cae runs clean, at the root, its push a level:
+        /// (union (Num 1) (Num 2)) makes $k1 and $k2 one there, as a child's union does only where no row names the
+        /// class that loses; K keeps one row, and the row of f or f2 is found under either class, rewritten where it
+        /// named the class that loses; after the pop K has two rows and the row is as it was, under its own class only.
+        /// </summary>
+        [Theory]
+        [InlineData("vec")]
+        [InlineData("class")]
+        [InlineData("winner")]
+        public void ALevelsUnionMakesRowsOfAConstructorKeyedByMapsMeetAndItsPopPartsThem(string row)
+        {
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterMap<Node, long>();
+            graph.Values.RegisterVec<Node>();
+            var k = graph.DefineConstructor<Map<Node, long>, Node>("K");
+            var f = graph.DefineFunction<Vec<Node>, long>("f", Sum);
+            var f2 = graph.DefineFunction<Node, long>("f2", Sum);
+            var empty = Primitives.MapEmpty<Node, long>().Of();
+            var insert = Primitives.MapInsert<Node, long>();
+            var root = graph.Root;
+            var one = root.Make(num.Of(1L));
+            var two = root.Make(num.Of(2L));
+            var k1 = root.Make(k.Of(insert.Of(empty, num.Of(1L), 0L)));
+            var k2 = root.Make(k.Of(insert.Of(empty, num.Of(2L), 0L)));
+            var (first, second) = (k.Of(insert.Of(empty, num.Of(1L), 0L)), k.Of(insert.Of(empty, num.Of(2L), 0L)));
+            var (written, other) = row switch
+            {
+                "vec" => (f.Of(Primitives.VecOf<Node>().Of(second)).Is(5L), f.Of(Primitives.VecOf<Node>().Of(first)).Is(5L)),
+                "class" => (f2.Of(second).Is(7L), f2.Of(first).Is(7L)),
+                _ => (f2.Of(first).Is(7L), f2.Of(second).Is(7L)),
+            };
+            root.Assume(written);
+            var named = row == "vec" ? (TableHandle)f : f2;
+
+            // (push) (union (Num 1) (Num 2)) (check (= $k1 $k2)) (check (= (f (vec-of $k1)) 5)) (check (= (f2 $k1) 7))
+            // (print-size K) (pop)
+            graph.Push();
+            Assert.True(root.Union(one, two));
+            Assert.False(root.IsFaulted);
+            Assert.True(root.AreEqual(k1, k2));
+            Assert.Equal(1, root.CountRows(k));
+            Assert.True(root.Check(written));
+            Assert.True(root.Check(other));
+            Assert.Equal(1, root.CountRows(named));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            // (fail (check (= $k1 $k2))) (fail (check (= (Num 1) (Num 2)))) (check (= (f (vec-of $k2)) 5))
+            // (fail (check (= (f (vec-of $k1)) 5))) (check (= (f2 $k2) 7)) (fail (check (= (f2 $k1) 7))) (print-size K)
+            Assert.False(root.AreEqual(one, two));
+            Assert.False(root.AreEqual(k1, k2));
+            Assert.Equal(2, root.CountRows(k));
+            Assert.True(root.Check(written));
+            Assert.False(root.Check(other));
+            Assert.Equal(1, root.CountRows(named));
+            root.Engine.Context.CheckInvariants();
         }
 
         /// <summary>
@@ -928,6 +1267,63 @@ namespace Eggnog.Tests.Values
             Assert.False(root.AreEqual(k1, k2));
             Assert.True(root.Check(holder));
             Assert.True(root.Check(keyed));
+        }
+
+        /// <summary>
+        /// Probe root-only-map-congruence-holder.egg, which egglog at 5e655cae runs clean, at the root, its push a
+        /// level, where a child refuses the merge that only the replay of the passes finds when the holder's vector is
+        /// made first: (union (Num 1) (Num 2)) makes $k1 and $k2 one there and (hv 0) (vec-of $k1), and rv is 1 under
+        /// it, with the holder's vector made first or the row's; the pop puts back (hv 0), the row and K's two rows.
+        /// </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AMergeOnlyTheReplayFindsGoesThroughInsideALevelAndItsPopPutsBackTheRowsVector(bool holderFirst)
+        {
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterMap<Node, long>();
+            graph.Values.RegisterVec<Node>();
+            var k = graph.DefineConstructor<Map<Node, long>, Node>("K");
+            var hv = graph.DefineFunction<long, Vec<Node>>("hv");
+            var rv = graph.DefineFunction<Vec<Node>, long>("rv", Sum);
+            var empty = Primitives.MapEmpty<Node, long>().Of();
+            var insert = Primitives.MapInsert<Node, long>();
+            var of = Primitives.VecOf<Node>();
+            var root = graph.Root;
+            var one = root.Make(num.Of(1L));
+            var two = root.Make(num.Of(2L));
+            var k1 = root.Make(k.Of(insert.Of(empty, num.Of(1L), 0L)));
+            var k2 = root.Make(k.Of(insert.Of(empty, num.Of(2L), 0L)));
+            var holder = hv.Of(0L).Is(of.Of(k.Of(insert.Of(empty, num.Of(2L), 0L))));
+            var keyed = rv.Of(of.Of(k.Of(insert.Of(empty, num.Of(1L), 0L)))).Is(1L);
+            if (holderFirst)
+                root.Assume(holder, keyed);
+            else
+                root.Assume(keyed, holder);
+
+            // (push) (union (Num 1) (Num 2)) (check (= $k1 $k2)) (check (= (hv 0) (vec-of $k1)))
+            // (check (= (rv (hv 0)) 1)) (pop)
+            graph.Push();
+            Assert.True(root.Union(one, two));
+            Assert.False(root.IsFaulted);
+            Assert.True(root.AreEqual(k1, k2));
+            Assert.True(root.Check(hv.Of(0L).Is(of.Of(k.Of(insert.Of(empty, num.Of(1L), 0L))))));
+            Assert.True(root.Check(rv.Of(hv.Of(0L)).Is(1L)));
+            Assert.True(root.Check(keyed));
+            Assert.Equal(1, root.CountRows(rv));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            // (fail (check (= $k1 $k2))) (check (= (hv 0) (vec-of $k2))) (check (= (rv (vec-of $k1)) 1))
+            Assert.False(root.AreEqual(one, two));
+            Assert.False(root.AreEqual(k1, k2));
+            Assert.True(root.Check(holder));
+            Assert.True(root.Check(keyed));
+            Assert.Equal(1, root.CountRows(rv));
+            Assert.Equal(2, root.CountRows(k));
+            root.Engine.Context.CheckInvariants();
         }
 
         /// <summary>

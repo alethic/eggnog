@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 namespace Eggnog
 {
@@ -29,6 +30,12 @@ namespace Eggnog
         /// ordering a set's elements at the root allocates no comparison.
         /// </summary>
         Comparison<uint>? rootCellOrder;
+
+        /// <summary>
+        /// The content order of the elements, their type's (<see cref="ColumnType{T}.Compare"/>), made on first use, so
+        /// that ordering a set's elements by value allocates no comparison.
+        /// </summary>
+        Comparison<T>? valueOrder;
 
         /// <summary>
         /// Initializes a new instance.
@@ -257,19 +264,38 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Compares two sets in element order, as <see cref="Set{T}.CompareTo"/> does: element by element, a shorter
-        /// prefix first. An order given to <see cref="ValueStore.Register{T}"/> is not the element order, so it orders
-        /// neither the elements nor the sets. Never interns.
+        /// Compares two sets as <see cref="CompareCells"/> compares their cells, element by element, a shorter prefix
+        /// first. A set of values compares in element order, as <see cref="Set{T}.CompareTo"/> does, and an order given
+        /// to <see cref="ValueStore.Register{T}"/> is not the element order, so it orders neither the elements nor the
+        /// sets. A set whose elements involve classes, as function values do (<see cref="ColumnType.HoldsClasses"/>),
+        /// compares over its elements sorted in their content order (<see cref="ColumnType{T}.Compare"/>), which orders
+        /// classes by id, as the element order does, and function values by the cells the graph minted for them, as
+        /// egglog orders them. Never interns.
         /// </summary>
         /// <param name="x">One set.</param>
         /// <param name="y">The other set.</param>
         /// <returns>The order.</returns>
-        internal override int CompareValues(Set<T> x, Set<T> y) => x.CompareTo(y);
+        internal override int CompareValues(Set<T> x, Set<T> y)
+        {
+            if (rebuild == false)
+                return x.CompareTo(y);
+
+            var left = Ordered(x);
+            var right = Ordered(y);
+            for (var i = 0; i < left.Length && i < right.Length; i++)
+            {
+                var order = element.CompareValues(left[i], right[i]);
+                if (order != 0)
+                    return order;
+            }
+
+            return left.Length.CompareTo(right.Length);
+        }
 
         /// <summary>
         /// Compares two sets' cells as <see cref="CompareValues"/> compares the sets: a set of values by its values,
-        /// decoded; a set of classes through its elements' cells, which order as its classes do, so that it compares
-        /// without a scope.
+        /// decoded; a set whose elements involve classes through its elements' cells, which order as its elements do,
+        /// so that it compares without a scope.
         /// </summary>
         /// <param name="x">One cell.</param>
         /// <param name="y">The other cell.</param>
@@ -296,13 +322,36 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets a set's elements' cells in element order, the content order of <see cref="CompareValues"/>.
+        /// Gets a set's elements' cells in their content order, as <see cref="Ordered(Set{T})"/> sorts the elements.
         /// </summary>
         uint[] Ordered(uint cell, Relations.ContainerView view)
         {
             var cells = Read(cell, view).Elements.ToArray();
             Array.Sort(cells, view.IsRoot ? rootCellOrder ??= CellOrder(element, view) : CellOrder(element, view));
             return cells;
+        }
+
+        /// <summary>
+        /// Gets a set's elements in their content order, as <see cref="Ordered(uint, Relations.ContainerView)"/> sorts
+        /// their cells. What the element type refuses, such as a function value of a table defined inside a push level
+        /// that has been popped, throws as it is, not wrapped by the sort.
+        /// </summary>
+        T[] Ordered(Set<T> value)
+        {
+            var items = new T[value.Count];
+            for (var i = 0; i < items.Length; i++)
+                items[i] = value[i];
+
+            try
+            {
+                Array.Sort(items, valueOrder ??= element.CompareValues);
+            }
+            catch (InvalidOperationException sort) when (sort.InnerException is { } refusal)
+            {
+                ExceptionDispatchInfo.Throw(refusal);
+            }
+
+            return items;
         }
 
         /// <summary>

@@ -18,7 +18,9 @@ namespace Eggnog
         /// <c>null</c> array included, check nothing and hold.</param>
         /// <returns>Whether every fact holds.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">A fact is a filter, or a term in it is not ground.</exception>
+        /// <exception cref="ArgumentException">A fact is a filter, or a term in it is not ground; or a table or column
+        /// type it uses, a function value's target and the types that target takes or returns included, belongs to
+        /// another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
@@ -57,8 +59,9 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The term has no value here; or the scope is faulted; or it is
         /// writable and in use on another thread, or has a <c>Write</c> batch open; or the call comes from a primitive,
         /// lattice, filter or cost function.</exception>
-        /// <exception cref="ArgumentException">The term is not ground, or holds a class this scope cannot
-        /// use.</exception>
+        /// <exception cref="ArgumentException">The term is not ground or holds a class this scope cannot use; or a
+        /// table or column type it uses, a function value's target and the types that target takes or returns included,
+        /// belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="RuleEvaluationException">A primitive that the term computes threw; the scope is not
         /// faulted. Or the call reported a merge failure that an earlier write or run left unreported
         /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
@@ -85,8 +88,9 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
-        /// <exception cref="ArgumentException">The term is not ground, or holds a class this scope cannot
-        /// use.</exception>
+        /// <exception cref="ArgumentException">The term is not ground or holds a class this scope cannot use; or a
+        /// table or column type it uses, a function value's target and the types that target takes or returns included,
+        /// belongs to another graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="RuleEvaluationException">A primitive that the term computes threw; the scope is not
         /// faulted. Or the call reported a merge failure that an earlier write or run left unreported
         /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
@@ -186,7 +190,9 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
-        /// <exception cref="ArgumentException">A class value is not usable in this scope.</exception>
+        /// <exception cref="ArgumentException">A class value is not usable in this scope; or a table or column type the
+        /// term uses, a function value's target and the types that target takes or returns included, belongs to another
+        /// graph or was defined inside a push level that has been popped.</exception>
         /// <exception cref="RuleEvaluationException">A primitive that the term computes threw; the scope is not
         /// faulted. Or the call reported a merge failure that an earlier write or run left unreported
         /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
@@ -215,7 +221,8 @@ namespace Eggnog
         /// <param name="table">The table.</param>
         /// <returns>The row count.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">The table belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, or was defined inside a push level
+        /// that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
@@ -245,7 +252,8 @@ namespace Eggnog
         /// <param name="table">The table.</param>
         /// <returns>The rows.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">The table belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, or was defined inside a push level
+        /// that has been popped.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
@@ -317,16 +325,19 @@ namespace Eggnog
         /// </summary>
         /// <param name="query">The query.</param>
         /// <returns>Whether it has a match.</returns>
-        /// <exception cref="ArgumentException">The query belongs to another graph, or holds a class this scope cannot
-        /// use.</exception>
+        /// <exception cref="ArgumentException">The query belongs to another graph or was defined inside a push level
+        /// that has been popped, or holds a class this scope cannot use.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
         /// usable. Or the call reported a merge failure that an earlier write or run left unreported
-        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
+        /// (<see cref="IsFaulted"/>): the scope is then faulted. Or, at the root, the query reported a merge failure
+        /// that a push left recorded (<see cref="EGraph.Push"/>), as a failure of its own: the root stays
+        /// usable.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
-        /// not faulted, but every later query throws the same way.</exception>
+        /// not faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back the epochs its levels used,
+        /// every later query throws the same way.</exception>
         public bool Any(Query query)
         {
             using var matches = RunQuery(query, true);
@@ -339,16 +350,19 @@ namespace Eggnog
         /// </summary>
         /// <param name="query">The query.</param>
         /// <returns>The number of matches.</returns>
-        /// <exception cref="ArgumentException">The query belongs to another graph, or holds a class this scope cannot
-        /// use.</exception>
+        /// <exception cref="ArgumentException">The query belongs to another graph or was defined inside a push level
+        /// that has been popped, or holds a class this scope cannot use.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
         /// usable. Or the call reported a merge failure that an earlier write or run left unreported
-        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
+        /// (<see cref="IsFaulted"/>): the scope is then faulted. Or, at the root, the query reported a merge failure
+        /// that a push left recorded (<see cref="EGraph.Push"/>), as a failure of its own: the root stays
+        /// usable.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
-        /// not faulted, but every later query throws the same way.</exception>
+        /// not faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back the epochs its levels used,
+        /// every later query throws the same way.</exception>
         public long Count(Query query)
         {
             using var matches = RunQuery(query, false);
@@ -365,16 +379,19 @@ namespace Eggnog
         /// </summary>
         /// <param name="query">The query.</param>
         /// <param name="callback">Receives each match; returns <c>false</c> to stop.</param>
-        /// <exception cref="ArgumentException">The query belongs to another graph, or holds a class this scope cannot
-        /// use.</exception>
+        /// <exception cref="ArgumentException">The query belongs to another graph or was defined inside a push level
+        /// that has been popped, or holds a class this scope cannot use.</exception>
         /// <exception cref="InvalidOperationException">The scope is faulted or in use on another thread.</exception>
         /// <exception cref="ObjectDisposedException">The query is disposed.</exception>
         /// <exception cref="RuleEvaluationException">A primitive or filter of the query failed; the scope stays
         /// usable. Or the call reported a merge failure that an earlier write or run left unreported
-        /// (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
+        /// (<see cref="IsFaulted"/>): the scope is then faulted. Or, at the root, the query reported a merge failure
+        /// that a push left recorded (<see cref="EGraph.Push"/>), as a failure of its own: the root stays
+        /// usable.</exception>
         /// <exception cref="OverflowException">The graph has run out of epochs (<see cref="EGraph.Usage"/>): a query runs as
         /// a rule, here or in a transient child of a frozen scope, and takes an epoch. Nothing is read and the scope is
-        /// not faulted, but every later query throws the same way.</exception>
+        /// not faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back the epochs its levels used,
+        /// every later query throws the same way.</exception>
         public void ForEachMatch(Query query, QueryCallback callback)
         {
             ArgumentNullException.ThrowIfNull(query);
@@ -422,12 +439,16 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Checks that a query belongs to this scope's graph.
+        /// Checks that a query belongs to this scope's graph and was not defined inside a push level that has been
+        /// popped; <see cref="CompiledQuery.Acquire"/> tests the level again under the guard.
         /// </summary>
         void CheckQuery(Query query)
         {
             if (ReferenceEquals(query.Graph, Graph) == false)
                 throw new ArgumentException($"Query '{query.Name}' belongs to another graph.", nameof(query));
+
+            if (PoppedHandles.IsPopped(query.Compiled))
+                throw new ArgumentException(PoppedHandles.Message(query), nameof(query));
         }
 
     }

@@ -17,6 +17,11 @@ namespace Eggnog
     internal sealed class ScopeRuntime
     {
 
+        /// <summary>
+        /// The record of a failure the engine holds that has no detail here (<see cref="RecordNoDetail"/>).
+        /// </summary>
+        static readonly EvaluationFailure NoDetail = new(null, string.Empty, null, null);
+
         readonly object sync = new();
         EvaluationFailure? failure;
 
@@ -88,7 +93,20 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Takes the recorded failure, if any, and clears it. Thread-safe.
+        /// Records that the failure the engine holds has no detail here, such as egglog's illegal merge of a function
+        /// without a merge, unless a failure is recorded already: a failure recorded later is then refused, as the
+        /// engine keeps its first failure and reports that one, and <see cref="TakeFailure"/> returns <c>null</c> for
+        /// the record, so that the failure is reported with the engine's message. Thread-safe.
+        /// </summary>
+        public void RecordNoDetail()
+        {
+            lock (sync)
+                failure ??= NoDetail;
+        }
+
+        /// <summary>
+        /// Takes the recorded failure, if any, and clears it: <c>null</c> for none, and for the record that the failure
+        /// the engine holds has no detail here (<see cref="RecordNoDetail"/>). Thread-safe.
         /// </summary>
         /// <returns>The failure, or <c>null</c>.</returns>
         public EvaluationFailure? TakeFailure()
@@ -97,7 +115,7 @@ namespace Eggnog
             {
                 var taken = failure;
                 failure = null;
-                return taken;
+                return ReferenceEquals(taken, NoDetail) ? null : taken;
             }
         }
 

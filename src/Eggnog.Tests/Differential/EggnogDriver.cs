@@ -12,7 +12,9 @@ namespace Eggnog.Tests.Differential
     /// <summary>
     /// Runs a <see cref="RandomProgram"/> on Eggnog at the root, through the internal untyped layer, semi-naive or with
     /// every rule's naive twin (the internal <c>RunOptions.SemiNaive</c>), and renders what each command observed as
-    /// <see cref="ReferenceInterpreter.Execute(DiffCommand)"/> does.
+    /// <see cref="ReferenceInterpreter.Execute(DiffCommand)"/> does. Pushes and pops are <see cref="EGraph.Push"/> and
+    /// <see cref="EGraph.Pop"/>; a pop forgets the handles and queries defined inside the levels it closes, which the
+    /// graph refuses from then on, and the depth rendered is the root's (the internal <c>Scope.CurrentLevel</c>).
     /// </summary>
     internal sealed class EggnogDriver
     {
@@ -26,6 +28,7 @@ namespace Eggnog.Tests.Differential
         readonly List<Query> queries = new();
         readonly List<DiffRule> specs = new();
         readonly List<Node> handles = new();
+        readonly Stack<(int Handles, int Queries)> levels = new();
 
         /// <summary>
         /// Defines the program's tables, rulesets and queries in a new graph.
@@ -108,9 +111,50 @@ namespace Eggnog.Tests.Differential
                     var report = root.Run(Schedule(command.Schedule!), new RunOptions { IterationLimit = command.First, SemiNaive = semiNaive });
                     return $"run iterations={report.Iterations} stop={report.StopReason} saturated={report.Saturated} changed={report.Changed}\n" + Snapshot();
                 }
+                case DiffCommandKind.Push:
+                    graph.Push(command.First);
+                    for (var i = 0; i < command.First; i++)
+                        levels.Push((handles.Count, queries.Count));
+
+                    return $"push {command.First} depth={Depth}\n" + Snapshot();
+                case DiffCommandKind.Pop:
+                    return Pop(command.First);
                 default:
                     return Query(command.First, command.Mode);
             }
+        }
+
+        /// <summary>
+        /// Gets the number of push levels the root holds open.
+        /// </summary>
+        int Depth => graph.Root.CurrentLevel?.Depth ?? 0;
+
+        /// <summary>
+        /// Closes push levels and renders the depth and the rows, forgetting the handles and queries defined inside the
+        /// levels closed. A pop of more levels than are open closes those, then throws egglog's "Tried to pop too
+        /// much", which the rendering shows.
+        /// </summary>
+        string Pop(int count)
+        {
+            var outcome = "";
+            try
+            {
+                graph.Pop(count);
+            }
+            catch (InvalidOperationException exception) when (count > levels.Count)
+            {
+                outcome = ": " + exception.Message;
+            }
+
+            for (var i = 0; i < count && levels.Count > 0; i++)
+            {
+                var (made, defined) = levels.Pop();
+                handles.RemoveRange(made, handles.Count - made);
+                queries.RemoveRange(defined, queries.Count - defined);
+                specs.RemoveRange(defined, specs.Count - defined);
+            }
+
+            return $"pop {count}{outcome} depth={Depth}\n" + Snapshot();
         }
 
         /// <summary>

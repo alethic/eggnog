@@ -102,6 +102,9 @@ namespace Eggnog
 
         /// <summary>
         /// Formats a value with a column type when it is one of the type's values, and with <c>ToString</c> otherwise.
+        /// The type formats it as rendering does (<see cref="ColumnType.FormatObject"/>), even one registered inside a
+        /// push level that has been popped, whose <see cref="ColumnType.Format(object)"/> refuses, so that the message
+        /// still forms.
         /// </summary>
         static string Format(ColumnType? type, object? value)
         {
@@ -110,7 +113,7 @@ namespace Eggnog
 
             try
             {
-                return type is not null ? type.Format(value) : value.ToString() ?? "";
+                return type is not null && type.ClrType.IsInstanceOfType(value) ? type.FormatObject(value) : value.ToString() ?? "";
             }
             catch (ArgumentException)
             {

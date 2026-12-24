@@ -8,8 +8,8 @@ namespace Eggnog.Tests.Extraction
 {
 
     /// <summary>
-    /// Extraction: costs, ties, unextractable heads, sharing, staleness, the extracted term's API, and the classes and
-    /// literals an extracted term holds.
+    /// Extraction: costs, ties, unextractable heads, sharing, staleness, the extracted term's API, and the classes,
+    /// literals and containers an extracted term holds.
     /// </summary>
     public sealed class ExtractionTests
     {
@@ -269,6 +269,43 @@ namespace Eggnog.Tests.Extraction
             Assert.Equal(canonical, child.Value);
             Assert.Equal(canonical, term.Value<Node>(0));
             Assert.Equal(root.Find(wrapped).Id, term.Class);
+        }
+
+        /// <summary>
+        /// An extracted term answers and renders from what extraction found, whatever the graph does after: once a
+        /// union rewrites the vector the term holds and merges its function value's id away,
+        /// <see cref="ExtractedTerm.Value{T}"/> and the argument <c>TryMatch</c> binds still give what
+        /// <see cref="ExtractedTerm.Argument"/> gives, the vector of the class extraction found, and the term, rendered
+        /// after the union, has the text of the term extraction found.
+        /// </summary>
+        [Fact]
+        public void ATermKeepsWhatExtractionFoundWhenAUnionRebuildsItsContainers()
+        {
+            var t = new NodeTheory();
+            t.Graph.Values.RegisterVec<Node>();
+            t.Graph.Values.RegisterFn<Node, Node>();
+            var holder = t.Graph.DefineConstructor<Vec<Node>, UnstableFn<Node, Node>, Node>("Holder");
+            var kept = t.Graph.DefineFunction<UnstableFn<Node, Node>>("kept");
+            var add = Primitives.UnstableFn<Node, Node>(t.Add);
+            var root = t.Root;
+            var a = root.Make(t.Lit.Of(1L));
+            var b = root.Make(t.Lit.Of(2L));
+            root.Assume(kept.Of().Is(add.Of(a)));
+            var held = root.Make(holder.Of(Primitives.VecOf<Node>().Of(b), add.Of(b)));
+            var term = root.Extract(held);
+
+            // The union keeps a, the smaller id. Its rebuild rewrites the vector in place to hold a, and merges the
+            // function value, which then equals kept's, into kept's, whose id is the smaller too.
+            root.Union(a, b);
+
+            Assert.Equal(a, Assert.Single(root.Extract(held).Value<Vec<Node>>(0)));
+            var vector = term.Value<Vec<Node>>(0);
+            Assert.Equal(term.Argument(0), vector);
+            Assert.Equal(b, Assert.Single(vector));
+            Assert.Equal(term.Argument(1), term.Value<UnstableFn<Node, Node>>(1));
+            Assert.True(term.TryMatch(holder, out var bound, out _));
+            Assert.Equal(vector, bound.Value);
+            Assert.Equal("(Holder (vec-of (Lit 2)) (unstable-fn \"Add\" (Lit 2)))", term.ToString());
         }
 
         /// <summary>

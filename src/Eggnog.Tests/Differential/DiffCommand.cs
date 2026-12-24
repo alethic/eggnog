@@ -4,7 +4,8 @@ namespace Eggnog.Tests.Differential
 {
 
     /// <summary>
-    /// A command of a random program: host writes, a rule definition, a run or a query. Immutable.
+    /// A command of a random program: host writes, a rule definition, a run, a query, or a push or pop of levels.
+    /// Immutable.
     /// </summary>
     internal sealed class DiffCommand
     {
@@ -34,7 +35,8 @@ namespace Eggnog.Tests.Differential
         /// <summary>Gets a <c>Make</c>'s ground constructor term.</summary>
         public DiffTerm? Term { get; }
 
-        /// <summary>Gets a union's first handle, a run's iteration limit, or a query's index.</summary>
+        /// <summary>Gets a union's first handle, a run's iteration limit, a query's index, or the number of levels a
+        /// push opens or a pop closes.</summary>
         public int First { get; }
 
         /// <summary>Gets a union's second handle.</summary>
@@ -87,6 +89,16 @@ namespace Eggnog.Tests.Differential
         /// <param name="mode">How.</param>
         /// <returns>The command.</returns>
         public static DiffCommand Query(int query, DiffQueryMode mode) => new(DiffCommandKind.Query, Array.Empty<DiffFact>(), null, query, 0, null, null, mode);
+
+        /// <summary>Opens push levels at the root.</summary>
+        /// <param name="count">The number of levels.</param>
+        /// <returns>The command.</returns>
+        public static DiffCommand Push(int count) => new(DiffCommandKind.Push, Array.Empty<DiffFact>(), null, count, 0, null, null, default);
+
+        /// <summary>Closes push levels, the innermost first.</summary>
+        /// <param name="count">The number of levels, which may exceed the levels open.</param>
+        /// <returns>The command.</returns>
+        public static DiffCommand Pop(int count) => new(DiffCommandKind.Pop, Array.Empty<DiffFact>(), null, count, 0, null, null, default);
 
     }
 

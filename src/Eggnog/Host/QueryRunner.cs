@@ -42,13 +42,10 @@ namespace Eggnog
             query.Acquire();
             try
             {
-                var program = query.Program;
-                for (var i = 0; i < program.WrittenIdConstants.Length; i++)
-                {
-                    var constant = new ClassId(program.WrittenIdConstants[i], program.IdConstantOrigins[i]);
+                // Every constant as written, one per cell and origin: a cell held from two origins must pass for both.
+                foreach (var constant in query.Program.IdConstantValues)
                     if (ClassChecks.Check(scope.Origin, constant, null) is { } error)
                         throw new ArgumentException($"Query '{query.Query.Name}': {error}", nameof(query));
-                }
 
                 var held = scope.EnterRead();
                 try
@@ -127,7 +124,7 @@ namespace Eggnog
         {
             var runtime = target.Runtime;
             var matches = new TupleBuffer(query.Width);
-            runtime.TakeFailure();
+            target.DropStaleFailure();
             runtime.QueryMatches = matches;
             runtime.StopAtFirstQueryMatch = stopAtFirst;
             try

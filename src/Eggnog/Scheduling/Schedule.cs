@@ -59,7 +59,8 @@ namespace Eggnog
         /// <c>:until</c>). The condition is a host check (<see cref="Scope.Check(ReadOnlySpan{Fact})"/>) made each time the step
         /// runs, so <c>Saturate(Until(body, facts))</c> runs the body until the facts hold or it changes nothing.
         /// <see cref="Scope.Run(Schedule, RunOptions, System.Threading.CancellationToken)"/> checks, before any work, that
-        /// every fact can be read in its scope (no table, column type or class of another graph, no class it cannot use).
+        /// every fact can be read in its scope (no table, column type or class of another graph, no table or column
+        /// type defined inside a push level that has been popped, no class it cannot use).
         /// </summary>
         /// <param name="body">The schedule.</param>
         /// <param name="condition">Ground facts, at least one: relation rows, equalities, existences, over constants and
@@ -108,7 +109,8 @@ namespace Eggnog
         /// <param name="scheduler">The scheduler, of the ruleset's graph.</param>
         /// <param name="ruleset">The ruleset.</param>
         /// <returns>The schedule.</returns>
-        /// <exception cref="ArgumentException">The scheduler and the ruleset belong to different graphs.</exception>
+        /// <exception cref="ArgumentException">The scheduler and the ruleset belong to different graphs, or the
+        /// scheduler was added inside a push level that has been popped.</exception>
         public static Schedule RunWith(RuleScheduler scheduler, Ruleset ruleset)
         {
             ArgumentNullException.ThrowIfNull(scheduler);
@@ -116,6 +118,9 @@ namespace Eggnog
             if (ReferenceEquals(scheduler.Graph, ruleset.Graph) == false)
                 throw new ArgumentException(
                     $"Scheduler {scheduler.Name} and ruleset '{ruleset.Name}' belong to different graphs.", nameof(ruleset));
+
+            if (PoppedHandles.IsPopped(scheduler))
+                throw new ArgumentException(PoppedHandles.Message(scheduler), nameof(scheduler));
 
             return new RunWithSchedule(scheduler, ruleset);
         }

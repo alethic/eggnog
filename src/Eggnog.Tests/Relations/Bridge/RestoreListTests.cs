@@ -9,10 +9,13 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// The restore list: every field of the types whose objects hold the root's state across a save and a restore
-    /// (<see cref="EGraph.SaveRoot"/>, <see cref="EGraph.RestoreRoot"/>) has an entry that gives its
-    /// <see cref="RestoreClass"/>, what the restore does with it, and why. A field added to a listed type fails the
-    /// list until it has an entry, so whoever adds it says what a restore does with it.
+    /// The restore list: every field of the types whose objects hold the root's state across a save and a restore has
+    /// an entry that gives its <see cref="RestoreClass"/>, what the restore does with it, and why. The engine saves and
+    /// restores the root (<see cref="EGraph.SaveRoot"/>, <see cref="EGraph.RestoreRoot"/>); the library's push and pop
+    /// of a level (<see cref="Eggnog.EGraph.Push"/>, <see cref="Eggnog.EGraph.Pop"/>) call them, keep the library's
+    /// catalogs beside the engine's save, and put them back, so for a library field the restore is the pop. A field
+    /// added to a listed type fails the list until it has an entry, so whoever adds it says what a restore, the
+    /// engine's or the library's, does with it.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -24,11 +27,23 @@ namespace Eggnog.Relations.Tests
     /// seen only through the type that declares it, which is listed too.
     /// </para>
     /// <para>
-    /// The types are the root's storage and the bridge beside it; the objects a restore keeps although a level writes
-    /// them (the intern tables, the cached plans); and the records of the restore count that extractors and rule
-    /// builders keep. A restore takes the copy's tables whole, so a table field's class is what the table's copy
-    /// constructor does with it. A type derived from a listed one, a new kind of table say, fails the list until it is
-    /// listed too, or excluded with the reason the root never holds it.
+    /// The engine's types are the root's storage and the bridge beside it; the objects a restore keeps although a level
+    /// writes them (the intern tables, the cached plans); and the records of the restore count that extractors and
+    /// rule builders keep. A restore takes the copy's tables whole, so a table field's class is what the table's copy
+    /// constructor does with it. A type derived from a listed one, a new kind of table or of column type say, fails the
+    /// list until it is listed too, or excluded with the reason the root never holds it.
+    /// </para>
+    /// <para>
+    /// The library's types are the graph and its root; the catalogs whose state a push captures into the level's frame
+    /// (<see cref="Eggnog.RootFrame"/>) and its pop puts back after the engine's restore, each through members beside
+    /// the catalog's fields: the tables and rulesets with their rules, the root's local rules, the queries, the lowered
+    /// forms, the schedulers with their records, states, instances and worklists, the value store's types and
+    /// containers, and the constructors extraction knows; the frame, the level's token, the origins and the root's
+    /// runtime; the objects a pop keeps although a level writes them (the column types, the function values' targets,
+    /// the deferred frees, and the call sites the engine registers, whose caches of table actions serve only the handle
+    /// each entry records); and the record of the restore count the library's extractor keeps. The table handles are
+    /// not listed: a handle's fields, the level it records among them, are set once, before the handle is published,
+    /// and lie outside the copy.
     /// </para>
     /// </remarks>
     public class RestoreListTests
@@ -354,6 +369,358 @@ namespace Eggnog.Relations.Tests
             (typeof(EGraphRuleBuilder), RestoreClass.OutsideTheCopy, ["restores"],
                 "Per builder: the store's restore count at its creation, which every restore raises, so Build refuses after a " +
                 "restore."),
+
+            // The library's graph: Eggnog.EGraph.Push and Pop, through the root's PushLevels and PopLevels. A push
+            // captures the library's catalogs into the level's frame and has the engine save the root; the pop has the
+            // engine restore it, then puts the catalogs back.
+            (typeof(Eggnog.EGraph), RestoreClass.OutsideTheCopy, ["graphs", "Number"],
+                "Static: the process-wide count of graphs; and the graph's number in it, fixed at construction."),
+            (typeof(Eggnog.EGraph), RestoreClass.MovedInPlace, ["Engine"],
+                "The bridge e-graph, into which the pop moves the engine's save the frame holds (Relations.EGraph.RestoreRoot)."),
+            (typeof(Eggnog.EGraph), RestoreClass.MovedInPlace, ["Root"],
+                "The root, which the pop puts back through its own fields: the frame link, the local rules, the scheduler " +
+                "states and the origin (Scope.PopLevels)."),
+            (typeof(Eggnog.EGraph), RestoreClass.MovedInPlace, ["Values"],
+                "The value store, which takes the frame's type maps and container environments, and gives each function sort " +
+                "the frame holds the types it had noted at the push (ValueStore.RestoreTypes)."),
+            (typeof(Eggnog.EGraph), RestoreClass.MovedInPlace, ["Extraction"],
+                "The extraction catalog, which drops the constructors declared since the push " +
+                "(ExtractionCatalog.RestoreConstructors)."),
+            (typeof(Eggnog.EGraph), RestoreClass.Copied, ["tables", "tablesView", "tablesByFunction", "rulesets", "rulesetsView"],
+                "Published copy-on-write and never written after: the frame keeps the push's references, which the pop writes " +
+                "back, with volatile writes where lookups read without the lock (RestoreDefinitions)."),
+            (typeof(Eggnog.EGraph), RestoreClass.Copied, ["tablesByName", "rulesetsByName"],
+                "The frame's copies, which the pop installs as the live maps, so a name taken inside the level is free again."),
+            (typeof(Eggnog.EGraph), RestoreClass.MovedInPlace, ["queriesByName"],
+                "The live map stays: the pop writes each query of the frame back under its name with the indexer, over a query " +
+                "that took the name inside the level, and forgets by key and value each query the frame lacks " +
+                "(CompiledQuery.RestoreLive, MarkPopped)."),
+            (typeof(Eggnog.EGraph), RestoreClass.OutsideTheCopy, ["deferredFrees"],
+                "Each entry is decided by its owner's state, not by the frame (DeferredFree), so the pop leaves the queue as " +
+                "it is: an entry of an owner the frame makes live again frees nothing, and variants made inside the level " +
+                "are inert."),
+            (typeof(Eggnog.EGraph), RestoreClass.MovedInPlace, ["VariantsByDescription"],
+                "The lowering log, which only tests read: cleared and refilled with the pairs the push found (RestoreLowering)."),
+            (typeof(Eggnog.EGraph), RestoreClass.Copied, ["schedulers", "freeWorklists"],
+                "The frame's copies of the list and of the worklist pool, each stack in its order, which the pop installs " +
+                "(RestoreSchedulers): the list holds no scheduler added inside the level, and the pool no worklist defined " +
+                "there."),
+            (typeof(Eggnog.EGraph), RestoreClass.Copied, ["schedulerCount"],
+                "The push's value, written back: a scheduler added after the pop takes the number of one that went with the " +
+                "level, as egglog's pop gives its scheduler ids out again (src/lib.rs:288)."),
+            (typeof(Eggnog.EGraph), RestoreClass.OutsideTheCopy, ["serial", "scopeSerial", "schedulerSlots", "worklistCount"],
+                "Fresh numbers for descriptions, paths, scheduled rules' slots and worklists, never put back, as egglog's pop " +
+                "keeps its symbol generator (src/lib.rs:722): none is given out twice, so a slot names one scheduled rule."),
+            (typeof(Eggnog.EGraph), RestoreClass.Copied, ["valueContainers"],
+                "The frame's copy, which the pop installs with a volatile write, since lookups read the map without the lock " +
+                "(RestoreContainers): an environment first registered inside the level is registered again at its next use."),
+            (typeof(Eggnog.EGraph), RestoreClass.OutsideTheCopy, ["BaseValues"],
+                "The engine's base value registry, which the engine's restore moves in place through the database's own field."),
+            (typeof(Eggnog.EGraph), RestoreClass.OutsideTheCopy, ["Unit", "NotEqual", "Equal"],
+                "Registered at construction, before any push, so every save holds them."),
+            (typeof(Eggnog.EGraph), RestoreClass.OutsideTheCopy, ["DefinitionLock", "RuntimeSlot", "Options", "RootOrigin"],
+                "Fixed at construction: the lock a push and a pop hold, the slot of the scope runtimes, which stays " +
+                "registered, the options, and the graph's first origin, the last of every chain."),
+            (typeof(Eggnog.EGraph), RestoreClass.OutsideTheCopy, ["engineCalls", "InheritWatermarks"],
+                "The engine calls in progress that may run user delegates, counted as each starts and ends; and a test knob, " +
+                "read when a child is made."),
+
+            // The root: Scope.CaptureFrame and OpenLevels, CloseLevel and RollBack.
+            (typeof(Eggnog.Scope), RestoreClass.Copied, ["pushed"],
+                "The root's link to its innermost open level: the frame keeps the link the push replaced, which the pop writes " +
+                "back right after the engine's restore."),
+            (typeof(Eggnog.Scope), RestoreClass.Copied, ["origin"],
+                "The frame keeps the origin the push replaced, which the pop gives the root back last, so the push origin and " +
+                "every origin made under it fall off the root's chain."),
+            (typeof(Eggnog.Scope), RestoreClass.Copied, ["localCompiled", "localRulesView"],
+                "The root's local rules, published copy-on-write: the frame keeps the push's references, which the pop writes " +
+                "back with volatile writes (RestoreLocalRules)."),
+            (typeof(Eggnog.Scope), RestoreClass.Copied, ["schedulerStates"],
+                "The frame's dictionary, which the pop installs without a copy: the push marks each state taken, nothing " +
+                "writes a taken state, and the root copies one before it steps it (TakeSchedulerState)."),
+            (typeof(Eggnog.Scope), RestoreClass.OutsideTheCopy, ["failure", "engineFailure"],
+                "The root's fault: a push and a pop refuse a faulted root; a pop that fails after the engine's restore faults " +
+                "it, and so does a failed push whose rollback fails (RollBack)."),
+            (typeof(Eggnog.Scope), RestoreClass.OutsideTheCopy, ["disposed", "calls", "openBatch", "guard"],
+                "The root is never disposed; each call counts itself in and out, a push and a pop among them; a push and a " +
+                "pop refuse a call from inside a Write batch, so no batch is open across them; and both hold the guard."),
+            (typeof(Eggnog.Scope), RestoreClass.OutsideTheCopy, ["Graph", "IsRoot", "Path", "Engine", "ContainerView", "Runtime"],
+                "Fixed at construction: the root context's adapter, the root's view of the containers, whose environments the " +
+                "engine's restore moves in place, and the root context's runtime, a context-local value, which stays."),
+            (typeof(Eggnog.Scope), RestoreClass.OutsideTheCopy, ["PushHook", "PopHook"],
+                "Test hooks, which the restore leaves as they are."),
+            (typeof(Eggnog.Scope), RestoreClass.OutsideTheCopy,
+                ["Parent", "schedulerSnapshot", "childrenLock", "children", "transientChildren", "released"],
+                "Child-only, or empty at a writable root: the root has no parent and takes no parent's states, only a frozen " +
+                "scope has children, transient ones included, and the root is never released."),
+
+            // What describes a class's origin, a call or a level rather than a catalog.
+            (typeof(Eggnog.ScopeOrigin), RestoreClass.OutsideTheCopy,
+                ["Graph", "Parent", "Path", "IsBatch", "Depth", "IdCounterAtPush", "committed", "disposed"],
+                "An origin describes where a class came from, not a catalog: fixed at construction, and its flags only ever go " +
+                "from false to true."),
+            (typeof(Eggnog.ScopeRuntime), RestoreClass.OutsideTheCopy, ["sync", "Owner"],
+                "The lock of the failure, and the scope the runtime belongs to, set when the scope is made; the root's runtime " +
+                "is its context's local value, which stays."),
+            (typeof(Eggnog.ScopeRuntime), RestoreClass.OutsideTheCopy, ["failure"],
+                "A failure recorded and not taken stays, as the engine's does (Database.failure), and a push takes neither: " +
+                "the call that takes the engine's, inside the level or after its pop, reports it with this record."),
+            (typeof(Eggnog.ScopeRuntime), RestoreClass.OutsideTheCopy, ["NoDetail"],
+                "Static: the record that a failure the engine holds has no detail here."),
+            (typeof(Eggnog.ScopeRuntime), RestoreClass.OutsideTheCopy,
+                ["QueryMatches", "StopAtFirstQueryMatch", "SchedulerMatches"],
+                "Set for one engine call and cleared after it, so empty at a push and a pop."),
+            (typeof(Eggnog.PushLevel), RestoreClass.OutsideTheCopy, ["Depth"],
+                "Fixed at construction: the number of levels open while this one is the innermost."),
+            (typeof(Eggnog.PushLevel), RestoreClass.OutsideTheCopy, ["popped"],
+                "Set by a rule of its own: the level's pop marks it popped once the catalogs are back, and nothing clears it, " +
+                "so a handle that records the level is refused from then on (PoppedHandles)."),
+
+            // The frame: the save of one level, which CaptureFrame and the engine's save write and CloseLevel reads.
+            (typeof(Eggnog.RootFrame), RestoreClass.OutsideTheCopy, ["Level"],
+                "The level's token, which the pop marks popped. The frame is the save: written before the push links it and " +
+                "never after, then read by its pop and dropped, so the frames of the levels outside stay as their pushes left " +
+                "them."),
+            (typeof(Eggnog.RootFrame), RestoreClass.OutsideTheCopy, ["Previous", "Origin", "Snapshot"],
+                "Part of the save, written before the push links the frame: the root's frame link and origin the push " +
+                "replaced, which the pop writes back, and the engine's save of the root, which the pop has the engine restore."),
+            (typeof(Eggnog.RootFrame), RestoreClass.OutsideTheCopy,
+                ["Tables", "TablesView", "TablesByFunction", "TablesByName", "Rulesets", "RulesetsView", "RulesetsByName",
+                    "RulesetRules", "LocalCompiled", "LocalRulesView", "Queries", "Forms", "LoweringLog", "Schedulers",
+                    "SchedulerCount", "SchedulerRules", "WorklistFlags", "FreeWorklists", "SchedulerStates", "TypesByClrType",
+                    "TypesByName", "Containers", "NotedTypes", "ValueContainers", "ConstructorCount"],
+                "Part of the save, written before the push links the frame: the catalogs as the push found them, which the pop " +
+                "puts back, each through members beside the catalog's fields; the live field's entry gives each one's class."),
+
+            // The catalogs beside the graph: the value store's types, the constructors extraction knows, the rulesets.
+            (typeof(Eggnog.ValueStore), RestoreClass.OutsideTheCopy, ["graph", "sync", "FnTargets"],
+                "Fixed at construction: the graph, the registration lock, which a push and a pop hold (DefinitionSync), and " +
+                "the function values' targets, which stay."),
+            (typeof(Eggnog.ValueStore), RestoreClass.OutsideTheCopy, ["values"],
+                "The engine's base value registry, which the engine's restore moves in place through the database's own field."),
+            (typeof(Eggnog.ValueStore), RestoreClass.Copied, ["byType", "byName"],
+                "The frame's copies, which the pop installs, the map by CLR type with a volatile write, since lookups read it " +
+                "without the lock; never cleared and refilled, since TypeOf throws on a miss (RestoreTypes)."),
+            (typeof(Eggnog.ValueStore), RestoreClass.Copied, ["containers"],
+                "The container environments, published copy-on-write: the frame keeps the push's reference, which the pop " +
+                "writes back with a volatile write."),
+            (typeof(Eggnog.ValueStore), RestoreClass.OutsideTheCopy, ["ResolveHook"],
+                "A test hook, which the restore leaves as it is."),
+            (typeof(Eggnog.ExtractionCatalog), RestoreClass.OutsideTheCopy, ["graph", "sync"],
+                "Fixed at construction; the pop takes the lock to drop the constructors."),
+            (typeof(Eggnog.ExtractionCatalog), RestoreClass.MovedInPlace, ["constructors", "byFunction"],
+                "The live list and map stay: the pop cuts the list back to the count the frame kept and unmaps the engine " +
+                "function of each constructor it drops, so both hold what they held at the push (RestoreConstructors)."),
+            (typeof(Eggnog.ExtractionCatalog), RestoreClass.Reset, ["schemas", "engineCosts"],
+                "Cleared: a schema holds every constructor declared, and a conversion the engine functions of its model's " +
+                "heads, so each is made again at its next use."),
+            (typeof(Eggnog.ExtractionCatalog), RestoreClass.OutsideTheCopy, ["currentScope"],
+                "Thread-static: the scope of the extraction running on the thread, set around each."),
+            (typeof(Eggnog.Ruleset), RestoreClass.Copied, ["compiled", "rules", "rulesView"],
+                "The global rules, published copy-on-write: the frame keeps each push-time ruleset's references, which the pop " +
+                "writes back, the compiled rules and the view with volatile writes (RestoreRules)."),
+            (typeof(Eggnog.Ruleset), RestoreClass.OutsideTheCopy, ["Graph", "Name", "Level"],
+                "Fixed at definition, with the root's innermost open level then, which describes the ruleset: a ruleset of a " +
+                "popped level is refused (PoppedHandles)."),
+
+            // The queries and the lowered forms: CaptureLiveQueries and CaptureLowering, and their restores.
+            (typeof(Eggnog.CompiledQuery), RestoreClass.Copied, ["disposed", "freed"],
+                "False at the push for each query of the frame, which holds only live ones (CaptureIfLive), and written false " +
+                "again by the pop under the query's lock, undoing a disposal inside the level (RestoreLive). A query defined " +
+                "inside the level is in no save: its pop marks it disposed and freed, and frees nothing (MarkPopped)."),
+            (typeof(Eggnog.CompiledQuery), RestoreClass.OutsideTheCopy, ["users"],
+                "0 at a push and a pop: every call that uses a query at the writable root acquires it under the root's guard, " +
+                "which both hold (asserted in DEBUG at the capture)."),
+            (typeof(Eggnog.CompiledQuery), RestoreClass.OutsideTheCopy,
+                ["sync", "graph", "columns", "Query", "Program", "Variants", "Serial", "Columns", "SortColumns"],
+                "Fixed at definition; the variants' lowered forms have their own entry."),
+            (typeof(Eggnog.CompiledQuery), RestoreClass.OutsideTheCopy, ["FreeHook"],
+                "A test hook, which the restore leaves as it is."),
+            (typeof(Eggnog.RuleVariants), RestoreClass.Copied, ["semiNaiveVariant", "naiveVariant"],
+                "The frame keeps the pair, read under the lock, of the variants of every owner it holds, which the pop writes " +
+                "back under the lock: a variant freed inside the level comes back with the engine's rule table, and one first " +
+                "lowered there is forgotten with its rule (CaptureForms, RestoreForms)."),
+            (typeof(Eggnog.RuleVariants), RestoreClass.OutsideTheCopy,
+                ["sync", "program", "rule", "description", "naive", "Level"],
+                "Fixed at construction, with the root's innermost open level then, by which the variants are inert once it is " +
+                "popped."),
+            (typeof(Eggnog.DeferredFree), RestoreClass.OutsideTheCopy, ["done", "Variants", "Owner"],
+                "Decided by its owner's state, not by the frame: an entry becomes done once and stays, and the pop leaves " +
+                "every entry and the graph's queue as they are."),
+
+            // The schedulers: CaptureLiveSchedulers, CaptureSchedulers and CaptureSchedulerStates, and their restores.
+            (typeof(Eggnog.RuleScheduler), RestoreClass.Copied, ["rules"],
+                "The frame's copy of the map, which a removal clears in place, installed by the pop as the live map " +
+                "(RestoreRules)."),
+            (typeof(Eggnog.RuleScheduler), RestoreClass.Copied, ["removed"],
+                "False at the push for each scheduler of the frame, since a removal takes a scheduler out of the graph's list " +
+                "the frame copies, and written false again by the pop, undoing a removal inside the level (RestoreRules). A " +
+                "scheduler added inside the level is in no save: its pop marks it removed and frees nothing (MarkPopped)."),
+            (typeof(Eggnog.RuleScheduler), RestoreClass.OutsideTheCopy, ["Graph", "Prototype", "Name", "Level"],
+                "Fixed when the scheduler is added, with the root's innermost open level then, which describes it: a scheduler " +
+                "of a popped level is refused (PoppedHandles)."),
+            (typeof(Eggnog.ScheduledRule), RestoreClass.Copied, ["worklistMayHoldRows"],
+                "The frame keeps the flag of each scheduled rule of its schedulers, which the pop writes back " +
+                "(RestoreSchedulers)."),
+            (typeof(Eggnog.ScheduledRule), RestoreClass.OutsideTheCopy,
+                ["Compiled", "Slot", "Variables", "Types", "ClassColumns", "Worklist", "Query", "Action"],
+                "Fixed when the scheduled form is built; the lowered forms of its query and action variants have their own " +
+                "entry."),
+            (typeof(Eggnog.SchedulerState), RestoreClass.Copied, ["Instance", "Rules", "Seeded"],
+                "The frame keeps the states the push marked taken, and nothing writes a taken state: a scope copies one before " +
+                "it steps it (Scope.TakeSchedulerState), so the pop installs them as the push found them."),
+            (typeof(Eggnog.SchedulerState), RestoreClass.OutsideTheCopy, ["captured"],
+                "Set when the state is taken and never cleared, so it stays set after the pop, and the root copies the state " +
+                "before it steps it again."),
+            (typeof(Eggnog.ScheduledRuleState), RestoreClass.Copied, ["Pending", "ShouldSeek", "Progress", "Decided"],
+                "An immutable record, which a taken state shares with the copies made from it, since a copy copies the " +
+                "dictionary, not the records in it (SchedulerState.Copy): a step replaces a record, with arrays of its own, " +
+                "and never writes one."),
+            (typeof(Eggnog.ScheduledRuleState), RestoreClass.OutsideTheCopy, ["Initial"],
+                "Static: the state of a rule never stepped."),
+            (typeof(Eggnog.BackOffScheduler), RestoreClass.Copied, ["stats"],
+                "The counts of a taken state's scheduler, which nothing writes: the root steps a clone (SchedulerState.Copy), " +
+                "whose copy constructor copies each rule's counts, so the state the pop installs holds them as the push found " +
+                "them."),
+            (typeof(Eggnog.BackOffScheduler), RestoreClass.OutsideTheCopy, ["MatchLimit", "BanLength"],
+                "Fixed at construction."),
+            (typeof(Eggnog.BackOffRuleStats), RestoreClass.Copied,
+                ["Iteration", "TimesApplied", "BannedUntil", "TimesBanned", "MatchLimit", "BanLength"],
+                "Each rule's counts, which the scheduler's clone copies whole (Copy), so the counts of a taken state's " +
+                "scheduler are never written."),
+
+            // The column types and the function values' targets, which a pop keeps although a level writes them. A
+            // type registered before the push has its engine parts in the save; one registered inside the level goes
+            // with it.
+            (typeof(Eggnog.ColumnType), RestoreClass.OutsideTheCopy, ["Name", "Kind", "ClrType"],
+                "Fixed at construction."),
+            (typeof(Eggnog.ColumnType), RestoreClass.OutsideTheCopy, ["Store", "Level"],
+                "Set once, when the store adds the type (ValueStore.Add): the store, which the pop moves in place through the " +
+                "graph's own field, and the root's innermost open level then, which describes the type: once that level is " +
+                "popped, the type is in no type map and is refused (PoppedHandles)."),
+            (typeof(Eggnog.BaseColumnType<,>), RestoreClass.OutsideTheCopy, ["values", "format", "order", "engineType", "sort"],
+                "Fixed at registration: the engine's base value registry, which its restore moves in place, the delegates, and " +
+                "the engine type and sort, over a base value type every save made since holds."),
+            (typeof(Eggnog.DoubleColumnType), RestoreClass.OutsideTheCopy, ["values", "engineType", "sort"],
+                "Fixed at registration: the engine's base value registry, which its restore moves in place, and the engine " +
+                "type and sort, over a base value type every save made since holds."),
+            (typeof(Eggnog.WidenedColumnType<>), RestoreClass.OutsideTheCopy,
+                ["values", "widen", "narrow", "format", "engineType", "sort"],
+                "Fixed at registration: the engine's base value registry, which its restore moves in place, the delegates, and " +
+                "the engine type and sort, over a base value type every save made since holds."),
+            (typeof(Eggnog.UnitColumnType), RestoreClass.OutsideTheCopy, ["engineType", "sort", "Unit"],
+                "Fixed at construction, before any push: the engine type and sort, and the unit value's cell, which every save " +
+                "holds."),
+            (typeof(Eggnog.SortColumnType<>), RestoreClass.OutsideTheCopy, ["sort"],
+                "Fixed at registration: the sort's extraction sort."),
+            (typeof(Eggnog.SetColumnType<>), RestoreClass.OutsideTheCopy, ["element", "rebuild", "env", "counters", "sort"],
+                "Fixed at registration: the element type and its flag, the type's environment and the database's counters, " +
+                "which the engine's restore moves in place, and the extraction sort."),
+            (typeof(Eggnog.SetColumnType<>), RestoreClass.OutsideTheCopy, ["rootCellOrder"],
+                "Made on first use over the root's view of the containers, whose environments the engine's restore moves in " +
+                "place, and the element type: nothing in it depends on an id a pop gives out again."),
+            (typeof(Eggnog.SetColumnType<>), RestoreClass.OutsideTheCopy, ["valueOrder"],
+                "Made on first use over the element type alone, which reads the graph's cells at each comparison: nothing " +
+                "in it depends on an id a pop gives out again."),
+            (typeof(Eggnog.MultiSetColumnType<>), RestoreClass.OutsideTheCopy, ["element", "rebuild", "env", "counters", "sort"],
+                "Fixed at registration: the element type and its flag, the type's environment and the database's counters, " +
+                "which the engine's restore moves in place, and the extraction sort."),
+            (typeof(Eggnog.MultiSetColumnType<>), RestoreClass.OutsideTheCopy, ["rootEntryOrder"],
+                "Made on first use over the root's view of the containers, whose environments the engine's restore moves in " +
+                "place, and the element type: nothing in it depends on an id a pop gives out again."),
+            (typeof(Eggnog.MultiSetColumnType<>), RestoreClass.OutsideTheCopy, ["valueEntryOrder"],
+                "Made on first use over the element type alone, which reads the graph's cells at each comparison: nothing " +
+                "in it depends on an id a pop gives out again."),
+            (typeof(Eggnog.MapColumnType<,>), RestoreClass.OutsideTheCopy,
+                ["key", "value", "rebuildKeys", "rebuildValues", "env", "counters", "sort"],
+                "Fixed at registration: the key and value types and their flags, the type's environment and the database's " +
+                "counters, which the engine's restore moves in place, and the extraction sort."),
+            (typeof(Eggnog.MapColumnType<,>), RestoreClass.OutsideTheCopy, ["rootKeyOrder"],
+                "Made on first use over the root's view of the containers, whose environments the engine's restore moves in " +
+                "place, and the key type: nothing in it depends on an id a pop gives out again."),
+            (typeof(Eggnog.MapColumnType<,>), RestoreClass.OutsideTheCopy, ["valueKeyOrder"],
+                "Made on first use over the key type alone, which reads the graph's cells at each comparison: nothing in it " +
+                "depends on an id a pop gives out again."),
+            (typeof(Eggnog.PairColumnType<,>), RestoreClass.OutsideTheCopy,
+                ["first", "second", "rebuildFirst", "rebuildSecond", "env", "counters", "sort"],
+                "Fixed at registration: the element types and their flags, the type's environment and the database's " +
+                "counters, which the engine's restore moves in place, and the extraction sort."),
+            (typeof(Eggnog.VecColumnType<>), RestoreClass.OutsideTheCopy, ["element", "holdsClasses", "env", "counters", "sort"],
+                "Fixed at registration: the element type and its flag, the type's environment and the database's counters, " +
+                "which the engine's restore moves in place, and the extraction sort."),
+            (typeof(Eggnog.FnColumnType<>), RestoreClass.OutsideTheCopy,
+                ["inputs", "output", "wrap", "env", "counters", "targets", "sync"],
+                "Fixed at registration: the signature and the wrapper, the function values' environment and the database's " +
+                "counters, which the engine's restore moves in place, the graph's targets, and the lock under which a note " +
+                "of a target's types writes partialTypes and the sort's inner sorts, a push reads the two and a pop writes " +
+                "them back."),
+            (typeof(Eggnog.FnColumnType<>), RestoreClass.MovedInPlace, ["sort"],
+                "The extraction sort, fixed at registration, into which the pop moves the inner sorts the frame holds " +
+                "(RestoreNotedTypes, FunctionSort.RestoreInnerSorts)."),
+            (typeof(Eggnog.FnColumnType<>), RestoreClass.Copied, ["partialTypes"],
+                "The element types noted, whose sorts are the sort's inner sorts, both published copy-on-write: the frame " +
+                "keeps the push's references to the two arrays, read under the type's lock (CaptureNotedTypes), and the pop " +
+                "writes both back under it (RestoreNotedTypes), so a type first noted inside the level goes at its pop, " +
+                "whether it was registered there or before the push, and a note takes only the types the store holds " +
+                "(NoteTypes). egglog's copies share partial_arcsorts (src/sort/fn.rs:79), which keep the sorts the values " +
+                "made inside a popped level added, and its extractor walks sorts by name in their order " +
+                "(src/extract.rs:246-286), so there the popped level goes on deciding later extractions, which a copy taken " +
+                "at the push would not let it: an egglog defect fixed here (defect 30 of the engine map's list)."),
+            (typeof(Eggnog.FnTargets), RestoreClass.OutsideTheCopy, ["graph", "sync"],
+                "Fixed at construction."),
+            (typeof(Eggnog.FnTargets), RestoreClass.OutsideTheCopy, ["byTarget", "byId"],
+                "A pop leaves both as they are, as egglog's resolved functions are base values (src/lib.rs:1363), interned " +
+                "in tables an e-graph and its push's copy share: byId only grows, so no id is given out twice; a target keeps " +
+                "its id, which decides no order, since function values order by the cells the graph minted for them, as " +
+                "egglog's do, cells which the pop gives back; and a target is taken again while its types are, " +
+                "by reference, the ones the store holds (Resolve). One over a type a pop " +
+                "dropped is replaced in byTarget, under a new id, when it is resolved once the type is registered again, and " +
+                "until then its resolution fails, as the type is not registered; resolving a table defined inside a popped " +
+                "level is refused (PoppedHandles). byTarget is keyed by the table's handle or the primitive, by reference, " +
+                "where egglog's resolved functions are equal when their table actions and the names of their partially " +
+                "applied arguments' sorts are, and a table action holds the table's id, layout and default " +
+                "(src/sort/fn.rs:486-511, 515-529, egglog-bridge/src/lib.rs:1251-1257), so there a function value over a " +
+                "table defined after a pop under the id, layout and default of one defined inside the level, and partially " +
+                "applied arguments of sorts with the same names, names that one, where here the table is a target of its own " +
+                "(defect 31 of the engine map's list)."),
+
+            // The call sites, external functions the engine registers and the copy's registry shares, and their caches.
+            (typeof(Eggnog.PrimitiveCall), RestoreClass.OutsideTheCopy,
+                ["graph", "ruleName", "primitive", "parameters", "result", "argumentNames", "inBody", "joins", "overClasses",
+                    "unionAction", "context"],
+                "Fixed at construction; the union action holds only fixed ids (table 0, counter 1)."),
+            (typeof(Eggnog.PrimitiveCall), RestoreClass.OutsideTheCopy, ["actions"],
+                "Table actions by function id, a cache the restore keeps: each entry serves only the handle it records " +
+                "(CachedTableAction), so one left under an id a pop gives out again is made again for the table that takes it."),
+            (typeof(Eggnog.FilterCall), RestoreClass.OutsideTheCopy,
+                ["graph", "ruleName", "primitive", "parameters", "boolean", "trueCell", "unit", "argumentNames", "overClasses",
+                    "context"],
+                "Fixed at construction; the bool type and the unit value are the graph's from its construction, before any " +
+                "push, so every save holds the cells of true and of the unit value."),
+            (typeof(Eggnog.FilterCall), RestoreClass.OutsideTheCopy, ["actions"],
+                "Table actions by function id, a cache the restore keeps: each entry serves only the handle it records " +
+                "(CachedTableAction), so one left under an id a pop gives out again is made again for the table that takes it."),
+            (typeof(Eggnog.RuleCallbackCall), RestoreClass.OutsideTheCopy,
+                ["graph", "ruleName", "definition", "names", "Types", "Variables"],
+                "Fixed at construction."),
+            (typeof(Eggnog.RuleCallbackCall), RestoreClass.OutsideTheCopy, ["actions"],
+                "Table actions by function id, a cache the restore keeps: each entry serves only the handle it records " +
+                "(CachedTableAction), so one left under an id a pop gives out again is made again for the table that takes it."),
+            (typeof(Eggnog.MergePrimitiveCall), RestoreClass.OutsideTheCopy,
+                ["graph", "functionName", "mergeName", "primitive", "parameters", "result", "overClasses", "unionAction"],
+                "Fixed at construction; the union action holds only fixed ids (table 0, counter 1)."),
+            (typeof(Eggnog.MergePrimitiveCall), RestoreClass.OutsideTheCopy, ["actions"],
+                "Table actions by function id, a cache the restore keeps: each entry serves only the handle it records " +
+                "(CachedTableAction), so one left under an id a pop gives out again is made again for the table that takes it."),
+
+            // The record of the restore count that the library's extractor keeps.
+            (typeof(Eggnog.Extractor), RestoreClass.OutsideTheCopy,
+                ["engine", "sync", "constructorsAtCreation", "Scope", "Costs"],
+                "Per extractor: the engine's extractor over the scope, the lock its calls take, the number of constructors " +
+                "declared at its creation, the scope and the cost model."),
+            (typeof(Eggnog.Extractor), RestoreClass.OutsideTheCopy, ["restoresAtCreation"],
+                "Per extractor: the store's restore count at its creation, which every restore raises, a pop's and a failed " +
+                "push's, so every call refuses after one (ThrowIfRestored)."),
         ];
 
         /// <summary>
@@ -446,7 +813,7 @@ namespace Eggnog.Relations.Tests
         /// <summary>
         /// Every type of the Eggnog assembly that is not abstract and derives from a listed type is listed, or excluded
         /// with the reason the root never holds it; an excluded type derives from a listed one and is not listed. A new
-        /// kind of table, container environment or intern table fails here until it is listed or excluded.
+        /// kind of table, container environment, intern table or column type fails here until it is listed or excluded.
         /// </summary>
         [Fact]
         public void EveryDerivedTypeIsListedOrExcluded()

@@ -43,6 +43,19 @@ namespace Eggnog.Tests.Differential
         /// </summary>
         DefineQuery,
 
+        /// <summary>
+        /// Opens push levels at the root, as many as the command's count (<see cref="EGraph.Push"/>), each saving a
+        /// copy of the database, the rules and the queries, as egglog's <c>(push n)</c> does.
+        /// </summary>
+        Push,
+
+        /// <summary>
+        /// Closes push levels, as many as the command's count, the innermost first (<see cref="EGraph.Pop"/>): the
+        /// rows, unions, rules, queries and handles of each go. A count above the levels open closes those, then fails
+        /// with egglog's "Tried to pop too much".
+        /// </summary>
+        Pop,
+
     }
 
 }

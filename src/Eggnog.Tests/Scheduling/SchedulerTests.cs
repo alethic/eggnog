@@ -10,8 +10,9 @@ namespace Eggnog.Tests.Scheduling
 
     /// <summary>
     /// Schedulers (<see cref="Schedule.RunWith"/>) beyond egglog's own tests: <c>Repeat</c> and <c>Saturate</c> over
-    /// steps, a child continuing from its parent's scheduler as egglog's <c>push</c> clones it, classes canonical in the
-    /// matches offered, subsumed rows offered as at 5e655cae, refusals, and bookkeeping that changes nothing.
+    /// steps, a child or a push level of the root continuing from its parent's scheduler as egglog's <c>push</c> clones
+    /// it, a pop putting back the schedulers of its push with their states and names, classes canonical in the matches
+    /// offered, subsumed rows offered as at 5e655cae, refusals, and bookkeeping that changes nothing.
     /// </summary>
     public sealed class SchedulerTests
     {
@@ -131,6 +132,68 @@ namespace Eggnog.Tests.Scheduling
         }
 
         /// <summary>
+        /// The root twin of <see cref="AChildContinuesFromItsParentsScheduler"/>, with egglog's push and pop: a push
+        /// level continues from the root's scheduler as egglog's push clones it, the matches the root left waiting in
+        /// the level, which continues the root's query rather than finding the old matches again; and the pop puts back
+        /// the scheduler's state of the push, so the root then steps on from it, as a graph that never pushed takes its
+        /// second step.
+        /// </summary>
+        [Fact]
+        public void APushLevelContinuesFromTheRootsSchedulerAndItsPopPutsItsStateBack()
+        {
+            var (graph, test, s, rule) = Hundred();
+            var first = new FirstNScheduler(10);
+            var scheduler = graph.AddScheduler(first);
+            graph.Root.Run(Schedule.RunWith(scheduler, test));
+            graph.Push();
+
+            var fired = 0L;
+            var steps = 0;
+            while (true)
+            {
+                var report = graph.Root.Run(Schedule.RunWith(scheduler, test));
+                fired += report.Rules[rule].Matches;
+                steps++;
+                if (report.CanStop)
+                    break;
+            }
+
+            Assert.Equal(91, first.Offered[1]);
+            Assert.Equal(91L, fired);
+            Assert.Equal(11, steps);
+            Assert.Equal(101, graph.Root.CountRows(s));
+
+            graph.Pop();
+            Assert.Equal(10, graph.Root.CountRows(s));
+            graph.Root.Run(Schedule.RunWith(scheduler, test));
+            Assert.Equal(91, first.Offered[^1]);
+            Assert.Equal(20, graph.Root.CountRows(s));
+        }
+
+        /// <summary>
+        /// The root twin of <see cref="AChildMadeBeforeItsParentStepsStartsAfresh"/>, with egglog's push and pop: a
+        /// scheduler that had not stepped at the push starts afresh inside the level, and after the pop, which puts
+        /// back its state of the push, starts afresh again, whatever the level stepped.
+        /// </summary>
+        [Fact]
+        public void ASchedulerThatHadNotSteppedAtThePushStartsAfreshInsideTheLevelAndAfterItsPop()
+        {
+            var (graph, test, s, _) = Hundred();
+            var first = new FirstNScheduler(10);
+            var scheduler = graph.AddScheduler(first);
+            graph.Push();
+            graph.Root.Run(Schedule.RunWith(scheduler, test));
+            Assert.Equal(10, graph.Root.CountRows(s));
+            graph.Pop();
+            Assert.Equal(0, graph.Root.CountRows(s));
+
+            graph.Root.Run(Schedule.RunWith(scheduler, test));
+
+            Assert.Equal(new[] { 101, 101 }, first.Offered);
+            Assert.Equal(10, graph.Root.CountRows(s));
+        }
+
+        /// <summary>
         /// Children of a frozen scope each continue from its scheduler, independently of each other.
         /// </summary>
         [Fact]
@@ -231,7 +294,7 @@ namespace Eggnog.Tests.Scheduling
 
         /// <summary>
         /// A rule whose head uses no variable of its body cannot be scheduled, where egglog at 5e655cae panics: refused
-        /// before any work.
+        /// before any work, the refusal naming the run's parameter <c>schedule</c>.
         /// </summary>
         [Fact]
         public void ARuleWhoseHeadUsesNoVariableIsRefused()
@@ -249,6 +312,7 @@ namespace Eggnog.Tests.Scheduling
             var e = Assert.Throws<ArgumentException>(() => graph.Root.Run(Schedule.RunWith(scheduler, test)));
 
             Assert.Contains("cannot be scheduled", e.Message, StringComparison.Ordinal);
+            Assert.Equal("schedule", e.ParamName);
             Assert.Equal(0, graph.Root.CountRows(flag));
         }
 
@@ -267,6 +331,85 @@ namespace Eggnog.Tests.Scheduling
             Assert.True(scheduler.IsRemoved);
             Assert.Throws<ArgumentException>(() => graph.Root.Run(Schedule.RunWith(scheduler, test)));
             Assert.Throws<ArgumentException>(() => new EGraph().RemoveScheduler(scheduler));
+        }
+
+        /// <summary>
+        /// A scheduler removed inside a push level comes back at its pop with its state of the push, though a run
+        /// inside the level drained the frees its removal queued: it is not removed, and its next step offers the
+        /// matches it left waiting at the push, to the facts and offers of a graph that never pushed at its second
+        /// step.
+        /// </summary>
+        [Fact]
+        public void ASchedulerRemovedInsideALevelComesBackWithItsStateAtItsPop()
+        {
+            var (graph, test, s, _) = Hundred();
+            var first = new FirstNScheduler(10);
+            var scheduler = graph.AddScheduler(first);
+            graph.Root.Run(Schedule.RunWith(scheduler, test));
+            graph.Push();
+            Assert.True(graph.RemoveScheduler(scheduler));
+            Assert.True(scheduler.IsRemoved);
+            Assert.NotEmpty(graph.DeferredFrees);
+            var removed = Assert.Throws<ArgumentException>(() => graph.Root.Run(Schedule.RunWith(scheduler, test)));
+            Assert.Equal(ArgumentRefusal.Message("Scheduler scheduler0 was removed.", "schedule"), removed.Message);
+            graph.Root.Run(test);
+            Assert.Empty(graph.DeferredFrees);
+            Assert.Equal(101, graph.Root.CountRows(s));
+            graph.Pop();
+
+            Assert.False(scheduler.IsRemoved);
+            graph.Root.Run(Schedule.RunWith(scheduler, test));
+            Assert.Equal(new[] { 101, 91 }, first.Offered);
+            Assert.Equal(20, graph.Root.CountRows(s));
+
+            var (twin, twinTest, _, _) = Hundred();
+            var second = new FirstNScheduler(10);
+            var twinScheduler = twin.AddScheduler(second);
+            twin.Root.Run(Schedule.RunWith(twinScheduler, twinTest));
+            twin.Root.Run(Schedule.RunWith(twinScheduler, twinTest));
+            Assert.Equal(second.Offered, first.Offered);
+            Assert.Equal(ScopeFacts.Of(twin.Root), ScopeFacts.Of(graph.Root));
+            Assert.True(graph.RemoveScheduler(scheduler));
+            Assert.True(scheduler.IsRemoved);
+        }
+
+        /// <summary>
+        /// A scheduler added inside a push level goes at its pop: it reports itself removed, and RunWith, a run of a
+        /// step built inside the level, its own Schedule and RemoveScheduler refuse it with the message that names it
+        /// and the popped level. The pop gives its name out again: the scheduler added after the pop takes the name,
+        /// its step renders as the popped one's did, and it steps.
+        /// </summary>
+        [Fact]
+        public void ASchedulerAddedInsideALevelGoesAtItsPopAndItsNameIsGivenOutAgain()
+        {
+            var (graph, test, s, _) = Hundred();
+            var before = graph.AddScheduler(new FirstNScheduler(10));
+            graph.Push();
+            var inside = graph.AddScheduler(new FirstNScheduler(10));
+            var step = Schedule.RunWith(inside, test);
+            var rendered = step.ToString();
+            graph.Root.Run(step);
+            Assert.Equal(10, graph.Root.CountRows(s));
+            graph.Pop();
+
+            const string Popped = "Scheduler scheduler1 was added inside a push level that has been popped.";
+            Assert.Equal("scheduler1", inside.Name);
+            Assert.True(inside.IsRemoved);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => Schedule.RunWith(inside, test)).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "schedule"), Assert.Throws<ArgumentException>(() => graph.Root.Run(step)).Message);
+            Assert.Equal(Popped, Assert.Throws<InvalidOperationException>(() => inside.Schedule(test.Compiled[0])).Message);
+            Assert.Equal(ArgumentRefusal.Message(Popped, "scheduler"), Assert.Throws<ArgumentException>(() => graph.RemoveScheduler(inside)).Message);
+            Assert.Equal(0, graph.Root.CountRows(s));
+            Assert.False(before.IsRemoved);
+
+            var after = graph.AddScheduler(new FirstNScheduler(10));
+            Assert.Equal("scheduler1", after.Name);
+            Assert.Equal("(run-with scheduler1 test)", rendered);
+            Assert.Equal(rendered, Schedule.RunWith(after, test).ToString());
+            Assert.False(after.IsRemoved);
+            graph.Root.Run(Schedule.RunWith(after, test));
+            Assert.Equal(10, graph.Root.CountRows(s));
+            Assert.True(graph.RemoveScheduler(after));
         }
 
         /// <summary>
@@ -308,6 +451,32 @@ namespace Eggnog.Tests.Scheduling
             graph.Root.Run(Schedule.RunWith(scheduler, test));
 
             Assert.Equal(0L, smallest);
+        }
+
+        /// <summary>
+        /// The matches answer only during the <see cref="IRuleScheduler.FilterMatches"/> call they are given to: a
+        /// match kept past it refuses its values, which the step reorders once the call returns.
+        /// </summary>
+        [Fact]
+        public void AMatchKeptPastItsCallRefusesItsValues()
+        {
+            var (graph, test, _, _) = Hundred();
+            RuleMatch kept = default;
+            long inside = -1;
+            var scheduler = graph.AddScheduler(new DelegateScheduler((_, matches) =>
+            {
+                kept = matches[0];
+                inside = kept.Get<long>("x");
+                matches.Choose(0);
+                return false;
+            }));
+
+            graph.Root.Run(Schedule.RunWith(scheduler, test));
+
+            Assert.InRange(inside, 0L, 100L);
+            var refused = Assert.Throws<InvalidOperationException>(() => kept.Get("x"));
+            Assert.Equal("A rule's matches are valid only during the FilterMatches call they were given to.", refused.Message);
+            Assert.Throws<InvalidOperationException>(() => kept.Get<long>("x"));
         }
 
         /// <summary>

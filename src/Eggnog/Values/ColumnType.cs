@@ -47,18 +47,25 @@ namespace Eggnog
 
         /// <summary>
         /// Formats a value as an s-expression literal: <c>"kind"</c>, <c>42</c>, <c>true</c>, <c>1.5</c>,
-        /// <c>(set-of "a" "b")</c>, <c>#17</c>.
+        /// <c>(set-of "a" "b")</c>, <c>#17</c>. A type registered inside a push level that has been popped refuses, as
+        /// every use of it is refused after the pop (<see cref="EGraph.Pop"/>); the type registered again after the pop
+        /// is a new handle.
         /// </summary>
         /// <param name="value">The value, of <see cref="ClrType"/>.</param>
         /// <returns>The literal.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="value"/> is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="value"/> is not of <see cref="ClrType"/>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="value"/> is not of <see cref="ClrType"/>, or is or
+        /// holds a function value the type's graph cannot take, one that <see cref="ColumnType{T}.Format(T)"/>
+        /// refuses.</exception>
+        /// <exception cref="InvalidOperationException">The type was registered inside a push level that has been
+        /// popped.</exception>
         public string Format(object value)
         {
             ArgumentNullException.ThrowIfNull(value);
             if (ClrType.IsInstanceOfType(value) == false)
                 throw new ArgumentException($"A {value.GetType().Name} is not a value of column type {Name} ({ClrType.Name}).", nameof(value));
 
+            ThrowIfPopped();
             return FormatObject(value);
         }
 
@@ -72,6 +79,25 @@ namespace Eggnog
         /// Gets or sets the store the type belongs to: graph ownership checks compare it.
         /// </summary>
         internal ValueStore? Store { get; set; }
+
+        /// <summary>
+        /// Gets or sets the push level the type was registered in: the root's innermost open level at its registration
+        /// (<see cref="Scope.CurrentLevel"/>); <c>null</c> when the root held none, as for the built-in types.
+        /// </summary>
+        internal PushLevel? Level { get; set; }
+
+        /// <summary>
+        /// Refuses a call of the type's own handle once the push level the type was registered in has been popped, as
+        /// every use of such a type is refused (<see cref="PoppedHandles"/>): the handle receives the call, so the
+        /// refusal is an <see cref="InvalidOperationException"/>, where a use that takes the type as an argument throws
+        /// an <see cref="ArgumentException"/>.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The type was registered inside a popped level.</exception>
+        private protected void ThrowIfPopped()
+        {
+            if (PoppedHandles.IsPopped(this))
+                throw new InvalidOperationException(PoppedHandles.Message(this));
+        }
 
         /// <summary>
         /// Gets the engine column type: <c>ColumnTy.Id</c> for a sort or a container, <c>ColumnTy.Base</c> of the codec
@@ -97,7 +123,7 @@ namespace Eggnog
 
         /// <summary>
         /// Gets the cell of a value that is inline or interned already, without interning: a read never grows the
-        /// graph's interning pools, which are permanent. A container of classes is looked up in
+        /// graph's interning pools, which only a pop of the root shrinks. A container of classes is looked up in
         /// <paramref name="view"/>, the containers of the scope read.
         /// </summary>
         /// <param name="value">The value, of <see cref="ClrType"/>.</param>
@@ -114,14 +140,6 @@ namespace Eggnog
         /// <param name="scope">The scope the call runs in.</param>
         /// <returns>The cell.</returns>
         internal abstract uint EncodeInObject(object value, Scope? scope);
-
-        /// <summary>
-        /// Compares two non-null values of the type in content order, as the typed <c>CompareValues</c> does.
-        /// </summary>
-        /// <param name="x">One value.</param>
-        /// <param name="y">The other value.</param>
-        /// <returns>Negative, zero or positive.</returns>
-        internal abstract int CompareObjects(object x, object y);
 
         /// <summary>
         /// Gets whether the type's values hold classes: a container of a sort, or of such containers, egglog's eq-sort
