@@ -26,7 +26,8 @@ namespace Eggnog.Relations
     /// Containers of values live only in the root's environments, under the same id in every context, so any view reads
     /// them alike, and so does the view of a child whose chain holds no layer. In DEBUG, a read of a container of classes
     /// through the root's view while the thread runs an engine call of a child whose chain holds a layer
-    /// (<see cref="EnterEngineCall"/>) asserts: that call should have read through the child's view.
+    /// (<see cref="EnterEngineCall"/>) asserts: that call should have read through the child's view, unless the read is
+    /// of the root's containers on purpose (<see cref="EnterRootRead"/>).
     /// </para>
     /// </remarks>
     internal readonly struct ContainerView
@@ -45,6 +46,13 @@ namespace Eggnog.Relations
         /// </summary>
         [ThreadStatic]
         static ContainerLayers? callLayers;
+
+        /// <summary>
+        /// The depth of reads of the root's containers on purpose that the thread runs (<see cref="EnterRootRead"/>).
+        /// DEBUG builds only.
+        /// </summary>
+        [ThreadStatic]
+        static int rootReads;
 #endif
 
         readonly ContainerValues? values;
@@ -307,6 +315,31 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
+        /// Marks the thread as reading the root's containers on purpose, as the library's order of function values
+        /// does, which takes no scope and orders by the root's cells (<c>ColumnType&lt;T&gt;.Compare</c>): a read of a
+        /// container of classes through the root's view then does not assert, though an engine call of a child runs it.
+        /// Pair with <see cref="ExitRootRead"/> in a <c>finally</c>. Nothing in a release build.
+        /// </summary>
+        [Conditional("DEBUG")]
+        public static void EnterRootRead()
+        {
+#if DEBUG
+            rootReads++;
+#endif
+        }
+
+        /// <summary>
+        /// Undoes one <see cref="EnterRootRead"/>. Nothing in a release build.
+        /// </summary>
+        [Conditional("DEBUG")]
+        public static void ExitRootRead()
+        {
+#if DEBUG
+            rootReads--;
+#endif
+        }
+
+        /// <summary>
         /// Gets the layers that decide every read through a view of <paramref name="layers"/>: those layers when they
         /// hold a layer of some type, else the nearest ancestor's that do, else none, as for the root.
         /// </summary>
@@ -320,13 +353,14 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Asserts that a read through the root's view that met a container of classes (<paramref name="classes"/>) does
-        /// not serve an engine call whose own view would read otherwise. Nothing in a release build.
+        /// not serve an engine call whose own view would read otherwise, unless it reads the root's containers on
+        /// purpose (<see cref="EnterRootRead"/>). Nothing in a release build.
         /// </summary>
         [Conditional("DEBUG")]
         static void AssertRootRead(bool classes)
         {
 #if DEBUG
-            Debug.Assert(classes == false || callLayers is null, "a container of classes was read through the root's view in an engine call of a child that holds containers; it reads through the child's view");
+            Debug.Assert(classes == false || callLayers is null || rootReads > 0, "a container of classes was read through the root's view in an engine call of a child that holds containers; it reads through the child's view");
 #endif
         }
 

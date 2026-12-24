@@ -122,6 +122,35 @@ namespace Eggnog.Relations.Tests
             Assert.Single(Rows(egraph, seen));
         }
 
+        /// <summary>
+        /// <see cref="RuleInfo.ForgetPlan"/>, which the root's restore calls for a rule its save found unplanned, drops
+        /// the plan and <see cref="RuleInfo.AllowInheritance"/>; the rule's next run plans it again and runs as before.
+        /// </summary>
+        [Fact]
+        public void AForgottenPlanIsBuiltAgainAtTheNextRun()
+        {
+            var (egraph, edge, seen, ids) = Graph(3);
+            var rule = CopyRule(egraph, edge, seen, true);
+            var info = egraph.GetRuleInfo(rule);
+            egraph.RunRules(rule);
+            var plan = info.CachedPlan;
+            Assert.NotNull(plan);
+            Assert.True(info.AllowInheritance);
+
+            info.ForgetPlan();
+            Assert.Null(info.CachedPlan);
+            Assert.False(info.AllowInheritance);
+
+            egraph.AddValues([(edge, [ids[0], ids[1], ids[2]])]);
+            var report = egraph.RunRules(rule);
+            var replanned = info.CachedPlan;
+            Assert.NotNull(replanned);
+            Assert.NotSame(plan, replanned);
+            Assert.True(info.AllowInheritance);
+            Assert.Equal(1, report.RuleSetReport.NumMatches("copy"));
+            Assert.Single(Rows(egraph, seen));
+        }
+
         [Fact]
         public void ARunRecordsItsTimestampAsTheWatermarkOfTheRulesItRan()
         {
@@ -731,6 +760,34 @@ namespace Eggnog.Relations.Tests
             }
 
             child.CheckInvariants();
+        }
+
+        /// <summary>
+        /// The root's save copies its progress map (<see cref="EGraphContext.SaveProgress"/>) and its restore installs
+        /// the copy (<see cref="EGraphContext.RestoreProgress"/>): each rule's watermark is the one it had at the save,
+        /// a rule that first ran since has none, and the runs since, which grew the map, never reached the copy.
+        /// </summary>
+        [Fact]
+        public void ARestoredProgressMapHoldsTheSavedWatermarks()
+        {
+            var (egraph, edge, seen, _) = Graph(0);
+            var a = CopyRule(egraph, edge, seen, true, "a");
+            var later = Enumerable.Range(0, 10).Select(i => CopyRule(egraph, edge, seen, true, $"later{i}")).ToArray();
+            egraph.RunRules(a);
+            var savedAt = egraph.GetRuleInfo(a).LastRunAt;
+            Assert.True(savedAt > 0);
+            var saved = egraph.Root.SaveProgress();
+            Assert.Equal(1, saved.Count);
+
+            egraph.RunRules([a, .. later]);
+            Assert.True(egraph.GetRuleInfo(a).LastRunAt > savedAt);
+            Assert.All(later, r => Assert.True(egraph.GetRuleInfo(r).LastRunAt > savedAt));
+            Assert.True(egraph.Root.SaveProgress().Keys.Length > saved.Keys.Length);
+
+            egraph.Root.RestoreProgress(saved);
+            Assert.Equal(savedAt, egraph.GetRuleInfo(a).LastRunAt);
+            Assert.All(later, r => Assert.Equal(0u, egraph.GetRuleInfo(r).LastRunAt));
+            Assert.Equal(1, egraph.Root.SaveProgress().Count);
         }
 
         /// <summary>

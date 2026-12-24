@@ -11,7 +11,10 @@ namespace Eggnog.Tests.Differential
     /// The differential's oracle: evaluates a <see cref="RandomProgram"/> naively over decoded values, with its own
     /// union-find and congruence closure, independently of the rule layer and the engine. Each iteration is
     /// Jacobi-style: every rule matches the database as it was when the iteration began, their writes merge at its end,
-    /// and a rebuild restores congruence. Schedules, limits and run reports follow the rule layer's semantics.
+    /// and a rebuild restores congruence. Schedules, limits and run reports follow the rule layer's semantics. A push
+    /// saves a deep copy of the database for each level it opens (<see cref="RefLevel"/>), and a pop puts the copies
+    /// back, the innermost first, with the handles, rules and queries the program held at their push, as egglog's pop
+    /// puts back the e-graph its push cloned.
     /// </summary>
     /// <remarks>
     /// Values are <c>long</c>, <c>string</c> and <c>Set&lt;int&gt;</c>; a class is a <c>long</c> id. Rows of a
@@ -21,6 +24,12 @@ namespace Eggnog.Tests.Differential
     internal sealed class ReferenceInterpreter
     {
 
+        /// <summary>
+        /// The failure of a pop of more levels than are open, once it has closed those: egglog's text
+        /// (src/lib.rs:2658-2659).
+        /// </summary>
+        const string PoppedTooMuch = "Tried to pop too much";
+
         readonly RandomProgram program;
         readonly List<long> parent = new();
         readonly Dictionary<DiffTable, HashSet<RowKey>> relations = new();
@@ -28,6 +37,7 @@ namespace Eggnog.Tests.Differential
         readonly List<long> handles = new();
         readonly List<(DiffRule Rule, RefBody Body)> rules = new();
         readonly List<(DiffRule Query, RefBody Body)> queries = new();
+        readonly Stack<RefLevel> levels = new();
 
         // The state of one iteration: the indexes of the database as it began, and its writes.
         readonly Dictionary<(DiffTable, int), Dictionary<RowKey, List<object[]>>> indexes = new();
@@ -95,9 +105,59 @@ namespace Eggnog.Tests.Differential
                     return "define query " + command.Rule!.Name;
                 case DiffCommandKind.Run:
                     return Run(command.Schedule!, command.First);
+                case DiffCommandKind.Push:
+                    for (var i = 0; i < command.First; i++)
+                        levels.Push(Save());
+
+                    return $"push {command.First} depth={levels.Count}\n" + Snapshot();
+                case DiffCommandKind.Pop:
+                {
+                    var closed = 0;
+                    for (; closed < command.First && levels.Count > 0; closed++)
+                        Restore(levels.Pop());
+
+                    var outcome = closed < command.First ? ": " + PoppedTooMuch : "";
+                    return $"pop {command.First}{outcome} depth={levels.Count}\n" + Snapshot();
+                }
                 default:
                     return Query(command.First, command.Mode);
             }
+        }
+
+        /// <summary>
+        /// Saves a push level: a deep copy of the database, and the numbers of handles, rules and queries. Cells and
+        /// values are immutable, so copying the collections that hold them copies the database.
+        /// </summary>
+        RefLevel Save()
+        {
+            var relationRows = new Dictionary<DiffTable, HashSet<RowKey>>();
+            foreach (var (table, rows) in relations)
+                relationRows.Add(table, new HashSet<RowKey>(rows));
+
+            var functionRows = new Dictionary<DiffTable, Dictionary<RowKey, object>>();
+            foreach (var (table, rows) in functions)
+                functionRows.Add(table, new Dictionary<RowKey, object>(rows));
+
+            return new RefLevel(parent.ToArray(), relationRows, functionRows, handles.Count, rules.Count, queries.Count);
+        }
+
+        /// <summary>
+        /// Puts back the database a push level saved, whose copies become the database's own, and forgets the handles,
+        /// rules and queries added since its push.
+        /// </summary>
+        void Restore(RefLevel level)
+        {
+            parent.Clear();
+            parent.AddRange(level.Parent);
+            foreach (var (table, rows) in level.Relations)
+                relations[table] = rows;
+
+            foreach (var (table, rows) in level.Functions)
+                functions[table] = rows;
+
+            handles.RemoveRange(level.Handles, handles.Count - level.Handles);
+            rules.RemoveRange(level.Rules, rules.Count - level.Rules);
+            queries.RemoveRange(level.Queries, queries.Count - level.Queries);
         }
 
         /// <summary>

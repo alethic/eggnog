@@ -7,8 +7,9 @@ namespace Eggnog.Relations.Tests
 {
 
     /// <summary>
-    /// egglog's push/pop programs, translated by hand: a push marks the program's command log and a pop replays the log
-    /// up to the mark into a fresh e-graph (see <see cref="EggPushPopProgram"/> for the command mapping).
+    /// egglog's push/pop programs, translated by hand: a push saves the root and a pop restores it, as egglog's push
+    /// saves a copy of the e-graph and its pop puts the copy back, and each pop is checked against a replay of the
+    /// program's command log into a fresh e-graph (see <see cref="EggPushPopProgram"/> for the command mapping).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -16,20 +17,28 @@ namespace Eggnog.Relations.Tests
     /// <c>ext/egglog</c> at commit <c>5e655cae</c> with <c>cargo +1.91.0 build --release --bin egglog</c>. Each test
     /// names the file and the command. The instrumented copies add <c>(print-size)</c> around pushes and pops, and
     /// iteration counts are the <c>Finished ruleset</c> lines that <c>RUST_LOG=debug</c> prints once per iteration.
-    /// Ids are not compared, only sizes, iteration counts and checks.
+    /// Ids are not compared with egglog's, only sizes, iteration counts and checks; the replay at each pop compares the
+    /// restored root with the replayed one exactly, ids included.
     /// </para>
     /// <para>
     /// Of the eq-container half of <c>vec.egg</c>, the block that rebuilds vectors in a push and the one that unions
     /// them there with <c>vec-union</c> are translated (<see cref="VecRebuilding"/>, <see cref="VecUnion"/>). The
-    /// file's <c>(fail (vec-union ...))</c> command and <c>ff</c>'s block, which merges with <c>vec-union</c> in a
-    /// push, are ported at the library's level (<c>Eggnog.Tests.Values.VecUnionTests</c>), and so is its
-    /// <c>UnstableFn</c> half (<c>Eggnog.Tests.Values.HigherOrderPortedTests</c>). So are <c>container-rebuild.egg</c>
-    /// and <c>container-fail.egg</c>, which intern <c>Vec</c> containers of e-classes inside a push
-    /// (<c>Eggnog.Tests.Values.ClassContainerTests</c>). The other push/pop programs of <c>ext/egglog/tests</c> are
-    /// not translated: <c>python_array_optimize.egg</c> and <c>stresstest_large_expr.egg</c> run rulesets of egglog's
-    /// frontend over function values (a container that names a function, called from inside a rule), which bridge
-    /// calls do not have; the last two blocks of <c>tricky-type-checking.egg</c> (issue #113) only exercise egglog's
-    /// type checker choosing between two <c>Map</c> sorts, which has no counterpart here, and have no <c>check</c>, so
+    /// library ports these programs at its own level, each push block in a push level of the root (<c>EGraph.Push</c>,
+    /// <c>EGraph.Pop</c>): <c>calc.egg</c> and <c>tricky-type-checking.egg</c>, with <c>web-demo/push-pop.egg</c> and
+    /// <c>fail-typecheck/semi_naive_set_function.egg</c> (<c>Eggnog.Tests.Graph.PushPopPortedTests</c>); <c>vec.egg</c>
+    /// from its rebuilding block on, its <c>(fail (vec-union ...))</c> command, <c>ff</c>'s block, which merges with
+    /// <c>vec-union</c> in a push, and its <c>UnstableFn</c> half included
+    /// (<c>Eggnog.Tests.Values.VecPortedTests.ItsPushBlocksRunAtTheRoot</c>), the <c>vec-union</c> blocks also in
+    /// <c>Eggnog.Tests.Values.VecUnionTests</c> and the <c>UnstableFn</c> half in
+    /// <c>Eggnog.Tests.Values.HigherOrderPortedTests</c>; and <c>container-rebuild.egg</c> and
+    /// <c>container-fail.egg</c>, which intern <c>Vec</c> containers of e-classes inside a push
+    /// (<c>Eggnog.Tests.Values.ClassContainerTests.ContainerRebuildsBlocksRunInPushesAtTheRoot</c> and
+    /// <c>ContainerFailsAtTheRootPopsItsPushBlock</c>, and in children of the frozen root). The other push/pop programs
+    /// of <c>ext/egglog/tests</c> are not translated: <c>python_array_optimize.egg</c> and
+    /// <c>stresstest_large_expr.egg</c> run rulesets of egglog's frontend over function values (a container that names
+    /// a function, called from inside a rule), which bridge calls do not have; the last two blocks of
+    /// <c>tricky-type-checking.egg</c> (issue #113), which the library's port runs, only exercise egglog's type checker
+    /// choosing between two <c>Map</c> sorts, which has no counterpart in the engine, and have no <c>check</c>, so
     /// there is nothing to compare.
     /// </para>
     /// </remarks>

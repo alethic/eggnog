@@ -2,8 +2,8 @@ namespace Eggnog.Tests.Values
 {
 
     /// <summary>
-    /// One step of a random container program: a scope's creation, disposal, freeze or snapshot, or an operation in it.
-    /// Scopes are numbered, the root 0.
+    /// One step of a random container program: a scope's creation, disposal, freeze or snapshot, an operation in it, or
+    /// a push or pop of a level at the root. Scopes are numbered, the root 0.
     /// </summary>
     /// <param name="Kind">What the step does.</param>
     /// <param name="Scope">The scope it acts on.</param>
@@ -32,6 +32,8 @@ namespace Eggnog.Tests.Values
             ContainerProgramStepKind.Dispose => $"dispose s{Scope}",
             ContainerProgramStepKind.Freeze => $"freeze s{Scope}",
             ContainerProgramStepKind.Snapshot => $"snapshot s{Scope}",
+            ContainerProgramStepKind.Push => $"push s{Scope}",
+            ContainerProgramStepKind.Pop => $"pop s{Scope}",
             _ => $"s{Scope}: {Op} a{A} b{B} c{C} k{K} k1={K1} k2={K2}",
         };
 

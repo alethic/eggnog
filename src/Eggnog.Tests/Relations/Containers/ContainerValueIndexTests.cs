@@ -69,6 +69,37 @@ namespace Eggnog.Relations.Tests
             Assert.Empty(Holders(index, 2));
         }
 
+        [Fact]
+        public void RestoringPutsTheClonesHoldersBack()
+        {
+            var index = new ContainerValueIndex(new ShardData(4));
+            for (var element = 0u; element < 40; element++)
+                index.Add(element, element % 3);
+
+            index.Add(1, 10);
+            var copy = index.Clone();
+
+            // After the clone: a holder removed and one added, a new element, and a rename.
+            index.Remove(1, 10);
+            index.Add(1, 12);
+            index.Add(100, 7);
+            index.Rename(5, 2, 9);
+
+            index.RestoreFrom(copy);
+            Assert.Equal(new uint[] { 1, 10 }, Holders(index, 1));
+            Assert.Empty(Holders(index, 100));
+            Assert.Equal(new uint[] { 2 }, Holders(index, 5));
+            Assert.Equal(0, index.CountOf(5, 9));
+            Assert.Equal(40, index.ValueCount);
+
+            // The restored index records on.
+            index.Add(100, 7);
+            index.Remove(1, 10);
+            Assert.Equal(new uint[] { 7 }, Holders(index, 100));
+            Assert.Equal(new uint[] { 1 }, Holders(index, 1));
+            Assert.Equal(41, index.ValueCount);
+        }
+
         /// <summary>
         /// Random sequences of additions, removals of recorded occurrences and renames agree with a dictionary of
         /// counts.

@@ -21,8 +21,9 @@ namespace Eggnog
         /// <param name="cell">The cell, when the result is <c>true</c> and <paramref name="unencoded"/> is <c>null</c>.</param>
         /// <param name="unencoded">The value, when the result is <c>true</c> and it has no cell; otherwise <c>null</c>.</param>
         /// <returns>Whether the term has a value in the scope.</returns>
-        /// <exception cref="ArgumentException">The term is not ground, belongs to another graph, or holds a class value this
-        /// scope cannot use.</exception>
+        /// <exception cref="ArgumentException">The term is not ground, belongs to another graph, names a table or
+        /// column type defined inside a push level that has been popped, or holds a class value this scope cannot
+        /// use.</exception>
         public static bool TryReadValue(Scope scope, Term term, out uint cell, out object? unencoded)
         {
             ArgumentNullException.ThrowIfNull(term);
@@ -84,8 +85,9 @@ namespace Eggnog
         /// <param name="term">The term.</param>
         /// <param name="cell">The cell, when the result is <c>true</c>.</param>
         /// <returns>Whether the term has a value in the scope.</returns>
-        /// <exception cref="ArgumentException">The term is not ground, belongs to another graph, or holds a class value this
-        /// scope cannot use.</exception>
+        /// <exception cref="ArgumentException">The term is not ground, belongs to another graph, names a table or
+        /// column type defined inside a push level that has been popped, or holds a class value this scope cannot
+        /// use.</exception>
         public static bool TryRead(Scope scope, Term term, out uint cell)
         {
             ArgumentNullException.ThrowIfNull(term);
@@ -306,8 +308,9 @@ namespace Eggnog
         /// Checks, without reading the scope's contents, that <see cref="Check"/> can test <paramref name="fact"/>: what it
         /// would refuse whatever the scope holds. With no scope, only the fact's shape: a relation row, an equality or an
         /// existence, whose terms are constants, computations and table applications (no variable). With a scope, also
-        /// every table and column type is of its graph and every class constant may be used in it. Used for
-        /// <c>Until</c> conditions, which <see cref="Check"/> reads only when their node executes.
+        /// every table and column type is of its graph and was not defined inside a push level that has been popped,
+        /// and every class constant may be used in it. Used for <c>Until</c> conditions, which <see cref="Check"/>
+        /// reads only when their node executes.
         /// </summary>
         /// <param name="scope">The scope the fact will be checked in; <c>null</c> to check the shape only.</param>
         /// <param name="fact">The fact.</param>
@@ -321,6 +324,9 @@ namespace Eggnog
                 {
                     if (scope is not null && ReferenceEquals(relation.Table.Graph, scope.Graph) == false)
                         return $"table '{relation.Table.Name}' belongs to another graph";
+
+                    if (scope is not null && PoppedHandles.IsPopped(relation.Table))
+                        return PoppedHandles.Clause(relation.Table);
 
                     foreach (var argument in relation.Arguments)
                         if (ValidateTerm(scope, argument) is { } error)
@@ -396,6 +402,9 @@ namespace Eggnog
                     if (scope is not null && ReferenceEquals(table.Graph, scope.Graph) == false)
                         return $"table '{table.Name}' belongs to another graph";
 
+                    if (scope is not null && PoppedHandles.IsPopped(table))
+                        return PoppedHandles.Clause(table);
+
                     foreach (var argument in shape.Arguments)
                         if (ValidateTerm(scope, argument) is { } error)
                             return error;
@@ -419,7 +428,8 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets the column type of a constant.
+        /// Gets the column type of a constant, checking that it is of the scope's graph and was not registered inside a
+        /// push level that has been popped.
         /// </summary>
         static ColumnType TypeOf(Scope scope, TermShape shape)
         {
@@ -427,16 +437,23 @@ namespace Eggnog
             if (type.Store is not null && ReferenceEquals(type.Store, scope.Graph.Values) == false)
                 throw new ArgumentException($"Column type {type.Name} belongs to another graph.");
 
+            if (PoppedHandles.IsPopped(type))
+                throw new ArgumentException(PoppedHandles.Message(type));
+
             return type;
         }
 
         /// <summary>
-        /// Checks that a table belongs to the scope's graph.
+        /// Checks that a table belongs to the scope's graph and was not defined inside a push level that has been
+        /// popped.
         /// </summary>
         static void CheckTable(Scope scope, TableHandle table)
         {
             if (ReferenceEquals(table.Graph, scope.Graph) == false)
                 throw new ArgumentException($"Table '{table.Name}' belongs to another graph.");
+
+            if (PoppedHandles.IsPopped(table))
+                throw new ArgumentException(PoppedHandles.Message(table));
         }
 
     }

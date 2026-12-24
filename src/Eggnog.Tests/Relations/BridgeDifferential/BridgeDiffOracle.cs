@@ -29,6 +29,11 @@ namespace Eggnog.Relations.Tests
     /// seeds mint coincide (rules can name them as constants); ids minted by rules need not, and are matched by the
     /// comparison.
     /// </para>
+    /// <para>
+    /// A frame (<see cref="BridgeDiffFrame"/>) saves the e-graph with <see cref="Push"/> and puts it back with
+    /// <see cref="Pop"/>, by plain copies, so the ids the frame minted are minted again after it, as egglog's pop gives
+    /// them back.
+    /// </para>
     /// </remarks>
     sealed partial class BridgeDiffOracle
     {
@@ -38,6 +43,7 @@ namespace Eggnog.Relations.Tests
         readonly List<uint> parent = new();
         readonly Dictionary<BridgeDiffKey, (uint Output, bool Subsumed)>[] tables;
         readonly uint[] seedIds;
+        readonly Stack<BridgeDiffOracleSnapshot> saved = new();
         int nextSeed;
         int initialIds = -1;
         int unionsSinceClose;
@@ -160,6 +166,30 @@ namespace Eggnog.Relations.Tests
                 rows[f] = tables[f].Select(e => new BridgeDiffRow(Cells(e.Key, e.Value.Output), e.Value.Subsumed)).ToList();
 
             return new BridgeDiffView(find, rows, (uint[])seedIds.Clone(), initialIds);
+        }
+
+        /// <summary>
+        /// Saves the e-graph, which the matching <see cref="Pop"/> puts back: egglog's push, for the oracle. The seeds
+        /// are not saved, since none runs inside a frame (<see cref="BridgeDiffFrame"/>).
+        /// </summary>
+        public void Push()
+        {
+            var copies = tables.Select(t => new Dictionary<BridgeDiffKey, (uint Output, bool Subsumed)>(t)).ToArray();
+            saved.Push(new BridgeDiffOracleSnapshot(parent.ToArray(), copies, unionsSinceClose));
+        }
+
+        /// <summary>
+        /// Puts back, in place, the e-graph that the innermost <see cref="Push"/> not yet popped saved: egglog's pop,
+        /// for the oracle. A <see cref="Step"/> that panicked or ran out of its match budget leaves nothing else behind
+        /// that later steps read, so the pop makes such an oracle usable again.
+        /// </summary>
+        public void Pop()
+        {
+            var snapshot = saved.Pop();
+            parent.Clear();
+            parent.AddRange(snapshot.Parent);
+            snapshot.Tables.CopyTo(tables, 0);
+            unionsSinceClose = snapshot.UnionsSinceClose;
         }
 
         /// <summary>

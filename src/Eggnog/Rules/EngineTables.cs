@@ -17,7 +17,7 @@ namespace Eggnog
     {
 
         readonly Relations.ExecutionState state;
-        readonly ConcurrentDictionary<Relations.FunctionId, Relations.TableAction> actions;
+        readonly ConcurrentDictionary<Relations.FunctionId, CachedTableAction> actions;
         readonly string who;
         readonly bool canonical;
         Exception? refusal;
@@ -28,11 +28,12 @@ namespace Eggnog
         /// </summary>
         /// <param name="scope">The scope the call runs in.</param>
         /// <param name="state">The engine's state for the call.</param>
-        /// <param name="actions">The table actions of the call site, made once per table.</param>
+        /// <param name="actions">The table actions of the call site, made once per table, each with the table it was
+        /// made for (<see cref="Action"/>).</param>
         /// <param name="who">What calls, for messages: "A rule callback", "A primitive".</param>
         /// <param name="canonical">Whether classes are read and written canonical through the state; not for a merge's
         /// primitive, which takes them as they are, as egglog's does.</param>
-        public EngineTables(Scope scope, Relations.ExecutionState state, ConcurrentDictionary<Relations.FunctionId, Relations.TableAction> actions, string who, bool canonical = true)
+        public EngineTables(Scope scope, Relations.ExecutionState state, ConcurrentDictionary<Relations.FunctionId, CachedTableAction> actions, string who, bool canonical = true)
         {
             Scope = scope;
             this.state = state;
@@ -89,12 +90,23 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets the engine's table action of a table, made once per table and call site.
+        /// Gets the engine's table action of a table, made once per table and call site. The call site keeps it under
+        /// the table's function id, which a restore of the root gives out again: an entry made for another handle is
+        /// made again for this one (<see cref="CachedTableAction"/>).
         /// </summary>
         /// <param name="table">The table.</param>
         /// <returns>The action.</returns>
-        public Relations.TableAction Action(TableHandle table) =>
-            actions.GetOrAdd(table.Function, static (function, engine) => new Relations.TableAction(engine, function), Scope.Graph.Engine);
+        public Relations.TableAction Action(TableHandle table)
+        {
+            if (actions.TryGetValue(table.Function, out var cached) && ReferenceEquals(cached.Table, table))
+                return cached.Action;
+
+            // Stored with the indexer, so that builders racing on a frozen scope's call site each leave an entry whose
+            // action is its own table's.
+            var action = new Relations.TableAction(Scope.Graph.Engine, table.Function);
+            actions[table.Function] = new CachedTableAction(table, action);
+            return action;
+        }
 
         /// <inheritdoc cref="ITableWriter.Insert"/>
         public void Insert(RelationHandle relation, ReadOnlySpan<object> keys)
@@ -173,8 +185,9 @@ namespace Eggnog
         /// <param name="keys">One value per key column.</param>
         /// <param name="value">The value, when the key has a row.</param>
         /// <returns>Whether the key has a row.</returns>
-        /// <exception cref="ArgumentException">The table is a relation or not of the call's graph, its output is not of the
-        /// type, or a value is not of its column's type.</exception>
+        /// <exception cref="ArgumentException">The table is a relation, not of the call's graph or defined inside a
+        /// push level that has been popped, its output is not of the type, or a value is not of its column's
+        /// type.</exception>
         public bool TryLookup<T>(TableHandle table, ReadOnlySpan<object> keys, out T value)
         {
             value = default!;
@@ -198,7 +211,8 @@ namespace Eggnog
         /// <summary>
         /// Reads the output of a function's row at keys' cells, the class canonical through the state (<see cref="Find"/>).
         /// </summary>
-        /// <exception cref="ArgumentException">The function belongs to another graph.</exception>
+        /// <exception cref="ArgumentException">The function belongs to another graph, or was defined inside a push
+        /// level that has been popped.</exception>
         public bool TryLookupCell(FunctionHandle table, ReadOnlySpan<uint> keys, out uint value)
         {
             CheckTable(table, writes: false);
@@ -214,8 +228,8 @@ namespace Eggnog
         /// <summary>
         /// Reads the output of a function's row at keys, as a value.
         /// </summary>
-        /// <exception cref="ArgumentException">The function belongs to another graph, or a key is not of its column's type
-        /// or not usable here.</exception>
+        /// <exception cref="ArgumentException">The function belongs to another graph or was defined inside a push level
+        /// that has been popped, or a key is not of its column's type or not usable here.</exception>
         public bool TryLookupObject(FunctionHandle table, ReadOnlySpan<object> keys, out object? value)
         {
             value = null;
@@ -230,8 +244,8 @@ namespace Eggnog
         /// <summary>
         /// Gets or makes the class of a constructor's term at keys' cells: egglog's <c>lookup_or_insert</c>.
         /// </summary>
-        /// <exception cref="ArgumentException">The constructor belongs to another graph, or may not be written
-        /// here.</exception>
+        /// <exception cref="ArgumentException">The constructor belongs to another graph, was defined inside a push
+        /// level that has been popped, or may not be written here.</exception>
         public uint MakeCell(ConstructorHandle constructor, ReadOnlySpan<uint> keys)
         {
             CheckTable(constructor, writes: true);
@@ -254,8 +268,9 @@ namespace Eggnog
         /// Encodes the keys of a row of <paramref name="table"/>, with <paramref name="extra"/> free cells after them,
         /// checking that the call may use the table.
         /// </summary>
-        /// <exception cref="ArgumentException">The table belongs to another graph or may not be written here, or a value
-        /// is not of its column's type or not usable here.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, was defined inside a push level that
+        /// has been popped or may not be written here, or a value is not of its column's type or not usable
+        /// here.</exception>
         public uint[] Row(TableHandle table, ReadOnlySpan<object> keys, int extra, bool writes)
         {
             if (TryRow(table, keys, extra, writes, out var row) == false)
@@ -320,13 +335,17 @@ namespace Eggnog
         /// <summary>
         /// Checks that the call may read, or with <paramref name="writes"/> write, <paramref name="table"/>.
         /// </summary>
-        /// <exception cref="ArgumentException">The table belongs to another graph, or may not be written here.</exception>
+        /// <exception cref="ArgumentException">The table belongs to another graph, was defined inside a push level that
+        /// has been popped, or may not be written here.</exception>
         public void CheckTable(TableHandle table, bool writes)
         {
             ArgumentNullException.ThrowIfNull(table);
             _ = State;
             if (ReferenceEquals(table.Graph, Scope.Graph) == false || table.Index < 0)
                 throw Refuse(new ArgumentException($"Table '{table.Name}' belongs to another graph.", nameof(table)));
+
+            if (PoppedHandles.IsPopped(table))
+                throw Refuse(new ArgumentException(PoppedHandles.Message(table), nameof(table)));
 
             if (writes && Scope.IsRoot == false && table is FunctionHandle { Merge: not null })
                 throw Refuse(new ArgumentException(

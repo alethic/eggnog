@@ -30,9 +30,8 @@ namespace Eggnog.Relations
     /// <see cref="LookupId"/>, <see cref="TableSize"/>, <see cref="ForEach(FunctionId, FunctionRowCallback)"/>,
     /// <see cref="WithExecutionState{TResult}"/>, <see cref="FreshId"/>, <see cref="ClearTable"/>, <see cref="Rebuild"/>)
     /// runs on <see cref="Root"/> with egglog's semantics: rows are written as given and read as committed, and a panic a
-    /// flush records is reported by the next run. It departs from egglog in two ways: a rule's semi-naive progress is
-    /// not committed after a run that recorded a failure, and every Id constant of a rule runs in its canonical form,
-    /// so a rule whose constant lost a union keeps matching its class.
+    /// flush records is reported by the next run. Unlike in egglog, every Id constant of a rule runs in its canonical
+    /// form, so a rule whose constant lost a union keeps matching its class.
     /// </para>
     /// <para>
     /// Timestamps. Every row written in a run, a flush or a rebuild pass is stamped with the clock's value when it
@@ -45,13 +44,23 @@ namespace Eggnog.Relations
     /// run early; the context whose run observed it throws <see cref="PanicException"/> after merging what it wrote.
     /// </para>
     /// <para>
+    /// Levels. <see cref="SaveRoot"/> saves the root and opens a level, as egglog's push clones its e-graph, and
+    /// <see cref="RestoreRoot"/> closes the innermost level and puts the root back as it was at the save, as egglog's
+    /// pop does, in place: the objects that hold the root's state stay the ones their holders hold. A frozen root
+    /// refuses both.
+    /// </para>
+    /// <para>
     /// Threading. Definitions (<see cref="AddTable"/>, <see cref="NewRule"/>, <see cref="NewPanic"/>,
     /// <see cref="RegisterExternalFunction"/>, <see cref="NewLocalSlot{T}"/>,
     /// <see cref="RegisterContainerType{TContainer}"/>) may be made from any thread (a table or a container type, once
-    /// the root is frozen or while no other thread uses it): they publish copy-on-write. Every context is a thread
-    /// domain of its own. Only a frozen context has children, and they may run concurrently, one host thread each,
-    /// serially inside unless their options say otherwise (<see cref="ContextOptions.Parallelism"/>). The parallelism
-    /// of a single operation is inside the database's operations.
+    /// the root is frozen or while no other thread uses it): they publish copy-on-write. Except for
+    /// <see cref="AddTable"/>, which the engine keeps out, and <see cref="NewLocalSlot{T}"/>, whose slots lie outside
+    /// the copy, none of them may overlap the root's save or restore (<see cref="SaveRoot"/>,
+    /// <see cref="RestoreRoot"/>), and neither may an id minted at the root: the caller keeps them out for the whole
+    /// call. Every context is a thread domain of its own. Only a frozen context has children, and they may run
+    /// concurrently, one host thread each, serially inside unless their options say otherwise
+    /// (<see cref="ContextOptions.Parallelism"/>). The parallelism of a single operation is inside the database's
+    /// operations.
     /// </para>
     /// </remarks>
     internal sealed partial class EGraph
@@ -78,7 +87,13 @@ namespace Eggnog.Relations
         readonly Store store;
         readonly Database db;
         readonly TableId ufTable;
-        readonly DisplacedTable unionFind;
+
+        /// <summary>
+        /// The root's union-find table, the store's (<see cref="Relations.Store.RootUnionFind"/>): the root's restore
+        /// points it at the restored table (<see cref="RestoreRoot"/>).
+        /// </summary>
+        DisplacedTable unionFind;
+
         readonly CounterId idCounter;
         readonly CounterId timestampCounter;
         readonly ActionRegistry actionRegistry;

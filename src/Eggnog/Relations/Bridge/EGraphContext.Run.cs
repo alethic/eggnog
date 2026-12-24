@@ -22,7 +22,8 @@ namespace Eggnog.Relations
         /// <remarks>
         /// <para>
         /// The context is brought up to date first (<see cref="EnsureClean"/>). Each rule is planned at its first run
-        /// in any context (on the statistics of the context that plans it). The run captures an epoch <c>T</c> and
+        /// in any context, on the statistics of the context that plans it, and again after the root's restore forgets
+        /// its plan (<see cref="RuleInfo.ForgetPlan"/>). The run captures an epoch <c>T</c> and
         /// notes it as the context's semi-naive floor (<see cref="Context.NoteRuleRun"/>). Each rule contributes its
         /// semi-naive variants for its watermark in this context (<see cref="GetWatermark"/>: its own progress, or one
         /// seeded from an ancestor) with its Id constants in their canonical form here (K); a rule listed again runs
@@ -86,7 +87,8 @@ namespace Eggnog.Relations
         /// Brings the context up to date: flushes the host writes staged here (<see cref="FlushUpdates"/>), then
         /// rebuilds. At the root it rebuilds only when its union-find grew since its last rebuild, so writes staged at
         /// the root and not flushed stay pending into the next run, as in egglog, and the root adds no pass and no
-        /// epoch at rest. Nothing for a frozen context.
+        /// epoch at rest; a save of the root merges them first (<see cref="CatchUpForSave"/>). Nothing for a frozen
+        /// context.
         /// </summary>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
         /// <exception cref="InvalidOperationException">The context is faulted; its domain is held by another thread; or
@@ -112,6 +114,82 @@ namespace Eggnog.Relations
                 context.Rebuild();
             }
         }
+
+        /// <summary>
+        /// Brings the root up to date for a save (<see cref="EGraph.SaveRoot"/>): every write staged at the root and
+        /// not merged, whether an exception left it or a raw escape that was not flushed staged it, is merged, and a
+        /// union-find that grew since the last rebuild is rebuilt, so the save copies merged rows only, with no union
+        /// left unrebuilt, as egglog's push finds them after a command that completes; a raw write that names an id
+        /// displaced before the last rebuild leaves its row stale until the next rebuild, as anywhere at the root
+        /// (<see cref="Context.CheckInvariants"/>). A failure recorded before or during the catch-up stays recorded for
+        /// the next run, unlike the context API's other flushes of host writes, which throw it: egglog's push takes no
+        /// panic (src/lib.rs:704-709), and its next <c>run_rules</c> does (egglog-bridge/src/lib.rs:597-599).
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// Steps: (1) the host writes staged here are flushed as egglog's <c>flush_updates</c> flushes, leaving a
+        /// failure recorded (<see cref="FlushCore"/>), then the root is rebuilt when its union-find grew since its last
+        /// rebuild, as <see cref="EnsureClean"/> rebuilds; (2) when tables are notified, the notifications are drained
+        /// and each table that still has writes staged is notified again, which drops the notifications a rule run that
+        /// threw leaves with nothing staged; (3) when a table was notified again, the writes are merged in an epoch of
+        /// their own, and a union they merged is rebuilt, as <c>flush_updates</c> merges
+        /// (egglog-bridge/src/lib.rs:946-959). With nothing pending it costs three tests and no epoch.
+        /// </para>
+        /// <para>
+        /// A merge that throws propagates, and the root is as a failed flush or rebuild leaves it. A host write that a
+        /// merge function stages here stays staged, since none of the catch-up's flushes replays it, and the save then
+        /// refuses the root (<see cref="EGraph.SaveRoot"/>). Called inside the root's domain, on a root that is not
+        /// frozen, before the save takes the e-graph's definition locks, so the merge functions it runs hold the domain
+        /// alone, as in any flush.
+        /// </para>
+        /// <para>
+        /// The library's push catches up first, through this member, before it takes its own definition locks, and
+        /// leaves a failure the catch-up recorded as this member leaves it, for the library's next call that takes a
+        /// failure; the save's own catch-up then finds nothing to do (<see cref="NeedsCatchUp"/>), so no merge function
+        /// runs under the library's locks.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="OverflowException">The clock or the ids ran out.</exception>
+        internal void CatchUpForSave()
+        {
+            Debug.Assert(parent is null && context.IsFrozen == false, "only a writable root is saved");
+            using var scope = context.Domain.Enter();
+            if (hostWrites.IsEmpty == false)
+                FlushCore(throwOnFailure: false);
+
+            if (context.DisplacedCount != context.JournalMark)
+                context.Rebuild();
+
+            var notifications = context.Database.Catalog.Notifications;
+            if (notifications.IsEmpty)
+                return;
+
+            var catalog = context.Database.Catalog;
+            var staged = false;
+            foreach (var id in notifications.Reset())
+            {
+                if (catalog.TryGetTable(id, out var table) && table.HasPendingWrites)
+                {
+                    notifications.Notify(id);
+                    staged = true;
+                }
+            }
+
+            if (staged)
+                FlushCore(throwOnFailure: false);
+        }
+
+        /// <summary>
+        /// Gets whether a save's catch-up has work at the root (<see cref="CatchUpForSave"/>): host writes staged here,
+        /// a union-find that grew since the last rebuild, or tables notified. The library's push catches the root up
+        /// before it takes its own definition locks and checks, in DEBUG builds, that this is <c>false</c> when it
+        /// saves, so that the save's catch-up merges nothing and runs no merge function under those locks. Three
+        /// tests, read on the thread that has the root to itself, as the library's guard of the root gives it.
+        /// </summary>
+        internal bool NeedsCatchUp =>
+            hostWrites.IsEmpty == false
+            || context.DisplacedCount != context.JournalMark
+            || context.Database.Catalog.Notifications.IsEmpty == false;
 
         /// <summary>
         /// Rebuilds the context (<see cref="Context.Rebuild"/>, the one loop of every level): makes a child's rows

@@ -32,7 +32,8 @@ namespace Eggnog.Relations
     /// Every method checks its input before recording anything, so a failing call leaves the rule unchanged. egglog
     /// reports arity errors of lookups and writes only when the rule is first planned; here they are reported when they
     /// are recorded. Not thread-safe; usable until <see cref="Build"/>, after which every member throws
-    /// <see cref="InvalidOperationException"/>. Cold path.
+    /// <see cref="InvalidOperationException"/>, and <see cref="Build"/> refuses once the root was restored since the
+    /// builder was made (<see cref="EGraph.RestoreRoot"/>). Cold path.
     /// </para>
     /// </remarks>
     internal sealed class EGraphRuleBuilder
@@ -42,6 +43,13 @@ namespace Eggnog.Relations
         readonly string description;
         readonly BridgeQuery query;
         readonly int generation;
+
+        /// <summary>
+        /// The store's <see cref="Store.RestoreCount"/> when the builder was made: <see cref="Build"/> refuses once it
+        /// moved.
+        /// </summary>
+        readonly long restores;
+
         bool built;
 
         /// <summary>
@@ -60,6 +68,7 @@ namespace Eggnog.Relations
             this.description = description;
             this.query = query;
             this.generation = generation;
+            restores = egraph.Store.RestoreCount;
         }
 
         /// <summary>
@@ -353,10 +362,16 @@ namespace Eggnog.Relations
         /// </summary>
         /// <returns>The rule's id.</returns>
         /// <exception cref="InvalidOperationException">An action reads a variable that no atom binds and no earlier
-        /// action defines (egglog leaves this undefined), or the rule is already built.</exception>
+        /// action defines (egglog leaves this undefined); the rule is already built; or the root was restored since
+        /// the builder was made (<see cref="EGraph.RestoreRoot"/>), which may give out again ids the rule recorded:
+        /// egglog's builder borrows the e-graph, so none outlives a pop
+        /// (egglog-bridge/src/rule.rs:125-129).</exception>
         public EGraphRuleId Build()
         {
             ThrowIfBuilt();
+            if (egraph.Store.RestoreCount != restores)
+                throw new InvalidOperationException("The root was restored since the rule was started, which may have given out again the ids it recorded; start the rule again.");
+
             query.Validate();
             if (query.Atoms.Count == 1)
                 query.Strategy = PlanStrategy.MinCover;

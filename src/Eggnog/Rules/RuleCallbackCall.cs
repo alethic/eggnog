@@ -19,7 +19,7 @@ namespace Eggnog
         readonly string ruleName;
         readonly RuleCallbackDefinition definition;
         readonly string[] names;
-        readonly ConcurrentDictionary<Relations.FunctionId, Relations.TableAction> actions = new();
+        readonly ConcurrentDictionary<Relations.FunctionId, CachedTableAction> actions = new();
 
         /// <summary>
         /// Initializes a new instance.
@@ -63,9 +63,10 @@ namespace Eggnog
         public override bool ReadsTables => definition.Full;
 
         /// <summary>
-        /// Gets the engine's table actions of the call site, made once per table.
+        /// Gets the engine's table actions of the call site, made once per table, each with the table it was made for
+        /// (<see cref="EngineTables.Action"/>).
         /// </summary>
-        public ConcurrentDictionary<Relations.FunctionId, Relations.TableAction> Actions => actions;
+        public ConcurrentDictionary<Relations.FunctionId, CachedTableAction> Actions => actions;
 
         /// <inheritdoc />
         public override bool TryInvoke(Relations.ExecutionState state, ReadOnlySpan<uint> args, out uint result)

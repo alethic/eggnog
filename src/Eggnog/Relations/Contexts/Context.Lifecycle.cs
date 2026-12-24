@@ -247,8 +247,9 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets the number of passes the context's last <see cref="Rebuild"/> ran: 0 when it found nothing to do (or
-        /// the context is frozen), otherwise every pass, the last one, which changed nothing, included. The bridge
-        /// reports it as <c>IterationReport.RebuildPasses</c>. Domain thread only.
+        /// the context is frozen), or when none has run since the root's restore (<see cref="Store.RestoreRoot"/>),
+        /// otherwise every pass, the last one, which changed nothing, included. The bridge reports it as
+        /// <c>IterationReport.RebuildPasses</c>. Domain thread only.
         /// </summary>
         internal int LastRebuildPasses => lastRebuildPasses;
 

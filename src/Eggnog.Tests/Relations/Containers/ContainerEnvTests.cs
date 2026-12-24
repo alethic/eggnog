@@ -486,6 +486,53 @@ namespace Eggnog.Relations.Tests
             });
         }
 
+        /// <summary>
+        /// A restore puts the clone's containers into the environment: lookups by content, by id and by element find
+        /// what the clone held, and interning goes on from there.
+        /// </summary>
+        [Fact]
+        public void RestoringPutsTheClonesContainersBack()
+        {
+            var db = new Database();
+            var counter = db.AddCounter();
+            var env = NewEnv(counter, new RecordingContainerMerge(), new ParallelHeuristics(4));
+
+            db.WithExecutionState(es =>
+            {
+                var ids = Enumerable.Range(0, 20).Select(i => env.GetOrInsert(new VecContainer((uint)i, 100), es)).ToArray();
+                var copy = env.Clone();
+
+                // After the clone: a container interned, and every container rebuilt in place.
+                var added = env.GetOrInsert(new VecContainer(7, 7, 7), es);
+                env.ApplyRebuildNonincremental(new FakeRebuilder(null, null, 100, 200), es);
+                Assert.Equal(new VecContainer(3, 200), Get(env, ids[3]));
+
+                env.RestoreFrom(copy);
+                Assert.Equal(20, env.Count);
+                for (var i = 0; i < ids.Length; i++)
+                {
+                    Assert.True(env.TryGetId(new VecContainer((uint)i, 100), out var found));
+                    Assert.Equal(ids[i], found);
+                    Assert.Equal(new VecContainer((uint)i, 100), Get(env, ids[i]));
+                    Assert.Equal(1, env.ValueIndex.CountOf(100, ids[i]));
+                    Assert.Equal(0, env.ValueIndex.CountOf(200, ids[i]));
+                }
+
+                Assert.False(env.TryGetId(new VecContainer(7, 7, 7), out _));
+                Assert.False(env.TryGetContainer(added, out _));
+                Assert.Equal(0, env.ValueIndex.CountOf(7, added));
+                env.CheckInvariants();
+
+                // The restored environment interns on: a known container keeps its id, a new one is added.
+                Assert.Equal(ids[5], env.GetOrInsert(new VecContainer(5, 100), es));
+                var fresh = env.GetOrInsert(new VecContainer(7, 7, 7), es);
+                Assert.Equal(new VecContainer(7, 7, 7), Get(env, fresh));
+                Assert.Equal(21, env.Count);
+                env.CheckInvariants();
+                return 0;
+            });
+        }
+
         [Fact]
         public void AFullRebuildMergesContainersThatBecomeEqual()
         {

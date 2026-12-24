@@ -210,6 +210,104 @@ namespace Eggnog.Relations.Tests
             Assert.NotSame(u.Table.RebuildIndex, clone.RebuildIndex);
         }
 
+        /// <summary>
+        /// A clone keeps the table's rebuild marks: it holds the same rows in the same order, in the same generation,
+        /// so each mark names the same rows, and a clone of a table with no rows since its rebuild has none either.
+        /// The marks are the clone's own: its rebuild moves its mark, not the source's.
+        /// </summary>
+        [Fact]
+        public void ClonesKeepTheRebuildMarks()
+        {
+            var u = new RebuildUniverse("union", ParallelHeuristics.Serial);
+            u.Write([R(1, 2, 3), R(4, 5, 6)], []);
+            u.Union([(1, 4)]);
+            u.RebuildToFixpoint(false);
+            var mark = u.Table.FirstRowSinceRebuild(u.UfId);
+            Assert.True(mark > 0);
+            Assert.False(u.Table.HasRowsSinceRebuild(u.UfId));
+
+            // Cloned as rebuilt: the clone has no rows since the mark either.
+            var settled = u.Clone();
+            Assert.Equal(mark, settled.Table.FirstRowSinceRebuild(settled.UfId));
+            Assert.False(settled.Table.HasRowsSinceRebuild(settled.UfId));
+
+            // A raw row written since the rebuild, naming the id the union displaced.
+            u.WriteRaw([R(4, 7, 8)]);
+            Assert.True(u.Table.HasRowsSinceRebuild(u.UfId));
+
+            var copy = u.Clone();
+            Assert.Equal(u.Table.Version, copy.Table.Version);
+            Assert.Equal(mark, copy.Table.FirstRowSinceRebuild(copy.UfId));
+            Assert.True(copy.Table.HasRowsSinceRebuild(copy.UfId));
+
+            // A rebuilder the table never rebuilt against has no mark, in the clone as in the source.
+            Assert.Equal(0, u.Table.FirstRowSinceRebuild(new TableId(7)));
+            Assert.Equal(0, copy.Table.FirstRowSinceRebuild(new TableId(7)));
+
+            // The clone's rebuild rewrites the raw row and moves the clone's mark only.
+            copy.RebuildToFixpoint(false);
+            Assert.Equal(["[1, 2, 3]", "[1, 5, 6]", "[1, 7, 8]"], TableTestUtil.LiveRows(copy.Table).Select(r => TableTestUtil.Show(r[..3])).Order(StringComparer.Ordinal));
+            Assert.False(copy.Table.HasRowsSinceRebuild(copy.UfId));
+            Assert.True(copy.Table.FirstRowSinceRebuild(copy.UfId) > mark);
+            Assert.Equal(mark, u.Table.FirstRowSinceRebuild(u.UfId));
+            Assert.True(u.Table.HasRowsSinceRebuild(u.UfId));
+        }
+
+        /// <summary>
+        /// An incremental rebuild of a clone leaves every row canonical and stages what the source's own rebuild
+        /// stages. The clone keeps the source's rebuild mark, so its first pass gathers the rows written since the mark
+        /// (raw rows naming ids displaced before it among them) and the rows naming a displaced id, not every row. Its
+        /// subset tracker starts over, so that pass reads the whole union-find as new: a superset of the ids displaced
+        /// since the mark. The union-find stays under an eighth of the table, so the clone takes the incremental path
+        /// from its first pass (<see cref="SortedWritesTable.ShouldRebuildIncrementally"/>).
+        /// </summary>
+        [Fact]
+        public void AnIncrementalRebuildOfACloneLeavesEveryRowCanonical()
+        {
+            var random = new Random(5);
+            var source = new RebuildUniverse("union", ParallelHeuristics.Serial);
+            source.Write(Enumerable.Range(0, 10_500).Select(i => R((uint)(100_000 + i), (uint)(200_000 + i), (uint)(300_000 + i))), []);
+            source.Write(Enumerable.Range(0, 400).Select(_ => RandomRow(random, "union")), []);
+            source.Union(Enumerable.Range(0, 100).Select(_ => ((uint)random.Next(Domain), (uint)random.Next(Domain))).ToArray());
+            source.RebuildToFixpoint(false);
+
+            // Raw rows written since the rebuild, each naming an id it displaced.
+            var displaced = Enumerable.Range(0, Domain).Select(i => (uint)i).Where(id => source.Uf.FindNaive(id) != id).Take(20).ToArray();
+            Assert.Equal(20, displaced.Length);
+            source.WriteRaw(displaced.Select(id => R(id, (uint)random.Next(Domain), (uint)random.Next(Domain))));
+            var mark = source.Table.FirstRowSinceRebuild(source.UfId);
+            Assert.True(mark > 10_500);
+
+            var copy = source.Clone();
+            Assert.Equal(mark, copy.Table.FirstRowSinceRebuild(copy.UfId));
+
+            // More unions, the same in both. The clone's whole union-find stays a small enough delta.
+            var unions = Enumerable.Range(0, 40).Select(_ => ((uint)random.Next(Domain), (uint)random.Next(Domain))).ToArray();
+            source.Union(unions);
+            copy.Union(unions);
+            Assert.True(copy.Uf.Count * 8 <= copy.Table.Rows.Count, $"{copy.Uf.Count} unions for {copy.Table.Rows.Count} rows");
+
+            // The first pass: the incremental path, over fewer rows than the table holds.
+            var rows = copy.Table.Rows.Count;
+            Assert.True(source.RebuildOnce(false));
+            Assert.True(copy.RebuildOnce(false));
+            Assert.True(copy.Table.LastRebuildWasIncremental);
+            Assert.True(copy.Table.LastRebuildRows < rows, $"{copy.Table.LastRebuildRows} of {rows} rows gathered");
+
+            Assert.Equal(source.RebuildToFixpoint(false), copy.RebuildToFixpoint(false));
+            Assert.Equal(source.Timestamp, copy.Timestamp);
+            var expected = TableTestUtil.LiveRows(source.Table);
+            var actual = TableTestUtil.LiveRows(copy.Table);
+            Assert.Equal(expected.Count, actual.Count);
+            for (var i = 0; i < expected.Count; i++)
+                Assert.True(expected[i].SequenceEqual(actual[i]), $"row {i}: {TableTestUtil.Show(actual[i])}, expected {TableTestUtil.Show(expected[i])}");
+
+            // Every live row is canonical.
+            foreach (var row in actual)
+                for (var c = 0; c < 3; c++)
+                    Assert.Equal(copy.Uf.FindNaive(row[c]), row[c]);
+        }
+
     }
 
 }

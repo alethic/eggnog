@@ -75,6 +75,46 @@ namespace Eggnog.Relations.Tests
         public long LateSeedPrograms { get; set; }
 
         /// <summary>
+        /// Gets or sets the frames pushed: saves of the root, each in all three evaluations
+        /// (<see cref="BridgeDiffFrame"/>).
+        /// </summary>
+        public long Pushes { get; set; }
+
+        /// <summary>Gets or sets the frames popped: restores of the root, each compared with the oracle.</summary>
+        public long Pops { get; set; }
+
+        /// <summary>
+        /// Gets or sets the iterations inside a frame that changed the e-graph, which the frame's pop took back.
+        /// </summary>
+        public long ChangedInsideFrames { get; set; }
+
+        /// <summary>
+        /// Gets or sets the programs that panicked inside a frame, whose pops took back what the panicking iteration
+        /// merged.
+        /// </summary>
+        public long PanicsInsideFrames { get; set; }
+
+        /// <summary>
+        /// Gets or sets the iterations after a pop that changed the e-graph, whose rules ran on from the rule progress
+        /// and plans the pop put back.
+        /// </summary>
+        public long ChangedAfterPops { get; set; }
+
+        /// <summary>
+        /// Gets or sets the iterations after a pop whose rules made an effective union, so the bridge rebuilt the
+        /// restored root.
+        /// </summary>
+        public long RebuildingAfterPops { get; set; }
+
+        /// <summary>
+        /// Gets or sets the iterations after a pop in which a table of the semi-naive bridge's restored root rebuilt
+        /// incrementally where its last rebuild before had not: its
+        /// <see cref="SortedWritesTable.LastRebuildWasIncremental"/> turned true. A pop's copy starts every table's
+        /// flag false, so each counts an incremental rebuild over the restored root.
+        /// </summary>
+        public long IncrementalRebuildsAfterPops { get; set; }
+
+        /// <summary>
         /// Gets or sets the programs whose e-graphs ran with parallel settings: four threads and the parallel rule-set
         /// executor, which they take whatever the size of the database (<see cref="BridgeDiffBridge"/>). Table
         /// operations go parallel only above the engine's thresholds, which only bulk programs reach.
@@ -109,6 +149,13 @@ namespace Eggnog.Relations.Tests
                 KeylessRows += other.KeylessRows;
                 WideRows += other.WideRows;
                 LateSeedPrograms += other.LateSeedPrograms;
+                Pushes += other.Pushes;
+                Pops += other.Pops;
+                ChangedInsideFrames += other.ChangedInsideFrames;
+                PanicsInsideFrames += other.PanicsInsideFrames;
+                ChangedAfterPops += other.ChangedAfterPops;
+                RebuildingAfterPops += other.RebuildingAfterPops;
+                IncrementalRebuildsAfterPops += other.IncrementalRebuildsAfterPops;
                 ParallelPrograms += other.ParallelPrograms;
             }
         }
@@ -139,6 +186,13 @@ namespace Eggnog.Relations.Tests
             Item("keyless-rows", KeylessRows);
             Item("wide-rows", WideRows);
             Item("late-seeds", LateSeedPrograms);
+            Item("pushes", Pushes);
+            Item("pops", Pops);
+            Item("changed-in-frames", ChangedInsideFrames);
+            Item("panicked-in-frames", PanicsInsideFrames);
+            Item("changed-after-pops", ChangedAfterPops);
+            Item("rebuilding-after-pops", RebuildingAfterPops);
+            Item("incremental-after-pops", IncrementalRebuildsAfterPops);
             Item("parallel", ParallelPrograms);
             return b.ToString().TrimEnd();
         }

@@ -13,7 +13,10 @@ namespace Eggnog.Relations
         /// rebuild's view of that rebuilder (or were staged for rewriting by it, and are tombstones once the rewrite
         /// merged). A rebuild against one rebuilder says nothing about another one's ids, so each keeps its own mark. A
         /// new generation (compaction, clearing) renumbers the rows, which voids every mark. Created on the first
-        /// rebuild; a clone starts over, as its rebuild bookkeeping does.
+        /// rebuild. A clone copies it: the copy holds the same rows in the same order, in the same generation, so each
+        /// mark names the same rows. The copy's <see cref="subsetTracker"/> and <see cref="rebuildIndex"/> start over,
+        /// as egglog's clone resets them, so its next rebuild against a rebuilder reads that rebuilder's whole table as
+        /// new: a superset of the ids displaced since the mark.
         /// </summary>
         DenseIdMap<TableId, TableVersion>? rebuiltAt;
 

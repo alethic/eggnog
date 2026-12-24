@@ -65,7 +65,8 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
-        /// The windows of 1,000 calls <see cref="BytesPerThousand"/> measures, at most.
+        /// The windows of 1,000 calls <see cref="BytesPerThousand"/> measures, at most, and of 1,000 evaluations
+        /// <see cref="AHeaderOverADeepViewAllocatesNothingOnceItsScratchHasGrown"/> does.
         /// </summary>
         const int Windows = 5;
 
@@ -193,8 +194,16 @@ namespace Eggnog.Relations.Tests
         /// A view deeper than a machine word's layers, with a header of six constraints: its table of fast constraints per
         /// layer outgrows the stack, so it lives in the scratch, which grows once and then serves every evaluation. A
         /// chain of frozen levels each writes one row of <c>f</c>; the header asks for rows newer than the leaf's, so it
-        /// is empty in every layer, and a warm evaluation allocates nothing.
+        /// is empty in every layer, and a warm evaluation allocates nothing: of up to <see cref="Windows"/> windows of
+        /// 1,000 evaluations, stopping at one that allocates nothing, the least allocates nothing.
         /// </summary>
+        /// <remarks>
+        /// A single window once read 4,272 B at depth 70, and in another run 1,096 B at depth 130, on an osx-x64 runner
+        /// in the whole suite's process (Release, net10.0), though nothing on the evaluation's path allocates once the
+        /// scratch has grown: it rents nothing, takes no lock and builds nothing. An allocation per evaluation shows in
+        /// every window, a one-off that does not depend on the evaluations in at most one, as for
+        /// <see cref="BytesPerThousand"/>.
+        /// </remarks>
         [Theory]
         [InlineData(70)]
         [InlineData(130)]
@@ -238,15 +247,21 @@ namespace Eggnog.Relations.Tests
                 rows.Dispose(null);
             }
 
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            for (var i = 0; i < 1000; i++)
+            var least = long.MaxValue;
+            for (var window = 0; window < Windows && least > 0; window++)
             {
-                fast.Clear();
-                slow.Clear();
-                view.Evaluate(f, header, fast, slow, scratch).Dispose(null);
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 0; i < 1000; i++)
+                {
+                    fast.Clear();
+                    slow.Clear();
+                    view.Evaluate(f, header, fast, slow, scratch).Dispose(null);
+                }
+
+                least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
             }
 
-            Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            Assert.Equal(0, least);
         }
 
         [Fact]

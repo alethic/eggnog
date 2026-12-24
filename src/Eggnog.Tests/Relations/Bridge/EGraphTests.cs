@@ -234,6 +234,37 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(1, egraph.ActionRegistry.Count);
         }
 
+        /// <summary>
+        /// The root's restore publishes again the map its save took (<see cref="ActionRegistry.Snapshot"/>,
+        /// <see cref="ActionRegistry.Restore"/>): a name registered since no longer resolves, a name registered again
+        /// since resolves to its handle from before, and the saved map was never written.
+        /// </summary>
+        [Fact]
+        public void ANameRegisteredAfterTheSnapshotNoLongerResolvesAfterTheRestore()
+        {
+            var egraph = NewEGraph();
+            var registry = egraph.ActionRegistry;
+            var num = Constructor(egraph, "num", false, IntType(egraph));
+            Assert.True(registry.TryGetTable("num", out var before));
+            var saved = registry.Snapshot;
+
+            var later = Constructor(egraph, "later", false, IntType(egraph));
+            registry.RegisterTable("num", new TableAction(egraph, later));
+            Assert.True(registry.TryGetTable("later", out _));
+            Assert.True(registry.TryGetTable("num", out var replaced));
+            Assert.Equal(egraph.GetTable(later), replaced!.Table);
+            Assert.Equal(2, registry.Count);
+            Assert.Equal("num", Assert.Single(saved).Key);
+
+            registry.Restore(saved);
+            Assert.False(registry.TryGetTable("later", out _));
+            Assert.True(registry.TryGetTable("num", out var after));
+            Assert.Same(before, after);
+            Assert.Equal(egraph.GetTable(num), after!.Table);
+            Assert.Equal(1, registry.Count);
+            Assert.Same(saved, registry.Snapshot);
+        }
+
         [Fact]
         public void GetCanonReprCanonicalizesOnlyIds()
         {

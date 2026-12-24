@@ -167,7 +167,7 @@ namespace Eggnog
             for (var i = 0; i < ids.Length; i++)
                 ids[i] = lowered[i].Id;
 
-            scope.Runtime.TakeFailure();
+            engine.DropStaleFailure();
             EngineIteration iteration;
             try
             {

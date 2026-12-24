@@ -164,10 +164,11 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Compares in content order: by name, by code point, distinct targets of one name in the order they were first
-        /// compared, then argument by argument as <see cref="Set{T}"/> orders its elements (<see cref="ValueOrder"/>).
-        /// Zero exactly when the values are equal; lets function values be the elements of sets and multisets and the keys
-        /// of maps.
+        /// Compares in the values' own order, which is no graph's: by name, by code point, distinct targets of one name
+        /// in the order they were first compared, then argument by argument as <see cref="Set{T}"/> orders its elements
+        /// (<see cref="ValueOrder"/>). Zero exactly when the values are equal; lets function values be the elements of
+        /// sets and multisets and the keys of maps. A graph orders function values by the cells it minted for them, as
+        /// egglog does (<see cref="FnColumnType{TFn}.CompareValues"/>).
         /// </summary>
         /// <param name="other">The other value.</param>
         /// <returns>Negative, zero or positive.</returns>

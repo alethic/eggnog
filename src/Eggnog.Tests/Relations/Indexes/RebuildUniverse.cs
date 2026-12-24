@@ -37,6 +37,25 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
+        /// Initializes a copy of <paramref name="source"/>: a catalog of its own holding clones of the union-find and
+        /// the table under the same ids, as <see cref="Database.Clone"/> copies a database, and the same next
+        /// timestamp.
+        /// </summary>
+        /// <param name="source">The universe to copy.</param>
+        RebuildUniverse(RebuildUniverse source)
+        {
+            Merge = source.Merge;
+            Catalog = new TableCatalog();
+            Uf = (DisplacedTable)source.Uf.Clone();
+            UfId = Catalog.Add(Uf);
+            Table = (SortedWritesTable)source.Table.Clone();
+            Catalog.Add(Table);
+            State = new ExecutionState(Catalog, 1);
+            Timestamp = source.Timestamp;
+            freshProvider = source.freshProvider;
+        }
+
+        /// <summary>
         /// Gets the merge name.
         /// </summary>
         public string Merge { get; }
@@ -99,6 +118,26 @@ namespace Eggnog.Relations.Tests
         }
 
         /// <summary>
+        /// Stages rows as given, stamped with the current timestamp, as a raw write that may name displaced ids, then
+        /// merges the table and the unions its merge function staged.
+        /// </summary>
+        /// <param name="rows">The rows, <c>[a, b, x]</c>.</param>
+        public void WriteRaw(IEnumerable<uint[]> rows)
+        {
+            TableTestUtil.Stage(Table, rows.Select(r => new[] { r[0], r[1], r[2], Timestamp }).ToArray());
+            Table.Merge(State);
+            State.Flush();
+            Uf.Merge(State);
+            Timestamp++;
+        }
+
+        /// <summary>
+        /// Creates a copy of the universe (see <see cref="RebuildUniverse(RebuildUniverse)"/>).
+        /// </summary>
+        /// <returns>The copy.</returns>
+        public RebuildUniverse Clone() => new(this);
+
+        /// <summary>
         /// Rebuilds the table to a fixpoint: rebuild, merge, merge the unions the merges staged, until nothing changes.
         /// </summary>
         /// <param name="forceFull">Whether to name the union-find by a fresh id on every call, so that the table's
@@ -109,19 +148,31 @@ namespace Eggnog.Relations.Tests
             var calls = 0;
             while (true)
             {
-                var provider = forceFull ? new TableId(freshProvider++) : UfId;
-                var changed = Table.ApplyRebuild(provider, Uf, Timestamp, State);
-                Table.Merge(State);
-                State.Flush();
-                var unions = Uf.Merge(State).Added;
-                Timestamp++;
+                var changed = RebuildOnce(forceFull);
                 calls++;
-                if (changed == false && unions == false)
+                if (changed == false)
                     return calls;
 
                 if (calls > 50)
                     throw new InvalidOperationException("The rebuild loop did not reach a fixpoint.");
             }
+        }
+
+        /// <summary>
+        /// Runs one pass of <see cref="RebuildToFixpoint"/>: rebuild, merge, merge the unions the merges staged.
+        /// </summary>
+        /// <param name="forceFull">Whether to name the union-find by a fresh id (see
+        /// <see cref="RebuildToFixpoint"/>).</param>
+        /// <returns>Whether the rebuild staged anything or the merges made an effective union.</returns>
+        public bool RebuildOnce(bool forceFull)
+        {
+            var provider = forceFull ? new TableId(freshProvider++) : UfId;
+            var changed = Table.ApplyRebuild(provider, Uf, Timestamp, State);
+            Table.Merge(State);
+            State.Flush();
+            var unions = Uf.Merge(State).Added;
+            Timestamp++;
+            return changed || unions;
         }
 
     }

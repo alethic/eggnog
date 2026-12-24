@@ -12,14 +12,21 @@ namespace Eggnog.Tests.Values
     /// program has one of three shapes: a root that writes until it makes its first child, beside which it then reads
     /// and makes more children; a root that writes a little and freezes, with two or three subtrees of children beneath
     /// it, each with its own frozen and writable levels; or a root that writes a little and freezes, with one subtree
-    /// beside which it reads and makes more children. Deterministic for a seed.
+    /// beside which it reads and makes more children. While the root writes, it pushes and pops levels, at most
+    /// <see cref="MaxDepth"/> deep, and it pops every level before it freezes, since a root that holds one does not
+    /// freeze. Deterministic for a seed.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Every write takes a key fresh in its scope's range, so no write conflicts with another, at the root or in the
-    /// replay. A scope that writes has no children, so an operation that reads the scope's own facts to decide what it
-    /// writes, a run of the rules or a host <c>vec-union</c>, sees in the replay of the scope's chain what it saw in
-    /// the program.
+    /// Every write takes a key fresh in its scope's range, or one whose write a pop took back, so no write conflicts
+    /// with another, at the root or in the replay. A scope that writes has no children, so an operation that reads the
+    /// scope's own facts to decide what it writes, a run of the rules or a host <c>vec-union</c>, sees in the replay
+    /// of the scope's chain what it saw in the program.
+    /// </para>
+    /// <para>
+    /// Pushes and pops are drawn from a stream of their own, seeded from the seed, so a program that draws none is the
+    /// program the rest of the generator makes from its seed. A pop gives the root's model back the keys it held at the
+    /// push: the keys the level's writes took are fresh again, and the reads after the pop leave its containers out.
     /// </para>
     /// <para>
     /// Keys read (<c>K1</c>, <c>K2</c>) are mostly keys the scope's chain gave a container (a vector, for the
@@ -35,6 +42,16 @@ namespace Eggnog.Tests.Values
         /// The number of operations.
         /// </summary>
         const int OperationCount = (int)ContainerProgramOp.Query + 1;
+
+        /// <summary>
+        /// The most push levels the root holds open at once: each push copies the graph.
+        /// </summary>
+        const int MaxDepth = 3;
+
+        /// <summary>
+        /// Mixed into the seed of the stream that pushes and pops are drawn from.
+        /// </summary>
+        const int LevelSalt = 0x5A17ED;
 
         /// <summary>
         /// Generates the program of <paramref name="seed"/>.
@@ -53,8 +70,13 @@ namespace Eggnog.Tests.Values
             root.Keys.Add(0);
             root.VectorKeys.Add(0);
             var steps = new List<ContainerProgramStep>();
+            var levels = new Random(seed ^ LevelSalt);
+            var saved = new Stack<(long[] Keys, long[] VectorKeys, int NextKey)>();
             for (var i = rng.Next(0, 6); i > 0; i--)
+            {
                 steps.Add(RandomOperation(rng, root));
+                Level(levels, root, saved, steps);
+            }
 
             if (mode == 0)
             {
@@ -67,12 +89,17 @@ namespace Eggnog.Tests.Values
                         steps.Add(RandomOperation(rng, root));
                     else if (roll >= 13)
                         steps.Add(new ContainerProgramStep(ContainerProgramStepKind.Snapshot, 0, 0, default, 0, 0, 0, 0, 0, 0));
+
+                    Level(levels, root, saved, steps);
                 }
             }
             else
             {
                 shape = mode == 1 ? "frozen root" : "root frozen after its setup";
             }
+
+            while (saved.Count > 0)
+                Pop(root, saved, steps);
 
             root.Frozen = true;
             steps.Add(new ContainerProgramStep(ContainerProgramStepKind.Freeze, 0, 0, default, 0, 0, 0, 0, 0, 0));
@@ -158,6 +185,39 @@ namespace Eggnog.Tests.Values
                 steps.Add(new ContainerProgramStep(ContainerProgramStepKind.Snapshot, node.Id, 0, default, 0, 0, 0, 0, 0, 0));
 
             return steps;
+        }
+
+        /// <summary>
+        /// Draws whether the writable root opens or closes a push level here, from the stream of levels: now and then a
+        /// push while the root holds fewer than <see cref="MaxDepth"/>, a little more often a pop while it holds one.
+        /// </summary>
+        static void Level(Random levels, ContainerProgramScopeModel root, Stack<(long[] Keys, long[] VectorKeys, int NextKey)> saved,
+            List<ContainerProgramStep> steps)
+        {
+            var roll = levels.Next(10);
+            if (roll < 2 && saved.Count < MaxDepth)
+            {
+                saved.Push((root.Keys.ToArray(), root.VectorKeys.ToArray(), root.NextKey));
+                steps.Add(new ContainerProgramStep(ContainerProgramStepKind.Push, 0, 0, default, 0, 0, 0, 0, 0, 0));
+            }
+            else if (roll is >= 2 and < 5 && saved.Count > 0)
+            {
+                Pop(root, saved, steps);
+            }
+        }
+
+        /// <summary>
+        /// Closes the root's innermost push level and gives the root's model back the keys it held at the push.
+        /// </summary>
+        static void Pop(ContainerProgramScopeModel root, Stack<(long[] Keys, long[] VectorKeys, int NextKey)> saved, List<ContainerProgramStep> steps)
+        {
+            var (keys, vectorKeys, nextKey) = saved.Pop();
+            root.Keys.Clear();
+            root.Keys.AddRange(keys);
+            root.VectorKeys.Clear();
+            root.VectorKeys.AddRange(vectorKeys);
+            root.NextKey = nextKey;
+            steps.Add(new ContainerProgramStep(ContainerProgramStepKind.Pop, 0, 0, default, 0, 0, 0, 0, 0, 0));
         }
 
         /// <summary>

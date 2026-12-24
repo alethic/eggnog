@@ -46,8 +46,9 @@ namespace Eggnog
 
         /// <summary>
         /// A constant; for a sort, a class constant, checked where it is used: a class is usable only in the scope that
-        /// returned it and that scope's descendants. A disposed scope refuses new calls itself; its classes stay usable in
-        /// its live descendants.
+        /// returned it and that scope's descendants, and, once a push level it was returned in is popped, only as
+        /// <see cref="ClassId"/> says. A disposed scope refuses new calls itself; its classes stay usable in its live
+        /// descendants.
         /// </summary>
         /// <param name="value">The value.</param>
         /// <exception cref="ArgumentNullException"><paramref name="value"/> is <c>null</c>.</exception>

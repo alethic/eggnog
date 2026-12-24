@@ -53,7 +53,10 @@ namespace Eggnog.Relations
         /// <summary>
         /// Adds the container <paramref name="value"/> to <paramref name="dag"/>, given the terms of its elements in the
         /// order <see cref="AppendInnerValues"/> lists them: egglog's <c>reconstruct_termdag_container</c>
-        /// (<c>(vec-of e...)</c>, <c>(set-of e...)</c>, nested <c>(map-insert ...)</c>, and so on).
+        /// (<c>(vec-of e...)</c>, <c>(set-of e...)</c>, nested <c>(map-insert ...)</c>, and so on). An extracted term
+        /// (<see cref="ExtractedTerm"/>) calls it again each time it renders, possibly after a restore of the root has
+        /// dropped <paramref name="value"/> or given it out again, for every sort but <see cref="FunctionSort"/>, whose
+        /// term it renders from the target's name it kept: those sorts read only <paramref name="elements"/>.
         /// </summary>
         /// <param name="containers">The containers of the context extracted from (<see cref="ContainerView"/>).</param>
         /// <param name="value">The container's id.</param>

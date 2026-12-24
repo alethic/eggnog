@@ -132,7 +132,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Mints a fresh id in this context: from its id blocks in a child, from the store's counter at the root.
-        /// Thread-safe.
+        /// Thread-safe, except against the root's save and restore, which the caller keeps it out of
+        /// (<see cref="EGraph.SaveRoot"/>).
         /// </summary>
         /// <returns>The id.</returns>
         /// <exception cref="InvalidOperationException">The context is frozen or faulted.</exception>

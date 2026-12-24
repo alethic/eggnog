@@ -263,6 +263,54 @@ namespace Eggnog.Tests.Values
             s.Engine.Context.CheckInvariants();
         }
 
+        [Theory]
+        [InlineData(false, 1)]
+        [InlineData(false, 2)]
+        [InlineData(true, 1)]
+        [InlineData(true, 2)]
+        public void AFailedRunInsideALevelKeepsTheRowAtTheKeyOfASetChangedInPlace(bool beforePush, int levels)
+        {
+            // The program of AFailedRunBelowTheRootKeepsTheRowAtTheKeyOfASetChangedInPlace in one push level of the
+            // root or two: the failed run leaves the row at the key, 1, there, as in egglog's push (probes f.egg and
+            // g.egg), with (Z, {A}) written before the push or inside the level. The pops put back h2 as the push found
+            // it: its row of (Z, {A}) where it was written before the push, and no row where it was not.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("S");
+            graph.Values.RegisterSet<Node>();
+            var z = graph.DefineConstructor<Node>("Z");
+            var w = graph.DefineConstructor<Node>("W");
+            var a = graph.DefineConstructor<Node>("A");
+            var b = graph.DefineConstructor<Node>("B");
+            var h2 = graph.DefineFunction<Node, Set<Node>, long>("h2");
+            var u1 = graph.DefineRuleset("u1");
+            u1.DefineRule("u1", r => r.Then(z.Of().Is(b.Of()), w.Of().Is(a.Of())));
+            var root = graph.Root;
+            var (zc, wc) = (root.Make(z.Of()), root.Make(w.Of()));
+            Term<Set<Node>> Of(ConstructorTerm<Node> term) => Primitives.SetOf<Node>().Of(term);
+            if (beforePush)
+                root.Assume(h2.Of(z.Of(), Of(a.Of())).Is(1L));
+
+            graph.Push(levels);
+            root.Assume(h2.Of(b.Of(), Of(a.Of())).Is(2L));
+            if (beforePush == false)
+                root.Assume(h2.Of(z.Of(), Of(a.Of())).Is(1L));
+
+            Assert.Throws<RuleEvaluationException>(() => root.Run(u1));
+            Assert.False(root.IsFaulted);
+            Assert.Equal(1L, root.Get(h2.Of(z.Of(), Of(w.Of()))));
+            Assert.Equal(1, root.CountRows(h2));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop(levels);
+
+            Assert.Equal(beforePush ? 1 : 0, root.CountRows(h2));
+            if (beforePush)
+                Assert.Equal(1L, root.Get(h2.Of(z.Of(), Of(a.Of()))));
+
+            Assert.False(root.AreEqual(zc, root.Make(b.Of())));
+            Assert.False(root.AreEqual(wc, root.Make(a.Of())));
+            root.Engine.Context.CheckInvariants();
+        }
+
     }
 
 }

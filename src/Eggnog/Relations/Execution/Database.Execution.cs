@@ -12,7 +12,8 @@ namespace Eggnog.Relations
         /// <summary>
         /// The serial join of the last serial run that ran to the end or stopped early, kept so the next serial run reuses
         /// its node pool, per-node indexes, frame buffers and scratch (<see cref="JoinRun.Rebind"/>); <c>null</c> while a
-        /// run holds it or after a run that threw. A clone starts without one.
+        /// run holds it or after a run that threw. A clone starts without one, and a restore drops it
+        /// (<see cref="RestoreFrom"/>).
         /// </summary>
         JoinRun? idleSerialJoin;
 

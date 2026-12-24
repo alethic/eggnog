@@ -819,6 +819,41 @@ namespace Eggnog.Tests.Host
         }
 
         [Fact]
+        public void ABatchsRowsAndTheUnionThatMakesThemMeetKeepEgglogsRowInsideALevel()
+        {
+            // (W (Num 4)) (push) (set (h (W (Num 0))) 2) (set (h (W (Num 4))) 1) (union (W (Num 4)) (W (Num 0))) (pop),
+            // its push a level of the root: "Illegal merge attempted for function h", and h keeps 1, the row at the key
+            // the rebuild keeps (probe batch-row.egg). The pop puts back the root as the push found it: (W (Num 4)) and
+            // no row.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("M");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            var w = graph.DefineConstructor<Node, Node>("W");
+            var h = graph.DefineFunction<Node, long>("h");
+            var root = graph.Root;
+            root.Make(w.Of(num.Of(4L)));
+
+            graph.Push();
+            root.Write(writer =>
+            {
+                writer.Assume(h.Of(w.Of(num.Of(0L))).Is(2L), h.Of(w.Of(num.Of(4L))).Is(1L));
+                var e = Assert.Throws<FactConflictException>(() => writer.Assume(((Term<Node>)w.Of(num.Of(4L))).Is(w.Of(num.Of(0L)))));
+                Assert.Equal(1L, e.StoredValue);
+            });
+            Assert.Equal(1L, root.Get(h.Of(w.Of(num.Of(0L)))));
+            Assert.Equal(1, root.CountRows(h));
+            Assert.False(root.IsFaulted);
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            Assert.Equal(0, root.CountRows(h));
+            Assert.Equal(1, root.CountRows(w));
+            Assert.Equal(1, root.CountRows(num));
+            Assert.False(root.Check(Fact.Exists(w.Of(num.Of(0L)))));
+            root.Engine.Context.CheckInvariants();
+        }
+
+        [Fact]
         public void AFactsWriteAndTheUnionItsPrimitiveHeldKeepEgglogsRowInAChild()
         {
             // (push) (union (Num 0) (Num 1)) (set (q (Num 5)) (Num 4))
@@ -843,6 +878,37 @@ namespace Eggnog.Tests.Host
         }
 
         [Fact]
+        public void AFactsWriteAndTheUnionItsPrimitiveHeldKeepEgglogsRowInsideALevel()
+        {
+            // (push) (union (Num 0) (Num 1)) (set (q (Num 5)) (Num 4))
+            // (set (q (Num 0)) (vec-get (vec-union (vec-of (Num 5)) (vec-of (Num 1))) 0)) (pop), its push a level of
+            // the root: "Illegal merge attempted for function q", and q keeps (Num 4) at (Num 0), the row the table
+            // holds first of the two the rebuild moves (probe child-held-row.egg). The pop leaves no row and no class.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("M");
+            graph.Values.RegisterVec<Node>();
+            var num = graph.DefineConstructor<long, Node>("Num");
+            var q = graph.DefineFunction<Node, Node>("q");
+            var root = graph.Root;
+
+            graph.Push();
+            root.Union(root.Make(num.Of(0L)), root.Make(num.Of(1L)));
+            root.Assume(q.Of(num.Of(5L)).Is(num.Of(4L)));
+            var of = Primitives.VecOf<Node>();
+            var held = Primitives.VecGet<Node>().Of(Primitives.VecUnion<Node>().Of(of.Of(num.Of(5L)), of.Of(num.Of(1L))), 0L);
+            Assert.Throws<FactConflictException>(() => root.Assume(q.Of(num.Of(0L)).Is(held)));
+            Assert.True(root.Check(q.Of(num.Of(0L)).Is(num.Of(4L))));
+            Assert.Equal(1, root.CountRows(q));
+            Assert.False(root.IsFaulted);
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            Assert.Equal(0, root.CountRows(q));
+            Assert.Equal(0, root.CountRows(num));
+            root.Engine.Context.CheckInvariants();
+        }
+
+        [Fact]
         public void AFactsWriteThatTheUnionItsPrimitiveHeldMakesEqualStandsInAChild()
         {
             // (push) (set (q (Num 4)) (Num 0)) (union (Num 0) (Num 5))
@@ -863,6 +929,36 @@ namespace Eggnog.Tests.Host
             Assert.True(s.Check(q.Of(num.Of(5L)).Is(num.Of(0L))));
             Assert.Equal(1, s.CountRows(q));
             Assert.False(s.IsFaulted);
+        }
+
+        [Fact]
+        public void AFactsWriteThatTheUnionItsPrimitiveHeldMakesEqualStandsInsideALevel()
+        {
+            // (push) (set (q (Num 4)) (Num 0)) (union (Num 0) (Num 5))
+            // (set (q (Num 5)) (vec-get (vec-union (vec-of (Num 4)) (vec-of (Num 0))) 0)) (pop), its push a level of
+            // the root: the union makes (Num 4) one with (Num 0) and (Num 5), so the two rows meet holding one class,
+            // and egglog's command succeeds (probe child-false-fail.egg). The pop leaves no row and no class.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("M");
+            graph.Values.RegisterVec<Node>();
+            var num = graph.DefineConstructor<long, Node>("Num");
+            var q = graph.DefineFunction<Node, Node>("q");
+            var root = graph.Root;
+
+            graph.Push();
+            root.Assume(q.Of(num.Of(4L)).Is(num.Of(0L)));
+            root.Union(root.Make(num.Of(0L)), root.Make(num.Of(5L)));
+            var of = Primitives.VecOf<Node>();
+            root.Assume(q.Of(num.Of(5L)).Is(Primitives.VecGet<Node>().Of(Primitives.VecUnion<Node>().Of(of.Of(num.Of(4L)), of.Of(num.Of(0L))), 0L)));
+            Assert.True(root.Check(q.Of(num.Of(5L)).Is(num.Of(0L))));
+            Assert.Equal(1, root.CountRows(q));
+            Assert.False(root.IsFaulted);
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            Assert.Equal(0, root.CountRows(q));
+            Assert.Equal(0, root.CountRows(num));
+            root.Engine.Context.CheckInvariants();
         }
 
     }

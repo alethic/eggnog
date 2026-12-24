@@ -11,8 +11,9 @@ namespace Eggnog.Relations
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Built once by <see cref="LayeredSchema.Register"/> and immutable afterwards. Child databases answer schema
-    /// questions from it instead of from their own table maps, which hold only their own layers.
+    /// Built by <see cref="LayeredSchema.Register"/>, and again over the restored table at the root's restore
+    /// (<see cref="LayeredSchema.RebuildRoot"/>); immutable once built. Child databases answer schema questions from it
+    /// instead of from their own table maps, which hold only their own layers.
     /// </para>
     /// <para>
     /// <see cref="RootInfo"/> is the root database's entry held by reference, so it stays valid while the root takes

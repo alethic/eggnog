@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -30,13 +31,56 @@ namespace Eggnog.Tests.Differential
             for (var i = 0; i < program.Rulesets; i++)
                 builder.Append($"var rs{i} = graph.DefineRuleset(\"rs{i}\");\n");
 
+            var declared = new HashSet<string>(StringComparer.Ordinal);
             foreach (var query in program.Queries)
-                builder.Append(Query(query));
+                builder.Append(Query(query, declared.Add(query.Name)));
 
             builder.Append("var root = graph.Root;\n");
             builder.Append("var handles = new List<Node>();\n");
+
+            // A pop forgets the handles made inside the levels it closes, as the driver does, so a later handles[i]
+            // names the class the driver's does; a query defined after a pop under the name of one the pop took back
+            // is assigned to that query's variable.
+            var handles = 0;
+            var levels = new Stack<int>();
             foreach (var command in program.Commands)
-                builder.Append(Command(command));
+            {
+                switch (command.Kind)
+                {
+                    case DiffCommandKind.Make:
+                        handles++;
+                        builder.Append(Command(command));
+                        break;
+                    case DiffCommandKind.DefineQuery:
+                        builder.Append(Query(command.Rule!, declared.Add(command.Rule!.Name)));
+                        break;
+                    case DiffCommandKind.Push:
+                        for (var i = 0; i < command.First; i++)
+                            levels.Push(handles);
+
+                        builder.Append(Command(command));
+                        break;
+                    case DiffCommandKind.Pop:
+                    {
+                        // A pop of more levels than are open closes those, then throws "Tried to pop too much".
+                        builder.Append(command.First <= levels.Count
+                            ? Command(command)
+                            : $"Assert.Throws<InvalidOperationException>(() => graph.Pop({command.First})); // closes the {levels.Count} open\n");
+                        var kept = handles;
+                        for (var i = 0; i < command.First && levels.Count > 0; i++)
+                            kept = levels.Pop();
+
+                        if (kept < handles)
+                            builder.Append($"handles.RemoveRange({kept}, handles.Count - {kept});\n");
+
+                        handles = kept;
+                        break;
+                    }
+                    default:
+                        builder.Append(Command(command));
+                        break;
+                }
+            }
 
             return builder.ToString();
         }
@@ -88,7 +132,7 @@ namespace Eggnog.Tests.Differential
         }
 
         /// <summary>
-        /// Prints a command.
+        /// Prints a command other than a query's definition, and a pop as it reads within the levels open.
         /// </summary>
         static string Command(DiffCommand command)
         {
@@ -102,8 +146,6 @@ namespace Eggnog.Tests.Differential
                     return $"root.Union(handles[{command.First}], handles[{command.Second}]);\n";
                 case DiffCommandKind.Run:
                     return $"root.Run({Schedule(command.Schedule!)}, new RunOptions {{ IterationLimit = {command.First} }});\n";
-                case DiffCommandKind.DefineQuery:
-                    return Query(command.Rule!);
                 case DiffCommandKind.Query:
                     return command.Mode switch
                     {
@@ -111,18 +153,23 @@ namespace Eggnog.Tests.Differential
                         DiffQueryMode.Count => $"root.Count(q{command.First});\n",
                         _ => $"root.ForEachMatch(q{command.First}, m => true);\n",
                     };
+                case DiffCommandKind.Push:
+                    return command.First == 1 ? "graph.Push();\n" : $"graph.Push({command.First});\n";
+                case DiffCommandKind.Pop:
+                    return command.First == 1 ? "graph.Pop();\n" : $"graph.Pop({command.First});\n";
                 default:
                     return Rule(command.Rule!);
             }
         }
 
         /// <summary>
-        /// Prints a query's definition.
+        /// Prints a query's definition, declaring its variable unless a query of that name, which a pop took back,
+        /// declared it.
         /// </summary>
-        static string Query(DiffRule query)
+        static string Query(DiffRule query, bool declare)
         {
             var builder = new StringBuilder();
-            builder.Append($"var {query.Name} = graph.DefineQuery(\"{query.Name}\", q =>\n{{\n");
+            builder.Append($"{(declare ? "var " : "")}{query.Name} = graph.DefineQuery(\"{query.Name}\", q =>\n{{\n");
             foreach (var (name, type) in query.Variables)
                 builder.Append($"    var {name} = q.Var<{Type(type)}>(\"{name}\");\n");
 

@@ -19,13 +19,17 @@ namespace Eggnog.Relations
         /// use, own or inherited, at most the floor, an inherited one at most the context's creation); <b>frozen
         /// state</b> (a frozen context holds no host writes and no failure, its database is frozen, and every rebuild
         /// index of its own tables is current); <b>the tree</b> (the storage context's host is this context, and each live
-        /// storage child's host is a bridge child of this one). Each violation starts with the name of its part:
-        /// <c>rule progress:</c>, <c>frozen state:</c> or <c>tree:</c>; the storage checker's container-layers part
-        /// reports a child's view of containers of classes under <c>container view:</c>.
+        /// storage child's host is a bridge child of this one); at the root, <b>the e-graph's holders</b> (its
+        /// union-find, function tables and action handles name the root's own,
+        /// <see cref="EGraph.CollectHolderViolations"/>). Each violation starts with the name of its part:
+        /// <c>rule progress:</c>, <c>frozen state:</c>, <c>tree:</c> or <c>holders:</c>, which the storage checker's
+        /// holders part shares; the storage checker's container-layers part reports a child's view of containers of
+        /// classes under <c>container view:</c>.
         /// </para>
         /// <para>
         /// The context must be clean (<see cref="IsClean"/>), except that host writes held by a frozen context are
-        /// reported as a frozen-state violation. Cost: the storage checker's, plus O(rules × constants × depth).
+        /// reported as a frozen-state violation. Cost: the storage checker's, plus O(rules × constants × depth), and
+        /// O(functions) at the root.
         /// </para>
         /// </remarks>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
@@ -45,6 +49,9 @@ namespace Eggnog.Relations
 
             var violations = new List<string>();
             context.CollectInvariantViolations(violations);
+            if (parent is null)
+                owner.CollectHolderViolations(violations);
+
             CheckProgress(violations);
             CheckFrozenState(violations);
             CheckTree(violations);
@@ -57,7 +64,9 @@ namespace Eggnog.Relations
         /// </summary>
         void CheckProgress(List<string> violations)
         {
-            var clock = owner.Store.ReadClock();
+            // The raw counter, not ReadClock: the check also runs once the clock has run out.
+            var store = owner.Store;
+            var clock = store.Counters.Read(store.ClockCounter);
             var floor = context.SemiNaiveFloor;
             var rules = new List<RuleInfo>();
             owner.Rules.CopyLive(rules);

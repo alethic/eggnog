@@ -10,8 +10,9 @@ namespace Eggnog.Relations
     /// (egglog-bridge/src/lib.rs:974-980).
     /// </summary>
     /// <remarks>
-    /// Never invalidated: the join order is fixed by the table statistics at the rule's first run, as in egglog.
-    /// Immutable, so it may be shared by any number of contexts.
+    /// Never invalidated: the join order is fixed by the table statistics at the rule's first run, as in egglog. A rule
+    /// the root's restore (<see cref="EGraph.RestoreRoot"/>) returns to unplanned (<see cref="RuleInfo.ForgetPlan"/>)
+    /// drops it and is planned again at its next run. Immutable, so it may be shared by any number of contexts.
     /// </remarks>
     internal sealed class CachedPlanInfo
     {

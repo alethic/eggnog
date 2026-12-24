@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -26,8 +27,10 @@ namespace Eggnog.Relations
     /// next rebuild sees only the ids displaced since and can rebuild incrementally.
     /// </para>
     /// <para>
-    /// Interning is immediate, global and never rolled back, as in egglog: a container interned while rules run exists
-    /// from then on, whatever happens to the rule's other writes.
+    /// Interning is immediate and global, and a failed run never rolls it back, as in egglog: a container interned
+    /// while rules run exists from then on, whatever happens to the rule's other writes. Only a restore takes interning
+    /// back (<see cref="RestoreFrom"/>): what was interned since its copy was taken goes, as egglog's pop puts back the
+    /// containers its push cloned.
     /// </para>
     /// <para>
     /// Threading: <see cref="RegisterValue{TContainer}"/>, <see cref="TryGetValue{TContainer}"/>,
@@ -35,32 +38,39 @@ namespace Eggnog.Relations
     /// (egglog's <c>&amp;self</c>), and so may <see cref="RegisterType{TContainer}"/>, which egglog's needs
     /// <c>&amp;mut self</c> for: registrations take a private lock, one at a time, and publish the environments and the
     /// slot table copy-on-write, so a reader on another thread (a child of a frozen root, say) sees a type registered
-    /// whole or not at all. <see cref="RebuildAll"/> and <see cref="Clone"/> need exclusive access
-    /// (<c>&amp;mut self</c>).
+    /// whole or not at all. <see cref="RebuildAll"/>, <see cref="Clone"/> and <see cref="RestoreFrom"/> need exclusive
+    /// access (<c>&amp;mut self</c>).
     /// </para>
     /// </remarks>
     internal sealed class ContainerValues
     {
 
         readonly ParallelHeuristics parallelism;
-        readonly SubsetTracker subsetTracker;
 
         /// <summary>
-        /// Serializes <see cref="RegisterType{TContainer}"/>.
+        /// The union-find versions <see cref="RebuildAll"/> last saw. <see cref="RestoreFrom"/> takes its copy's, whose
+        /// versions are those of the union-find the database takes back.
+        /// </summary>
+        SubsetTracker subsetTracker;
+
+        /// <summary>
+        /// Serializes <see cref="RegisterType{TContainer}"/> and <see cref="RestoreFrom"/>.
         /// </summary>
         readonly object sync = new();
 
         /// <summary>
         /// The environments by type id. Never written after publication: registration publishes a grown copy with a
         /// volatile write, before <see cref="bySlot"/>, so a reader on another thread reads the field once and keeps
-        /// that map.
+        /// that map. <see cref="RestoreFrom"/> publishes a map read earlier (<see cref="Environments"/>), after
+        /// <see cref="bySlot"/>.
         /// </summary>
         DenseIdMap<ContainerTypeId, ContainerEnvBase> envs;
 
         /// <summary>
         /// The type id of each registered type plus one, by process-wide slot; zero for a type not registered here.
         /// Never written after publication: registration publishes a grown copy with a volatile write, after
-        /// <see cref="envs"/>, so a reader that finds a type here finds its environment there. Clones share it.
+        /// <see cref="envs"/>, so a reader that finds a type here finds its environment there. Clones share it, and
+        /// <see cref="RestoreFrom"/> publishes its copy's before <see cref="envs"/>, since a restore removes types.
         /// </summary>
         int[] bySlot;
 
@@ -112,6 +122,13 @@ namespace Eggnog.Relations
         /// Gets the number of registered container types; their ids are <c>[0, TypeCount)</c>. One volatile read.
         /// </summary>
         public int TypeCount => Volatile.Read(ref envs).IdCount;
+
+        /// <summary>
+        /// Gets the environments by type id, as published: a map never written after publication, so it keeps the
+        /// environments of the moment it was read, which are the live objects. <see cref="RestoreFrom"/> takes such a
+        /// map back. Callers must not write it. One volatile read.
+        /// </summary>
+        internal DenseIdMap<ContainerTypeId, ContainerEnvBase> Environments => Volatile.Read(ref envs);
 
         /// <summary>
         /// Gets whether any registered container type holds e-class ids: the quick test of a child's container pass
@@ -392,6 +409,39 @@ namespace Eggnog.Relations
         /// </summary>
         /// <returns>The copy.</returns>
         public ContainerValues Clone() => new(this);
+
+        /// <summary>
+        /// Puts the container values back to <paramref name="copy"/>, a clone taken earlier (<see cref="Clone"/>), as
+        /// egglog's pop puts back the containers its push cloned, but in place: each environment of
+        /// <paramref name="environmentsAtSave"/> takes the contents of the copy's environment of the same id
+        /// (<see cref="ContainerEnvBase.RestoreFrom"/>), and the saved map, the copy's slot table, eq flag and rebuild
+        /// tracker are published. So the types registered since go, and the environments the library's column types
+        /// hold stay the registered ones. Requires exclusive access, as <see cref="Clone"/> does. The copy must not be
+        /// used afterwards: its environments' storage moves here. O(types × shards).
+        /// </summary>
+        /// <param name="copy">The clone.</param>
+        /// <param name="environmentsAtSave">The map <see cref="Environments"/> gave when the clone was taken: the same
+        /// type ids as the clone's, and the live environments.</param>
+        internal void RestoreFrom(ContainerValues copy, DenseIdMap<ContainerTypeId, ContainerEnvBase> environmentsAtSave)
+        {
+            ArgumentNullException.ThrowIfNull(copy);
+            ArgumentNullException.ThrowIfNull(environmentsAtSave);
+            Debug.Assert(environmentsAtSave.IdCount == copy.envs.IdCount, "the saved environments are the clone's types");
+
+            lock (sync)
+            {
+                foreach (var (id, env) in copy.envs)
+                    environmentsAtSave[id].RestoreFrom(env);
+
+                // The slot table first, the reverse of registration's order, since a restore removes types: a reader
+                // that finds a type in the copy's slot table finds its environment in either map. No reader runs
+                // meanwhile, though, since a restore has exclusive access.
+                Volatile.Write(ref bySlot, copy.bySlot);
+                Volatile.Write(ref envs, environmentsAtSave);
+                hasEqContainers = copy.hasEqContainers;
+                subsetTracker = copy.subsetTracker;
+            }
+        }
 
         /// <summary>
         /// Checks the invariants of every environment (<see cref="ContainerEnvBase.CheckInvariants"/>). For tests and

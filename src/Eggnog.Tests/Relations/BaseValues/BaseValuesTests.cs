@@ -545,6 +545,43 @@ namespace Eggnog.Relations.Tests
             Assert.Equal(2L, clone.InternedCount);
         }
 
+        /// <summary>
+        /// A restore takes back the types registered since the clone, with their values, and keeps the values interned
+        /// since through a type registered before it, whose intern table the clone shares.
+        /// </summary>
+        [Fact]
+        public void RestoringDropsTheTypesRegisteredSinceTheClone()
+        {
+            var bases = new BaseValues();
+            var strings = bases.RegisterType<StringCodec, string>();
+            var a = bases.Get<StringCodec, string>("a");
+            var clone = bases.Clone();
+
+            var b = bases.Get<StringCodec, string>("b");
+            var doubles = bases.RegisterType<DoubleCodec, double>();
+            bases.Get<DoubleCodec, double>(2.5);
+            Assert.Equal(3L, bases.InternedCount);
+
+            bases.RestoreFrom(clone);
+
+            // The type registered since is gone, by codec and by slot, and its id is free again.
+            Assert.Throws<InvalidOperationException>(() => bases.GetTypeId(typeof(DoubleCodec)));
+            Assert.Throws<InvalidOperationException>(() => bases.GetTypeId<DoubleCodec, double>());
+            Assert.Throws<InvalidOperationException>(() => bases.Get<DoubleCodec, double>(2.5));
+            Assert.Throws<ArgumentOutOfRangeException>(() => bases.Format(doubles, default));
+            Assert.Equal(strings, bases.GetTypeId<StringCodec, string>());
+            Assert.Equal(2L, bases.InternedCount);
+
+            // A value interned since through the type registered before keeps its value.
+            Assert.Equal("b", bases.Unwrap<StringCodec, string>(b));
+            Assert.True(bases.TryGetExisting<StringCodec, string>("b", out var found));
+            Assert.Equal(b, found);
+            Assert.Equal(a, bases.Get<StringCodec, string>("a"));
+
+            Assert.Equal(doubles, bases.RegisterType<Int64Codec, long>());
+            Assert.Equal(-1L, bases.Unwrap<Int64Codec, long>(bases.Get<Int64Codec, long>(-1L)));
+        }
+
         [Fact]
         public void WideValuesThatMustBeInternedAreLookedUpWithoutBeingAdded()
         {

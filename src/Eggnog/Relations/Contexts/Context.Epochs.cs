@@ -13,8 +13,10 @@ namespace Eggnog.Relations
         /// clock) and the merges it runs. Pair with <see cref="EndEpoch"/>.
         /// </summary>
         /// <remarks>
-        /// The epochs of one context never decrease: it captures a monotone counter, and its operations run one at a
-        /// time in its domain. A sibling advancing the clock concurrently does not change an epoch already captured.
+        /// The epochs of one context never decrease, except at the root across <see cref="Store.RestoreRoot"/>, which
+        /// puts the clock back together with everything stamped after it. Between restores the context captures a
+        /// monotone counter, and its operations run one at a time in its domain. A sibling advancing the clock
+        /// concurrently does not change an epoch already captured.
         /// </remarks>
         /// <returns>The epoch.</returns>
         /// <exception cref="ObjectDisposedException">The context is disposed.</exception>
@@ -75,7 +77,7 @@ namespace Eggnog.Relations
         /// <summary>
         /// Gets the floor below which none of the context's new rows may be stamped, which the rule watermarks rely on:
         /// <c>max(CreatedAt, the largest epoch passed to NoteRuleRun)</c>. Every watermark the context can use is at
-        /// most this.
+        /// most this. The root's restore puts back the save's floor, with the clock (<see cref="Store.RestoreRoot"/>).
         /// </summary>
         internal uint SemiNaiveFloor => semiNaiveFloor;
 

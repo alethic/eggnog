@@ -4,8 +4,11 @@ namespace Eggnog
 {
 
     /// <summary>
-    /// How far a graph has used what it never reclaims: its interned values, its ids and its epochs. Every scope of the
-    /// graph draws on them, and a disposed scope gives none of them back. <see cref="EGraph.Usage"/> takes the snapshot.
+    /// How far a graph has used what only a pop of its root gives back: its interned values, its ids and its epochs.
+    /// Every scope of the graph draws on them, and a disposed scope gives none of them back. A pop of the root
+    /// (<see cref="EGraph.Pop"/>) gives back the ids and epochs used inside its levels, the containers made there and
+    /// the types registered there with their values; the other values interned there stay. <see cref="EGraph.Usage"/>
+    /// takes the snapshot.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -14,9 +17,10 @@ namespace Eggnog
     /// iteration, rebuild pass and query read (<see cref="Scope.Any"/>, <see cref="Scope.Count"/>,
     /// <see cref="Scope.ForEachMatch"/>) of any scope takes an epoch, and so does a read of a writable scope that must
     /// first finish a rebuild of its own that ran out. When either runs out, the call that needs one throws
-    /// <see cref="OverflowException"/>: the scope is not faulted, but every later call that needs an id or an epoch
-    /// throws the same way, and once the epochs are out the graph creates no more children. Interned values are bounded
-    /// too, at about 2.1 billion per type, but memory runs out long before that.
+    /// <see cref="OverflowException"/>: the scope is not faulted, but until a pop of the root gives back what its
+    /// levels used, every later call that needs an id or an epoch throws the same way, and once the epochs are out the
+    /// graph creates no more children. Interned values are bounded too, at about 2.1 billion per type, but memory runs
+    /// out long before that.
     /// </para>
     /// <para>
     /// A long-lived host retires a graph before it runs out: it builds a new graph from its definitions, moves new
@@ -25,12 +29,12 @@ namespace Eggnog
     /// </para>
     /// </remarks>
     /// <param name="InternedValues">The values interned in every pool of the graph, as
-    /// <see cref="ValueStore.InternedCount"/> reports them; pools never shrink.</param>
-    /// <param name="IdsReserved">The ids handed out or reserved so far, by every scope, live or disposed; at most
-    /// <paramref name="IdLimit"/>.</param>
+    /// <see cref="ValueStore.InternedCount"/> reports them; pools shrink only at a pop of the root.</param>
+    /// <param name="IdsReserved">The ids handed out or reserved so far, by every scope, live or disposed, less those a
+    /// pop of the root gave back; at most <paramref name="IdLimit"/>.</param>
     /// <param name="IdLimit">The number of ids the graph can hand out.</param>
-    /// <param name="Epochs">The epochs used so far, by every scope, live or disposed; at most
-    /// <paramref name="EpochLimit"/>.</param>
+    /// <param name="Epochs">The epochs used so far, by every scope, live or disposed, less those a pop of the root
+    /// gave back; at most <paramref name="EpochLimit"/>.</param>
     /// <param name="EpochLimit">The number of epochs the graph can hand out.</param>
     public readonly record struct GraphUsage(long InternedValues, long IdsReserved, long IdLimit, long Epochs, long EpochLimit)
     {

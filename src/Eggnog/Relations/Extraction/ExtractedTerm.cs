@@ -14,7 +14,15 @@ namespace Eggnog.Relations
     /// build it; the rule layer's <c>ExtractedTerm</c> is a typed view of it.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// It renders (<see cref="AddTo"/>, <see cref="ToString"/>) from what it kept at extraction alone: a base value
+    /// keeps its literal, since a restore of the root (<see cref="EGraph.RestoreRoot"/>) may drop the value's type, and
+    /// a function value its target's name, since a rebuild may merge the value's id away and a restore may give it out
+    /// again; every other container renders from its elements. So it renders the same text after either as before.
+    /// </para>
+    /// <para>
     /// Immutable and thread-safe.
+    /// </para>
     /// </remarks>
     internal sealed class ExtractedTerm
     {
@@ -22,12 +30,14 @@ namespace Eggnog.Relations
         readonly ExtractedTermSource source;
         readonly ExtractedTerm[] children;
         readonly FunctionId function;
+        readonly BaseValueTypeId literalType;
+        readonly string? target;
 
         /// <summary>
         /// Initializes a new instance.
         /// </summary>
-        /// <param name="source">What the term was extracted from: the e-graph, which can print its values, and the
-        /// context's containers, which rebuild its containers' terms; one per extraction, shared by its nodes.</param>
+        /// <param name="source">What the term was extracted from: the context's containers, which a container sort's
+        /// <see cref="ContainerSort.Reconstruct"/> takes; one per extraction, shared by its nodes.</param>
         /// <param name="kind">What the term is.</param>
         /// <param name="sort">The term's sort.</param>
         /// <param name="value">The term's value.</param>
@@ -35,6 +45,8 @@ namespace Eggnog.Relations
         /// <param name="name">The head of a node, the text of a base value, the sort name of a container.</param>
         /// <param name="cost">The term's cost.</param>
         /// <param name="children">The children; owned by the new instance.</param>
+        /// <param name="literalType">The base value type of a base value's literal; ignored otherwise.</param>
+        /// <param name="target">The name of a function value's target; <c>null</c> for every other term.</param>
         internal ExtractedTerm(
             ExtractedTermSource source,
             ExtractedTermKind kind,
@@ -43,11 +55,15 @@ namespace Eggnog.Relations
             FunctionId function,
             string name,
             ulong cost,
-            ExtractedTerm[] children)
+            ExtractedTerm[] children,
+            BaseValueTypeId literalType = default,
+            string? target = null)
         {
             this.source = source;
             this.children = children;
             this.function = function;
+            this.literalType = literalType;
+            this.target = target;
             Kind = kind;
             Sort = sort;
             Value = value;
@@ -143,7 +159,8 @@ namespace Eggnog.Relations
         /// Adds the term to <paramref name="dag"/>, as
         /// <see cref="Extractor.TryExtractBest(Sort, Value, TermDag, out ExtractionResult)"/> would have, or for a
         /// variant <see cref="Extractor.ExtractVariants(Sort, Value, int, TermDag)"/>. Iterative and memoized per
-        /// subterm.
+        /// subterm. Reads what the term kept at extraction, and neither the registry of base values nor the containers
+        /// (see the class remarks).
         /// </summary>
         /// <param name="dag">The DAG.</param>
         /// <returns>The term's id in the DAG.</returns>
@@ -179,7 +196,8 @@ namespace Eggnog.Relations
                 memo[term] = term.Kind switch
                 {
                     ExtractedTermKind.Node => dag.App(term.Name, span),
-                    ExtractedTermKind.Base => term.Sort.ReconstructBase(term.source.EGraph.BaseValues, term.Value, dag),
+                    ExtractedTermKind.Base => dag.Lit(new TermLiteral(term.literalType, term.Value, term.Name)),
+                    _ when term.target is { } targetName => ((FunctionSort)term.Sort).Reconstruct(targetName, dag, span),
                     _ => ((ContainerSort)term.Sort).Reconstruct(term.source.Containers, term.Value, dag, span),
                 };
             }

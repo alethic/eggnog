@@ -20,11 +20,15 @@ namespace Eggnog
     /// A <see cref="RuleEvaluationException"/> from a run or a write leaves the scope usable, as egglog's failed run or
     /// command leaves its e-graph: what the run's matches or the write's calls staged before they failed stands, merged
     /// and rebuilt. A failure with no egglog counterpart faults the scope, and every later call except
-    /// <see cref="Dispose"/> throws; a faulted root makes its graph unusable. So it is after a scheduler that throws,
-    /// and, below the root, after a merge failure that a write or run left pending when the graph's epochs ran out in
-    /// its rebuild (it threw <see cref="OverflowException"/>), once the scope's next read, write, run or
-    /// <see cref="Freeze"/> that brings it up to date reports the failure. <see cref="Dispose"/> never throws: it makes
-    /// the scope unusable at once, and releases its engine state once nothing defers it.
+    /// <see cref="Dispose"/> throws; a faulted root makes its graph unusable. So it is after a scheduler that throws;
+    /// below the root, after a merge failure that a write or run left pending when the graph's epochs ran out in its
+    /// rebuild (it threw <see cref="OverflowException"/>), once the scope's next read, write, run or
+    /// <see cref="Freeze"/> that brings it up to date reports the failure; at the root, after a merge failure that a
+    /// push left recorded (<see cref="EGraph.Push"/>) and no call has reported, once a <see cref="Freeze"/> reports it;
+    /// and after a push or pop of the root fails partway: a failed push that could not close the levels it opened, or a
+    /// pop that failed once it began putting the graph back (<see cref="EGraph.Push"/>, <see cref="EGraph.Pop"/>).
+    /// <see cref="Dispose"/> never throws: it makes the scope unusable at once, and releases its engine state once
+    /// nothing defers it.
     /// </para>
     /// <para>
     /// A child starts as a copy of its parent, which is frozen and so never changes again: what the child writes and
@@ -44,6 +48,7 @@ namespace Eggnog
         int disposed;
         int calls;
         HostBatch? openBatch;
+        volatile ScopeOrigin origin;
         readonly ScopeGuard guard;
 
         /// <summary>
@@ -55,7 +60,7 @@ namespace Eggnog
             Graph = graph;
             IsRoot = true;
             Path = "root";
-            Origin = graph.RootOrigin;
+            origin = graph.RootOrigin;
             guard = new ScopeGuard();
             var engine = new ContextEngineScope(graph, graph.Engine.Root);
             Engine = engine;
@@ -76,7 +81,7 @@ namespace Eggnog
             Graph = parent.Graph;
             Parent = parent;
             Path = path;
-            Origin = new ScopeOrigin(Graph, parent.Origin, path, false);
+            origin = new ScopeOrigin(Graph, parent.Origin, path, false);
             guard = new ScopeGuard();
             Engine = engine;
             ContainerView = Relations.ContainerView.Of(engine.Context.Context.Database);
@@ -99,11 +104,15 @@ namespace Eggnog
 
         /// <summary>
         /// Gets whether the scope is faulted: set after a <see cref="RuleEvaluationException"/> with no egglog
-        /// counterpart (a scheduler that threw; or, below the root, a merge failure that a write or run left pending
-        /// when the graph's epochs ran out in its rebuild, which the scope's next read, write, run or
-        /// <see cref="Freeze"/> that brings it up to date reports), or after the engine faulted the scope's context
-        /// because an exception escaped one of its writes, runs or rebuilds (an ancestor row the scope stopped seeing
-        /// before its rewritten copy was merged would stay lost, so the scope cannot be repaired).
+        /// counterpart (a scheduler that threw; below the root, a merge failure that a write or run left pending when
+        /// the graph's epochs ran out in its rebuild, which the scope's next read, write, run or <see cref="Freeze"/>
+        /// that brings it up to date reports; or, at the root, a merge failure that a push left recorded
+        /// (<see cref="EGraph.Push"/>) and no call has reported, which a <see cref="Freeze"/> reports), or after the
+        /// engine faulted the scope's context because an exception escaped one of its writes, runs or rebuilds (an
+        /// ancestor row the scope stopped seeing before its rewritten copy was merged would stay lost, so the scope
+        /// cannot be repaired), or after a push or pop of the root failed partway: a failed push that could not close
+        /// the levels it opened, or a pop that failed once it began putting the graph back (<see cref="EGraph.Push"/>,
+        /// <see cref="EGraph.Pop"/>).
         /// </summary>
         public bool IsFaulted => Failure is not null;
 
@@ -140,7 +149,8 @@ namespace Eggnog
         /// Gets the scope's change stamp. It moves on every effective change that a write, run or freeze of this scope
         /// makes to its own rows, including the rewritten copies of ancestor rows that a merge of one of this scope's
         /// classes makes in that call (the copies replace those rows in this scope's view). Queries, reads and writes
-        /// that change nothing never move it.
+        /// that change nothing never move it. A pop of the root (<see cref="EGraph.Pop"/>) moves the root's once when
+        /// the level changed it, and it never goes back.
         /// </summary>
         /// <remarks>
         /// Readable from any thread: read while a call of the scope is in progress on another thread, it may fall in
@@ -214,9 +224,16 @@ namespace Eggnog
         internal ScopeGuard Guard => guard;
 
         /// <summary>
-        /// Gets the origin of the class values the scope returns.
+        /// Gets or sets the origin of the class values the scope returns. A child's is fixed at its creation. The
+        /// root's is the graph's first origin (<see cref="EGraph.RootOrigin"/>) while it holds no push level; only its
+        /// push and pop set it, to the push origin of the level a push opens and back to the origin that push replaced
+        /// (<see cref="ScopeOrigin"/>). Read without locks.
         /// </summary>
-        internal ScopeOrigin Origin { get; }
+        internal ScopeOrigin Origin
+        {
+            get => origin;
+            set => origin = value;
+        }
 
         /// <summary>
         /// Faults the scope; the first cause is kept.
@@ -269,9 +286,10 @@ namespace Eggnog
         internal void CatchUp()
         {
             // The root is behind its own writes only after a rebuild that ran out of epochs before it finished: every
-            // other flush there rebuilds to the end and takes what its merges recorded. Its catch-up is then that
-            // rebuild, which throws OverflowException, since the epochs never come back: it records nothing and is not
-            // checked.
+            // other flush there rebuilds to the end, and takes what its merges recorded or, in a push's catch-up,
+            // leaves it for the root's next call that takes a failure. Its catch-up is then that rebuild, which throws
+            // OverflowException, since only a pop of the root gives epochs back, and the root a pop restores was saved
+            // with nothing left to rebuild: it records nothing and is not checked.
             Engine.EnsureClean();
 
             // The rebuild records a lattice merge that throws and goes on: the layer kept the old value, so the failure

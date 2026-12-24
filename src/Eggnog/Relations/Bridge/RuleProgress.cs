@@ -2,10 +2,10 @@ namespace Eggnog.Relations
 {
 
     /// <summary>
-    /// What one context remembers of one rule's runs: the timestamp of its last successful run there, the executed Id
-    /// constants <b>K</b> of that run (the canonical form, in that context, of every Id constant of the rule's query
-    /// and actions), and the generation of the rule it belongs to, so progress of a freed rule never applies to a rule
-    /// that reuses its id.
+    /// What one context remembers of one rule's runs: the timestamp of its last committed run there (a run that
+    /// reached its merge, a recorded failure included), the executed Id constants <b>K</b> of that run (the canonical
+    /// form, in that context, of every Id constant of the rule's query and actions), and the generation of the rule it
+    /// belongs to, so progress of a freed rule never applies to a rule that reuses its id.
     /// </summary>
     /// <remarks>
     /// A semi-naive watermark: rows stamped at or after <see cref="LastRunAt"/> are new to the rule in that context,
@@ -41,7 +41,7 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
-        /// Gets the epoch of the rule's last successful run in the context: its semi-naive watermark there.
+        /// Gets the epoch of the rule's last committed run in the context: its semi-naive watermark there.
         /// </summary>
         public uint LastRunAt { get; }
 

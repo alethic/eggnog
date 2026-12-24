@@ -13,7 +13,9 @@ namespace Eggnog.Tests.Values
     /// unioned, made by rules with container primitives and host batches, at the root and in children and grandchildren
     /// of frozen scopes, each scope freezing before its first child, agree in every child, modulo ids, with a fresh
     /// root replaying the same commands: the rows of every table, the outcomes of reads, queries and extractions, and
-    /// the costs of every class (<see cref="ContainerProgramRunner"/>). The invariants of every live context are
+    /// the costs of every class (<see cref="ContainerProgramRunner"/>). While the root writes, it pushes and pops
+    /// levels: the root agrees with the replay at each push and before each pop, a pop gives back the root as its push
+    /// found it, and the replays after a pop leave out what the pop took back. The invariants of every live context are
     /// checked after every step.
     /// </summary>
     /// <remarks>
@@ -42,23 +44,29 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
-        /// The fixed seeds' programs agree with their replays, and between them reach children's operations and
-        /// snapshots of every shape.
+        /// The fixed seeds' programs agree with their replays, and between them reach children's operations, snapshots
+        /// of every shape, and pops of the root that take back operations.
         /// </summary>
         [Fact]
         public void ChildrensContainersAgreeWithAFreshRootReplayingTheSameCommands()
         {
             var snapshots = 0;
             var childOperations = 0;
+            var pops = 0;
+            var popped = 0;
             foreach (var seed in Seeds)
             {
                 var runner = RunOne(seed);
                 snapshots += runner.Snapshots;
                 childOperations += runner.ChildOperations;
+                pops += runner.Pops;
+                popped += runner.PoppedOperations;
             }
 
-            output.WriteLine($"seeds {Seeds[0]}..{Seeds[^1]}: {snapshots} snapshots, {childOperations} operations in children");
+            output.WriteLine($"seeds {Seeds[0]}..{Seeds[^1]}: {snapshots} snapshots, {childOperations} operations in children, "
+                + $"{pops} pops of the root, {popped} operations popped");
             Assert.True(childOperations > 10 * Seeds.Length, $"too few operations in children: {childOperations}");
+            Assert.True(pops > 0 && popped > 0, $"too few pops of the root: {pops}, taking back {popped} operations");
         }
 
         /// <summary>

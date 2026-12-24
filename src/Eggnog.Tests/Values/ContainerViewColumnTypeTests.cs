@@ -17,7 +17,8 @@ namespace Eggnog.Tests.Values
     /// rebuild could leave them (<see cref="ContainerViewTheory"/>), every way the library reads a container by its cell
     /// (decoding, formatting, comparing, its elements and content, the class walks, a content-sorted read, the cell
     /// primitives, the higher-order bodies and extraction) reads the copy in that child and the root's container at the
-    /// root and in a sibling.
+    /// root and in a sibling. A function value compares by its cell alone, as egglog orders function values, so
+    /// comparing one reads no container.
     /// </summary>
     public sealed class ContainerViewColumnTypeTests
     {
@@ -62,7 +63,14 @@ namespace Eggnog.Tests.Values
                 // A cell no container of the type has, a class's, formats as a class's does.
                 var stray = t.One.Id.Cell;
                 Assert.Equal(FormattableString.Invariant($"#{stray}"), type.FormatCell(stray, view));
-                Assert.Equal(type.CompareCells(seen, other, root), type.CompareCells(cell, twin, view));
+
+                // A function value compares by its cell, as egglog orders function values, so in every scope alike; any
+                // other container by the content the scope reads under the cell.
+                if (type is IFnColumnType)
+                    Assert.Equal(Math.Sign(cell.CompareTo(twin)), Math.Sign(type.CompareCells(cell, twin, view)));
+                else
+                    Assert.Equal(type.CompareCells(seen, other, root), type.CompareCells(cell, twin, view));
+
                 Assert.Equal(container.Content(seen, root), container.Content(cell, view));
                 Assert.Equal(Elements(container, seen, root, distinct: false), Elements(container, cell, view, distinct: false));
                 Assert.Equal(Elements(container, seen, root, distinct: true), Elements(container, cell, view, distinct: true));

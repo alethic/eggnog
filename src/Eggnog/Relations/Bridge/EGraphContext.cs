@@ -103,7 +103,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets the context's change stamp: it moves when a merge adds or removes rows, a clear empties a table or a hide
-        /// is added, and not for no-ops or redundant unions.
+        /// is added, once when the root's restore takes back a level that did (<see cref="EGraph.RestoreRoot"/>), and
+        /// not for no-ops or redundant unions.
         /// </summary>
         public long Version => context.Version;
 
@@ -201,6 +202,13 @@ namespace Eggnog.Relations
         }
 
         /// <summary>
+        /// Drops the host writes staged on this context, unmerged (<see cref="HostWrites.Clear"/>): the root's restore
+        /// (<see cref="EGraph.RestoreRoot"/>), which returns the root to its save, when nothing was staged. Domain
+        /// thread only. O(1).
+        /// </summary>
+        internal void ClearHostWrites() => hostWrites.Clear();
+
+        /// <summary>
         /// Throws unless the context may be written: not disposed, frozen or faulted.
         /// </summary>
         void ThrowIfUnwritable()
@@ -229,9 +237,11 @@ namespace Eggnog.Relations
         /// <summary>
         /// Throws <see cref="InvalidOperationException"/> when the calling thread is inside an operation of the context's
         /// thread domain (a write batch's action, a rule's action or external, a visitor): a structural call there would
-        /// change what the running operation captured.
+        /// change what the running operation captured. The root's save and restore refuse with it
+        /// (<see cref="EGraph.SaveRoot"/>, <see cref="EGraph.RestoreRoot"/>).
         /// </summary>
-        void ThrowIfReentrant(string operation)
+        /// <param name="operation">The refused operation's name, for the message.</param>
+        internal void ThrowIfReentrant(string operation)
         {
             if (context.Domain.Depth > 0)
                 throw new InvalidOperationException($"{operation} cannot be called from inside another operation of the same context's thread domain (a write, a rule action or external, a visitor).");

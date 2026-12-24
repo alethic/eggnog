@@ -23,32 +23,50 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Formats a value as an s-expression literal (see <see cref="ColumnType.Format(object)"/>).
+        /// Formats a value as an s-expression literal (see <see cref="ColumnType.Format(object)"/>). A type registered
+        /// inside a push level that has been popped refuses, as every use of it is refused after the pop
+        /// (<see cref="EGraph.Pop"/>); the type registered again after the pop is a new handle.
         /// </summary>
         /// <param name="value">The value.</param>
         /// <returns>The literal.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="value"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="value"/> is or holds a function value the type's graph
+        /// cannot take: a default one, which applies nothing, or one whose target is a table of another graph, a table
+        /// defined inside a push level that has been popped (<see cref="EGraph.Pop"/>), or a primitive that takes or
+        /// returns a type that is not registered.</exception>
+        /// <exception cref="InvalidOperationException">The type was registered inside a push level that has been
+        /// popped.</exception>
         public string Format(T value)
         {
             if (value is null)
                 throw new ArgumentNullException(nameof(value));
 
+            ThrowIfPopped();
             return FormatValue(value);
         }
 
         /// <summary>
         /// Compares two values in content order: strings by code point, numbers numeric, <c>false &lt; true</c>, sets
         /// lexicographic over their sorted elements, registered types by their comparer (else
-        /// <c>Comparer&lt;T&gt;.Default</c> when comparable, else their cells), classes by id. Host reads that list
-        /// rows sort by this order. Comparing is a read: it never interns. Ordered by cell, a value that was never
-        /// interned comes after every interned one, and two such values compare by hash code (zero when they are
-        /// equal).
+        /// <c>Comparer&lt;T&gt;.Default</c> when comparable, else their cells), classes by id, function values by their
+        /// cells, as egglog orders them. Host reads that list rows sort by this order. Comparing is a read: it never
+        /// interns. Ordered by cell, a value that was never interned comes after every interned one, and two such
+        /// values compare by hash code (zero when they are equal). The cells are the root's, in every scope: a function
+        /// value that holds classes and that a child made itself (<see cref="Scope.CreateChild"/>) has none there, so
+        /// it compares as one never interned, while the child's rows sort it by the cell the child holds. A type
+        /// registered inside a push level that has been popped refuses, as every use of it is refused after the pop
+        /// (<see cref="EGraph.Pop"/>); the type registered again after the pop is a new handle, and one ordered by cell
+        /// orders by its own cells.
         /// </summary>
         /// <param name="x">One value.</param>
         /// <param name="y">The other value.</param>
         /// <returns>Negative, zero or positive, as <paramref name="x"/> comes before, with or after
         /// <paramref name="y"/>.</returns>
         /// <exception cref="ArgumentNullException">A value is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException">A value is or holds a function value the type's graph cannot take, one
+        /// that <see cref="Format(T)"/> refuses.</exception>
+        /// <exception cref="InvalidOperationException">The type was registered inside a push level that has been
+        /// popped.</exception>
         public int Compare(T x, T y)
         {
             if (x is null)
@@ -57,6 +75,7 @@ namespace Eggnog
             if (y is null)
                 throw new ArgumentNullException(nameof(y));
 
+            ThrowIfPopped();
             return CompareValues(x, y);
         }
 
@@ -117,7 +136,7 @@ namespace Eggnog
 
         /// <summary>
         /// Gets the cell of a value that is inline or interned already, without interning: a read never grows the
-        /// graph's interning pools, which are permanent. A container of classes is looked up in
+        /// graph's interning pools, which only a pop of the root shrinks. A container of classes is looked up in
         /// <paramref name="view"/>, the containers of the scope read.
         /// </summary>
         /// <param name="value">The value.</param>
@@ -175,9 +194,6 @@ namespace Eggnog
 
         /// <inheritdoc />
         internal override uint EncodeInObject(object value, Scope? scope) => EncodeIn(Cast(value), scope);
-
-        /// <inheritdoc />
-        internal override int CompareObjects(object x, object y) => CompareValues(Cast(x), Cast(y));
 
         /// <inheritdoc />
         internal override uint EncodeCanonicalObject(object value, Scope scope, Func<uint, uint> find, ScopeOrigin? openBatch) =>

@@ -18,12 +18,12 @@ namespace Eggnog
         /// <param name="head">The head operations, in builder-call order.</param>
         /// <param name="writtenIdConstants">The class constants' cells as written, by <see cref="OperandKind.IdConstant"/>
         /// index.</param>
-        /// <param name="idConstantOrigins">The class constants' origins (the scopes that returned them), same
-        /// indexing.</param>
+        /// <param name="idConstantValues">The class constants as written, with the origins of the scopes that returned
+        /// them, one per distinct cell and origin.</param>
         /// <param name="namedRegisters">The registers of the declared body variables, then of the <c>Make</c> variables;
         /// -1 for a variable bound to a constant or unused.</param>
         public RuleProgram(string name, ProgramRegister[] registers, ProgramAtom[] atoms, ProgramStep[] steps, HeadOp[] head,
-            uint[] writtenIdConstants, ScopeOrigin[] idConstantOrigins, int[] namedRegisters)
+            uint[] writtenIdConstants, ClassId[] idConstantValues, int[] namedRegisters)
         {
             Name = name;
             Registers = registers;
@@ -31,7 +31,7 @@ namespace Eggnog
             Steps = steps;
             Head = head;
             WrittenIdConstants = writtenIdConstants;
-            IdConstantOrigins = idConstantOrigins;
+            IdConstantValues = idConstantValues;
             NamedRegisters = namedRegisters;
             foreach (var op in head)
             {
@@ -71,9 +71,14 @@ namespace Eggnog
         public uint[] WrittenIdConstants { get; }
 
         /// <summary>
-        /// Gets the class constants' origins (the scopes that returned them), same indexing.
+        /// Gets the class constants as written, with the origins of the scopes that returned them: one per distinct
+        /// cell and origin, in the order the program first holds each, where <see cref="WrittenIdConstants"/> has one
+        /// per cell. A query checks every one against the scope it runs in at each call (<see cref="QueryRunner"/>), so
+        /// that a cell held from two origins, such as a class made inside a push level that has been popped and the
+        /// class that took its id after the pop, is refused when either value is. A rule's constants are checked at its
+        /// definition, each where it is written.
         /// </summary>
-        public ScopeOrigin[] IdConstantOrigins { get; }
+        public ClassId[] IdConstantValues { get; }
 
         /// <summary>
         /// Gets the registers of the declared body variables, then of the <c>Make</c> variables; -1 for a variable bound

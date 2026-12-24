@@ -21,9 +21,10 @@ namespace Eggnog.Relations
     /// </para>
     /// <para>
     /// Threading: <see cref="Increment"/>, <see cref="IncrementBy"/> and <see cref="Read"/> may run on any number of
-    /// threads at once. <see cref="Add"/> and <see cref="Clone"/> need exclusive access (egglog's
-    /// <c>&amp;mut Database</c> and <c>Clone</c>), because adding may move the storage; a <see cref="Store"/> therefore
-    /// refuses new counters once it has had a child context, whose threads may increment concurrently.
+    /// threads at once. <see cref="Add"/>, <see cref="Clone"/> and <see cref="RestoreFrom"/> need exclusive access
+    /// (egglog's <c>&amp;mut Database</c> and <c>Clone</c>), because adding and restoring may move the storage; a
+    /// <see cref="Store"/> therefore refuses new counters once it has had a child context, whose threads may increment
+    /// concurrently.
     /// </para>
     /// </remarks>
     internal sealed class CounterSet
@@ -133,6 +134,22 @@ namespace Eggnog.Relations
                 copy[i] = Volatile.Read(ref values[i]);
 
             return new CounterSet(copy, count);
+        }
+
+        /// <summary>
+        /// Puts every counter back to its value in <paramref name="copy"/>, a copy of this set taken earlier
+        /// (<see cref="Clone"/>), in place: the set takes the copy's values and count, so a counter added since is
+        /// unknown again, and ids and timestamps minted since are minted again, as from the counters egglog's pop puts
+        /// back (core-relations/src/free_join/mod.rs:264-273). The set object stays, since the store and the library's
+        /// column types hold it. Requires exclusive access, as <see cref="Clone"/> does. The copy must not be used
+        /// afterwards: the set takes its storage. O(1).
+        /// </summary>
+        /// <param name="copy">The copy to put back.</param>
+        internal void RestoreFrom(CounterSet copy)
+        {
+            ArgumentNullException.ThrowIfNull(copy);
+            values = copy.values;
+            count = copy.count;
         }
 
         [DoesNotReturn]

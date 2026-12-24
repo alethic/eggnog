@@ -11,10 +11,12 @@ namespace Eggnog.Tests.Values
 {
 
     /// <summary>
-    /// Pairs and vectors of classes, egglog's eq-sort containers: rebuilt when their classes merge, at the root and in
-    /// a child, which rebuilds its own copies as egglog's push does, their ids merged when their contents become equal,
-    /// never unioned, and made at a writable root and in a writable child, which holds what it makes in its own
-    /// containers, as egglog's push holds them in its copy, until it is disposed; ports of egglog's tests at 5e655cae.
+    /// Pairs and vectors of classes, egglog's eq-sort containers: rebuilt when their classes merge, at the root, in a
+    /// push level of the root and in a child, which rebuilds its own copies as egglog's push does, their ids merged
+    /// when their contents become equal, never unioned, and made at a writable root and in a writable child, which
+    /// holds what it makes in its own containers, as egglog's push holds them in its copy, until it is disposed; a pop
+    /// of the root drops the containers made inside its level and keeps the base values; ports of egglog's tests at
+    /// 5e655cae.
     /// </summary>
     public sealed class ClassContainerTests
     {
@@ -1531,6 +1533,49 @@ namespace Eggnog.Tests.Values
         }
 
         [Fact]
+        public void AVectorTheRootRebuildsInPlaceInsideALevelIsMatchedAgainThereAndAfterItsPop()
+        {
+            // Probe ov1-root-row-child-dirty.egg on one graph, its push a level of the root: in the level the union of
+            // w(k(b)) and k(b) rebuilds in place the vector that $r's row of l holds, both made before the push, so the
+            // second rule matches the row again and $r becomes (b) there. The pop puts back the vector and the row as
+            // the push found them, so $r is not (b) until the saturation after the pop rebuilds and matches them again.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("E");
+            graph.Values.RegisterVec<Node>();
+            var b = graph.DefineConstructor<Node>("b");
+            var k = graph.DefineConstructor<Node, Node>("k");
+            var w = graph.DefineConstructor<Node, Node>("w");
+            var l = graph.DefineConstructor<Vec<Node>, Node>("l");
+            var rules = graph.DefineRuleset("rules");
+            rules.DefineRule("unwrap", r =>
+            {
+                var (e, x) = r.Vars<Node, Node>("e", "x");
+                r.When(e.Is(w.Of(x)));
+                r.Then(e.Is(x));
+            });
+            rules.DefineRule("open", r =>
+            {
+                var (e, x, y) = r.Vars<Node, Node, Node>("e", "x", "y");
+                var v = r.Var<Vec<Node>>("v");
+                r.When(e.Is(l.Of(v)), y.Is(k.Of(x)), v.Is(Primitives.VecOf<Node>().Of(y)));
+                r.Then(e.Is(x));
+            });
+            var root = graph.Root;
+            var top = root.Make(l.Of(Primitives.VecOf<Node>().Of(w.Of(k.Of(b.Of())))));
+
+            graph.Push();
+            root.Run(Schedule.Saturate(Schedule.Run(rules)));
+            Assert.False(root.IsFaulted);
+            Assert.True(root.AreEqual(top, b.Of()));
+            graph.Pop();
+
+            Assert.False(root.AreEqual(top, b.Of()));
+            root.Run(Schedule.Saturate(Schedule.Run(rules)));
+            Assert.True(root.AreEqual(top, b.Of()));
+            root.Engine.Context.CheckInvariants();
+        }
+
+        [Fact]
         public void AChildsRuleOverAVectorItRebuildsInPlaceFiresPastTheInheritedWatermark()
         {
             // Probe dirty-parent-row.egg, its first block, which egglog at 5e655cae runs clean: (rewrite (l (vec-of (k
@@ -1669,6 +1714,83 @@ namespace Eggnog.Tests.Values
                 Assert.False(root.AreEqual(ha, hb));
                 Assert.False(root.Check(va.Of().Is(vb.Of())));
             }
+        }
+
+        [Fact]
+        public void ANestedVectorTheRootRebuildsInsideALevelIsMatchedAndCollapsesItsHoldersThereOnly()
+        {
+            // Probe judge-nested-closure.egg on one graph, each push a level of the root and each union the program's
+            // own. In the first level the union of (w (b)) and (b) rebuilds in place the inner vector of $r's row of p,
+            // made before the push, and the outer vector only by closure, so the rule over that row fires there; after
+            // the pop it has not. Then, after constructors defined at the root between the two pushes, the union of (A)
+            // and (B) in the second level makes two pairs of nested vectors made before it collide, and collapses their
+            // holders' rows; after the pop they are apart.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("E");
+            graph.Values.RegisterVec<Node>();
+            graph.Values.RegisterVec<Vec<Node>>();
+            var b = graph.DefineConstructor<Node>("b");
+            var w = graph.DefineConstructor<Node, Node>("w");
+            var p = graph.DefineConstructor<Vec<Vec<Node>>, Node>("p");
+            var ok = graph.DefineRelation("ok");
+            var innerOf = graph.DefineFunction<Vec<Node>>("inner");
+            var inner = Primitives.VecOf<Node>();
+            var outer = Primitives.VecOf<Vec<Node>>();
+            var rules = graph.DefineRuleset("rules");
+            var fire = graph.DefineRuleset("fire");
+            fire.DefineRule("fire", r =>
+            {
+                var (e, x) = r.Vars<Node, Node>("e", "x");
+                var v = r.Var<Vec<Vec<Node>>>("v");
+                r.When(e.Is(p.Of(v)), x.Is(b.Of()), v.Is(outer.Of(inner.Of(x))));
+                r.Then(ok.Of());
+            });
+            var root = graph.Root;
+
+            // (let $inner (vec-of (w (b)))) (let $outer (vec-of $inner)) (let $r (p $outer))
+            // (run-schedule (saturate (run fire))) (fail (check (ok)))
+            root.Assume(innerOf.Of().Is(inner.Of(w.Of(b.Of()))));
+            root.Make(p.Of(outer.Of(innerOf.Of())));
+            root.Run(Schedule.Saturate(Schedule.Run(fire)));
+            Assert.False(root.Check(ok.Of()));
+
+            // (push) (union (w (b)) (b)) (run-schedule (saturate (run fire))) (check (ok))
+            // (check (= $inner (vec-of (b)))) (pop) (fail (check (ok)))
+            graph.Push();
+            root.Union(root.Make(w.Of(b.Of())), root.Make(b.Of()));
+            root.Run(Schedule.Saturate(Schedule.Run(fire)));
+            Assert.True(root.Check(ok.Of()));
+            Assert.True(root.Check(innerOf.Of().Is(inner.Of(b.Of()))));
+            graph.Pop();
+            Assert.False(root.Check(ok.Of()));
+            Assert.False(root.Check(innerOf.Of().Is(inner.Of(b.Of()))));
+
+            // (constructor A () E) (constructor B () E) (constructor h (VVE) E) (let $va (vec-of (A)))
+            // (let $vb (vec-of (B))) (let $oa (vec-of $va)) (let $ob (vec-of $vb)) (let $ha (h $oa)) (let $hb (h $ob))
+            var a = graph.DefineConstructor<Node>("A");
+            var bb = graph.DefineConstructor<Node>("B");
+            var h = graph.DefineConstructor<Vec<Vec<Node>>, Node>("h");
+            var va = graph.DefineFunction<Vec<Node>>("va");
+            var vb = graph.DefineFunction<Vec<Node>>("vb");
+            var oa = graph.DefineFunction<Vec<Vec<Node>>>("oa");
+            var ob = graph.DefineFunction<Vec<Vec<Node>>>("ob");
+            root.Assume(va.Of().Is(inner.Of(a.Of())), vb.Of().Is(inner.Of(bb.Of())));
+            root.Assume(oa.Of().Is(outer.Of(va.Of())), ob.Of().Is(outer.Of(vb.Of())));
+            var ha = root.Make(h.Of(oa.Of()));
+            var hb = root.Make(h.Of(ob.Of()));
+
+            // (push) (union (A) (B)) (run 1), of the default ruleset, which holds no rule, (check (= $va $vb))
+            // (check (= $oa $ob)) (check (= $ha $hb)) (pop) (fail (check (= $ha $hb)))
+            graph.Push();
+            root.Union(root.Make(a.Of()), root.Make(bb.Of()));
+            root.Run(rules);
+            Assert.True(root.Check(va.Of().Is(vb.Of())));
+            Assert.True(root.Check(oa.Of().Is(ob.Of())));
+            Assert.True(root.AreEqual(ha, hb));
+            graph.Pop();
+            Assert.False(root.AreEqual(ha, hb));
+            Assert.False(root.Check(va.Of().Is(vb.Of())));
+            root.Engine.Context.CheckInvariants();
         }
 
         [Theory]
@@ -1891,6 +2013,125 @@ namespace Eggnog.Tests.Values
         }
 
         /// <summary>
+        /// egglog's tests/container-rebuild.egg at 5e655cae on one graph, each of its three blocks in a push level of
+        /// the root with its definitions inside, as egglog writes them, so each block defines the sort, the vector
+        /// type, the constructors and the lets again under the names the last pop freed. In the first block the vectors
+        /// of classes the block makes become one when their classes merge, a constructor over one is found over the
+        /// other, and a vector of classes that merge with newer ones later is the one a vector of the newer classes
+        /// reads as. In the second a constructor over a vector, after a union that rebuilds the vector, extracts as
+        /// egglog prints it, at the cost of the snapshot's <c>(extraction-costs 5)</c>. In the third egglog's
+        /// <c>(extract $myvec 0)</c> extracts the vector <c>$myvec</c>,
+        /// <c>(vec-of (VecContainer (vec-of (Add 1 2))))</c>, at the snapshot's <c>(extraction-costs 4)</c>; the
+        /// library extracts classes, not vectors, so the port reads the vector, checks that it holds the class of the
+        /// constructor over the cheaper vector, and extracts that class, which must be egglog's element at the same
+        /// cost, as a vector costs the sum of its elements' costs (src/extract.rs:23-39). Each pop leaves no table, no
+        /// sort, no vector type and no value interned, and the snapshot's last <c>(print-size)</c>, <c>()</c>, lists no
+        /// function.
+        /// </summary>
+        [Fact]
+        public void ContainerRebuildsBlocksRunInPushesAtTheRoot()
+        {
+            var graph = new EGraph();
+            var root = graph.Root;
+            var of = Primitives.VecOf<Node>();
+            var interned = graph.Values.InternedCount;
+
+            // (push) (datatype Math (Num i64)) (sort MathVec (Vec Math))
+            graph.Push();
+            graph.DefineSort<Node>("Math");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterVec<Node>();
+
+            // (let $v1 (vec-of (Num 1) (Num 2))) (let $v2 (vec-of (Num 2) (Num 2))) (union (Num 1) (Num 2))
+            var v1 = graph.DefineFunction<Vec<Node>>("v1");
+            var v2 = graph.DefineFunction<Vec<Node>>("v2");
+            root.Assume(v1.Of().Is(of.Of(num.Of(1L), num.Of(2L))));
+            root.Assume(v2.Of().Is(of.Of(num.Of(2L), num.Of(2L))));
+            Assert.False(root.Check(v1.Of().Is(v2.Of())));
+            root.Union(root.Make(num.Of(1L)), root.Make(num.Of(2L)));
+
+            // (check (= $v1 $v2)) (constructor MyVec (MathVec) Math) (MyVec $v1) (check (MyVec $v2))
+            // (check (= (MyVec $v1) (MyVec $v2)))
+            Assert.True(root.Check(v1.Of().Is(v2.Of())));
+            var myVec = graph.DefineConstructor<Vec<Node>, Node>("MyVec");
+            root.Make(myVec.Of(v1.Of()));
+            Assert.True(root.Check(Fact.Exists(myVec.Of(v2.Of()))));
+            Assert.True(root.Check(myVec.Of(v1.Of()).Is(myVec.Of(v2.Of()))));
+
+            // (let $v3 (vec-of (Num 4) (Num 5))) (union (Num 4) (Num 6)) (union (Num 5) (Num 7))
+            var v3 = graph.DefineFunction<Vec<Node>>("v3");
+            root.Assume(v3.Of().Is(of.Of(num.Of(4L), num.Of(5L))));
+            root.Union(root.Make(num.Of(4L)), root.Make(num.Of(6L)));
+            root.Union(root.Make(num.Of(5L)), root.Make(num.Of(7L)));
+
+            // (fail (check (= (MyVec $v3) (MyVec (vec-of (Num 6) (Num 7)))))), (MyVec $v3), then the check again. (pop)
+            Assert.False(root.Check(myVec.Of(v3.Of()).Is(myVec.Of(of.Of(num.Of(6L), num.Of(7L))))));
+            root.Make(myVec.Of(v3.Of()));
+            Assert.True(root.Check(myVec.Of(v3.Of()).Is(myVec.Of(of.Of(num.Of(6L), num.Of(7L))))));
+            graph.Pop();
+            Popped();
+
+            // (push) (datatype Math (Num i64)) (sort MathVec (Vec Math)) (let $v1 (vec-of (Num 1) (Num 2)))
+            // (let $v2 (vec-of (Num 2) (Num 2))) (union (Num 1) (Num 2)) (constructor MyVec (MathVec) Math) (MyVec $v1)
+            graph.Push();
+            graph.DefineSort<Node>("Math");
+            num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterVec<Node>();
+            v1 = graph.DefineFunction<Vec<Node>>("v1");
+            v2 = graph.DefineFunction<Vec<Node>>("v2");
+            root.Assume(v1.Of().Is(of.Of(num.Of(1L), num.Of(2L))));
+            root.Assume(v2.Of().Is(of.Of(num.Of(2L), num.Of(2L))));
+            root.Union(root.Make(num.Of(1L)), root.Make(num.Of(2L)));
+            myVec = graph.DefineConstructor<Vec<Node>, Node>("MyVec");
+            var made = root.Make(myVec.Of(v1.Of()));
+
+            // (extract (MyVec $v1)) (check (= (MyVec $v1) (MyVec $v2))) (pop)
+            var extracted = root.Extract(made);
+            Assert.Equal("(MyVec (vec-of (Num 1) (Num 1)))", extracted.ToString());
+            Assert.Equal<ulong>(5, extracted.Cost);
+            Assert.True(root.Check(myVec.Of(v1.Of()).Is(myVec.Of(v2.Of()))));
+            graph.Pop();
+            Popped();
+
+            // (push) (datatype Math (Add i64 i64) (Expensive :cost 100)) (sort MathVec (Vec Math))
+            // (let $myvec (vec-of (Expensive))) (let $cheapvec (vec-of (Add 1 2)))
+            graph.Push();
+            graph.DefineSort<Node>("Math");
+            var add = graph.DefineConstructor<long, long, Node>("Add");
+            var expensive = graph.DefineConstructor<Node>("Expensive", cost: 100);
+            graph.Values.RegisterVec<Node>();
+            var myvec = graph.DefineFunction<Vec<Node>>("myvec");
+            var cheapvec = graph.DefineFunction<Vec<Node>>("cheapvec");
+            root.Assume(myvec.Of().Is(of.Of(expensive.Of())));
+            root.Assume(cheapvec.Of().Is(of.Of(add.Of(1L, 2L))));
+
+            // (constructor VecContainer (MathVec) Math) (let $myvecontainer (VecContainer $cheapvec))
+            // (union $myvecontainer (Expensive))
+            var vecContainer = graph.DefineConstructor<Vec<Node>, Node>("VecContainer");
+            var container = root.Make(vecContainer.Of(cheapvec.Of()));
+            root.Union(container, root.Make(expensive.Of()));
+
+            // (extract $myvec 0) (pop)
+            Assert.True(root.Check(myvec.Of().Is(of.Of(vecContainer.Of(cheapvec.Of())))));
+            var element = Assert.Single(root.Get(myvec.Of()));
+            Assert.True(root.AreEqual(element, container));
+            extracted = root.Extract(element);
+            Assert.Equal("(VecContainer (vec-of (Add 1 2)))", extracted.ToString());
+            Assert.Equal<ulong>(4, extracted.Cost);
+            graph.Pop();
+            Popped();
+
+            void Popped()
+            {
+                Assert.Empty(graph.Tables);
+                Assert.False(graph.Values.TryGetType<Node>(out _));
+                Assert.False(graph.Values.TryGetType<Vec<Node>>(out _));
+                Assert.Equal(interned, graph.Values.InternedCount);
+                root.Engine.Context.CheckInvariants();
+            }
+        }
+
+        /// <summary>
         /// egglog's tests/container-fail.egg at 5e655cae, its push block, in a child of the frozen root, and then the
         /// root's block after the pop (issue #831): in the push, <c>$rebuilt = (l (vec-of (w (k (b)))))</c> of classes
         /// and a vector the push makes; the rewrite of <c>(w x)</c> to <c>x</c> rebuilds the vector to
@@ -1953,6 +2194,63 @@ namespace Eggnog.Tests.Values
                 Assert.False(root.Check(Fact.Exists(b.Of())));
                 Assert.Equal(0, graph.Engine.ContainerValues.GetEnvironment<Relations.VecContainer>().Count);
             }
+        }
+
+        /// <summary>
+        /// egglog's tests/container-fail.egg at 5e655cae on one graph (issue #831), its push a level of the root: in
+        /// the level <c>$rebuilt = (l (vec-of (w (k (b)))))</c>, of classes and a vector the level makes; the rewrite
+        /// of <c>(w x)</c> to <c>x</c> rebuilds the vector to <c>(vec-of (k (b)))</c>, whose match the rewrite of
+        /// <c>(l (vec-of (k x)))</c> to <c>x</c> must revisit, so saturation makes <c>$rebuilt</c> <c>(b)</c>. The pop
+        /// drops all of it, and the root then resolves its own <c>(l (vec-of (k (b))))</c> to <c>(b)</c>, which leaves
+        /// egglog's sizes at the end of the file, in its snapshot: <c>b</c>, <c>k</c> and <c>l</c> 1, <c>w</c> 0.
+        /// </summary>
+        [Fact]
+        public void ContainerFailsAtTheRootPopsItsPushBlock()
+        {
+            // (sort E) (sort VE (Vec E)) (constructor b () E) (constructor k (E) E) (constructor w (E) E)
+            // (constructor l (VE) E) (rewrite (w x) x) (rewrite (l (vec-of (k x))) x)
+            var graph = new EGraph();
+            graph.DefineSort<Node>("E");
+            graph.Values.RegisterVec<Node>();
+            var b = graph.DefineConstructor<Node>("b");
+            var k = graph.DefineConstructor<Node, Node>("k");
+            var w = graph.DefineConstructor<Node, Node>("w");
+            var l = graph.DefineConstructor<Vec<Node>, Node>("l");
+            var of = Primitives.VecOf<Node>();
+            var rules = graph.DefineRuleset("rules");
+            rules.DefineRule("w", r =>
+            {
+                var (e, x) = r.Vars<Node, Node>("e", "x");
+                r.When(e.Is(w.Of(x)));
+                r.Then(e.Is(x));
+            });
+            rules.DefineRule("l", r =>
+            {
+                var (e, x, y) = r.Vars<Node, Node, Node>("e", "x", "y");
+                var v = r.Var<Vec<Node>>("v");
+                r.When(e.Is(l.Of(v)), y.Is(k.Of(x)), v.Is(of.Of(y)));
+                r.Then(e.Is(x));
+            });
+            var root = graph.Root;
+
+            // (push) (let $rebuilt (l (vec-of (w (k (b)))))) (run-schedule (saturate (run))) (check (= $rebuilt (b)))
+            // (pop)
+            graph.Push();
+            var rebuilt = root.Make(l.Of(of.Of(w.Of(k.Of(b.Of())))));
+            root.Run(Schedule.Saturate(Schedule.Run(rules)));
+            Assert.True(root.AreEqual(rebuilt, b.Of()));
+            graph.Pop();
+            Assert.Equal(new long[] { 0, 0, 0, 0 }, new[] { root.CountRows(b), root.CountRows(k), root.CountRows(w), root.CountRows(l) });
+            Assert.Equal(0, graph.Engine.ContainerValues.GetEnvironment<Relations.VecContainer>().Count);
+
+            // (let $resolved (l (vec-of (k (b))))) (run-schedule (saturate (run))) (check (= $resolved (b)))
+            var resolved = root.Make(l.Of(of.Of(k.Of(b.Of()))));
+            root.Run(Schedule.Saturate(Schedule.Run(rules)));
+            Assert.True(root.AreEqual(resolved, b.Of()));
+
+            // The snapshot's sizes: b 1, k 1, l 1, w 0.
+            Assert.Equal(new long[] { 1, 1, 1, 0 }, new[] { root.CountRows(b), root.CountRows(k), root.CountRows(l), root.CountRows(w) });
+            root.Engine.Context.CheckInvariants();
         }
 
         /// <summary>
@@ -2215,6 +2513,75 @@ namespace Eggnog.Tests.Values
         }
 
         [Fact]
+        public void AFailedRunInsideALevelKeepsTheVectorsItsUnionMergedUntilThePop()
+        {
+            // Probe fail-push.egg on one graph, its push a level of the root: the rule's union of (A) and (B) stands
+            // after the rule fails, as in a child (the egglog engine map's defect 22), and the container pass merges
+            // the two vectors and the rows keyed by them; the root is not faulted and goes on in the level: a rule over
+            // (vec-of (A)) fires, and the failing ruleset, whose progress counted, does not fail again. The pop puts
+            // back the root as the push found it, the rule's progress with the rest, so the same run after the pop
+            // fails as the first did, with the same effects.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var a = graph.DefineConstructor<Node>("A");
+            var b = graph.DefineConstructor<Node>("B");
+            var lit = graph.DefineConstructor<long, Node>("Lit");
+            graph.Values.RegisterVec<Node>();
+            var f = graph.DefineFunction<Vec<Node>, long>("f", ValueLattice.Max<long>());
+            var g = graph.DefineFunction<Vec<Node>, long>("g", ValueLattice.Max<long>());
+            var w = graph.DefineConstructor<Vec<Node>, Node>("W");
+            var go = graph.DefineRelation("go");
+            var merge = graph.DefineRuleset("merge");
+            merge.DefineRule("u", r =>
+            {
+                r.When(go.Of());
+                r.Then(a.Of().Is(b.Of()), Fact.Exists(lit.Of(Int64Primitives.Divide.Of(10L, 0L))));
+            });
+            var follow = graph.DefineRuleset("follow");
+            follow.DefineRule("follow", r =>
+            {
+                var v = r.Var<Vec<Node>>("v");
+                var n = r.Var<long>("n");
+                r.When(v.Is(Primitives.VecOf<Node>().Of(a.Of())), n.Is(f.Of(v)));
+                r.Then(g.Of(v).Is(n));
+            });
+            var va = Primitives.VecOf<Node>().Of(a.Of());
+            var vb = Primitives.VecOf<Node>().Of(b.Of());
+            var root = graph.Root;
+            root.Assume(f.Of(va).Is(1L), f.Of(vb).Is(2L));
+            root.Make(w.Of(vb));
+
+            graph.Push();
+            Program();
+            graph.Pop();
+
+            Assert.False(root.Check(va.Is(vb)));
+            Assert.Equal(1L, root.Get(f.Of(va)));
+            Assert.Equal(2L, root.Get(f.Of(vb)));
+            Assert.Equal(0, root.CountRows(go));
+            Assert.Equal(0, root.CountRows(g));
+            Program();
+
+            void Program()
+            {
+                root.Assume(go.Of());
+                Assert.Throws<RuleEvaluationException>(() => root.Run(Schedule.Run(merge)));
+                Assert.False(root.IsFaulted);
+                Assert.True(root.Engine.Context.IsClean);
+                root.Engine.Context.CheckInvariants();
+                Assert.True(root.AreEqual(root.Make(a.Of()), root.Make(b.Of())));
+                Assert.True(root.Check(va.Is(vb)));
+                Assert.Equal(2L, root.Get(f.Of(va)));
+                Assert.True(root.Check(w.Of(va).Is(w.Of(vb))));
+
+                root.Run(Schedule.Run(follow));
+                Assert.Equal(2L, root.Get(g.Of(va)));
+                root.Run(Schedule.Run(merge));
+                root.Engine.Context.CheckInvariants();
+            }
+        }
+
+        [Fact]
         public void AChildsRunWhoseRebuildFailsKeepsTheVectorsItsContainerPassMerged()
         {
             // A run whose rule is clean and whose rebuild fails: in the child the rule's union of (A) and (B) makes the
@@ -2280,6 +2647,66 @@ namespace Eggnog.Tests.Values
                 }
 
                 Assert.False(root.Check(oa.Is(ob)));
+            }
+        }
+
+        [Fact]
+        public void ARunInsideALevelWhoseRebuildFailsKeepsTheVectorsItsContainerPassMergedUntilThePop()
+        {
+            // The program of AChildsRunWhoseRebuildFailsKeepsTheVectorsItsContainerPassMerged on one graph, its push a
+            // level of the root: the rule's union of (A) and (B) makes the container pass merge the vectors, then the
+            // vectors of vectors, and the rows of f keyed by the two outer vectors meet, where f's lattice throws. The
+            // run throws the failure once its rebuild ends, the root is not faulted, and the vectors stay merged, f
+            // keeping the row its failed merge left; the root goes on in the level, the ruleset failing no more. The
+            // pop puts back the root as the push found it, so the same run after the pop fails as the first did.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var a = graph.DefineConstructor<Node>("A");
+            var b = graph.DefineConstructor<Node>("B");
+            graph.Values.RegisterVec<Node>();
+            graph.Values.RegisterVec<Vec<Node>>();
+            var boom = new ValueLattice<long>("boom", static (x, y) => (x, y) is (1L, 2L) or (2L, 1L) ? throw new InvalidOperationException("boom") : Math.Max(x, y));
+            var f = graph.DefineFunction<Vec<Vec<Node>>, long>("f", boom);
+            var go = graph.DefineRelation("go");
+            var merge = graph.DefineRuleset("merge");
+            merge.DefineRule("u", r =>
+            {
+                r.When(go.Of());
+                r.Then(a.Of().Is(b.Of()));
+            });
+            var inner = Primitives.VecOf<Node>();
+            var outer = Primitives.VecOf<Vec<Node>>();
+            var va = inner.Of(a.Of());
+            var vb = inner.Of(b.Of());
+            var oa = outer.Of(va);
+            var ob = outer.Of(vb);
+            var root = graph.Root;
+            root.Assume(f.Of(oa).Is(1L), f.Of(ob).Is(2L));
+
+            graph.Push();
+            Program();
+            graph.Pop();
+
+            Assert.False(root.Check(va.Is(vb)));
+            Assert.False(root.Check(oa.Is(ob)));
+            Assert.Equal(1L, root.Get(f.Of(oa)));
+            Assert.Equal(2L, root.Get(f.Of(ob)));
+            Assert.Equal(0, root.CountRows(go));
+            Program();
+
+            void Program()
+            {
+                root.Assume(go.Of());
+                Assert.Throws<RuleEvaluationException>(() => root.Run(Schedule.Run(merge)));
+                Assert.False(root.IsFaulted);
+                Assert.True(root.Engine.Context.IsClean);
+                root.Engine.Context.CheckInvariants();
+                Assert.True(root.Check(va.Is(vb)));
+                Assert.True(root.Check(oa.Is(ob)));
+                Assert.Equal(1L, root.Get(f.Of(oa)));
+
+                root.Run(Schedule.Run(merge));
+                root.Engine.Context.CheckInvariants();
             }
         }
 
@@ -2357,6 +2784,68 @@ namespace Eggnog.Tests.Values
             }
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AFailedFlushInABatchInsideALevelKeepsTheVectorsItMergedUntilThePop(bool held)
+        {
+            // The program of AFailedFlushInAChildsBatchKeepsTheVectorsItMergedAndTheBatchGoesOn on one graph, its push
+            // a level of the root: the batch's union makes the container pass merge the vectors, the rows of f keyed by
+            // them meet and f's lattice throws; the batch's next call throws the recorded failure, the batch goes on,
+            // its later write landing on the merged vector, and the root is not faulted. The pop puts back the root as
+            // the push found it, so the same batch after the pop does the same.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var a = graph.DefineConstructor<Node>("A");
+            var b = graph.DefineConstructor<Node>("B");
+            var k = graph.DefineConstructor<Node, Node>("K");
+            graph.Values.RegisterVec<Node>();
+            var boom = new ValueLattice<long>("boom", static (x, y) => (x, y) is (1L, 2L) or (2L, 1L) ? throw new InvalidOperationException("boom") : Math.Max(x, y));
+            var f = graph.DefineFunction<Vec<Node>, long>("f", boom);
+            var h = graph.DefineFunction<Vec<Node>, long>("h", ValueLattice.Max<long>());
+            var va = Primitives.VecOf<Node>().Of(held ? a.Of() : k.Of(a.Of()));
+            var vb = Primitives.VecOf<Node>().Of(held ? b.Of() : k.Of(b.Of()));
+            var root = graph.Root;
+            root.Assume(f.Of(va).Is(1L), f.Of(vb).Is(2L));
+
+            graph.Push();
+            Batch();
+            Assert.False(root.IsFaulted);
+            Assert.True(root.Engine.Context.IsClean);
+            root.Engine.Context.CheckInvariants();
+            Assert.True(root.AreEqual(root.Make(a.Of()), root.Make(b.Of())));
+            Assert.Equal(held == false, root.Check(k.Of(a.Of()).Is(k.Of(b.Of()))));
+            Assert.True(root.Check(va.Is(vb)));
+            Assert.Equal(1L, root.Get(f.Of(va)));
+            Assert.Equal(9L, root.Get(h.Of(va)));
+            root.Assume(h.Of(va).Is(11L));
+            Assert.Equal(11L, root.Get(h.Of(vb)));
+            graph.Pop();
+
+            Assert.False(root.Check(va.Is(vb)));
+            Assert.Equal(1L, root.Get(f.Of(va)));
+            Assert.Equal(2L, root.Get(f.Of(vb)));
+            Assert.Equal(0, root.CountRows(h));
+            Batch();
+            Assert.False(root.IsFaulted);
+            Assert.True(root.Check(va.Is(vb)));
+            Assert.Equal(1L, root.Get(f.Of(va)));
+            Assert.Equal(9L, root.Get(h.Of(va)));
+            root.Engine.Context.CheckInvariants();
+
+            void Batch()
+            {
+                var na = root.Make(a.Of());
+                var nb = root.Make(b.Of());
+                root.Write(batch =>
+                {
+                    batch.Union(na, nb);
+                    Assert.Throws<RuleEvaluationException>(() => batch.Assume(h.Of(va).Is(7L)));
+                    batch.Assume(h.Of(vb).Is(9L));
+                });
+            }
+        }
+
         [Fact]
         public void DisposingAChildThatMergedHeldClassesRestoresTheParentExactly()
         {
@@ -2420,6 +2909,141 @@ namespace Eggnog.Tests.Values
             Assert.False(later.Check(f.Of().Is(v3.Of())));
             Assert.Equal(2, later.CountRows(l));
             Assert.Equal(2, later.CountRows(h));
+        }
+
+        [Fact]
+        public void APopOfALevelThatMergedHeldClassesRestoresTheRootExactly()
+        {
+            // Probes pop/ on one graph, the push of with.egg a level of the root: egglog at 5e655cae serializes
+            // with.egg, whose push merges classes containers hold with a host union, a multiset-union-values and a
+            // rule's vec-union, to the same JSON as without.egg, the program without the push. Here the level does the
+            // same, with the checks of the child of DisposingAChildThatMergedHeldClassesRestoresTheParentExactly, and
+            // after the pop the root serializes as it did at the push, holds as many interned values, and reads its
+            // rows as they were.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterVec<Node>();
+            graph.Values.RegisterSet<Node>();
+            graph.Values.RegisterMultiSet<Node>();
+            var l = graph.DefineConstructor<Vec<Node>, Node>("L");
+            var f = graph.DefineFunction<Vec<Node>>("f");
+            var v3 = graph.DefineFunction<Vec<Node>>("v3");
+            var s = graph.DefineFunction<Set<Node>>("s");
+            var ms = graph.DefineFunction<MultiSet<Node>>("ms");
+            var h = graph.DefineFunction<Vec<Node>, long>("h", ValueLattice.Max<long>());
+            var of = Primitives.VecOf<Node>();
+            var rules = graph.DefineRuleset("rules");
+            rules.DefineRule("union", r =>
+            {
+                var (v, w) = r.Vars<Vec<Node>, Vec<Node>>("v", "w");
+                r.When(v.Is(f.Of()), w.Is(v3.Of()));
+                r.Then(Fact.Exists(Primitives.VecUnion<Node>().Of(v, w)));
+            });
+            var root = graph.Root;
+            var one = root.Make(num.Of(1L));
+            root.Assume(f.Of().Is(of.Of(num.Of(2L))), v3.Of().Is(of.Of(num.Of(3L))));
+            root.Assume(s.Of().Is(Primitives.SetOf<Node>().Of(num.Of(1L), num.Of(2L), num.Of(3L))));
+            root.Assume(ms.Of().Is(Primitives.MultiSetOf<Node>().Of(num.Of(3L), num.Of(4L))));
+            root.Make(l.Of(of.Of(num.Of(2L))));
+            root.Make(l.Of(of.Of(num.Of(1L))));
+            root.Assume(h.Of(of.Of(num.Of(1L))).Is(1L), h.Of(of.Of(num.Of(2L))).Is(2L));
+
+            var before = root.Serialize().ToJson();
+            var interned = graph.Values.InternedCount;
+            graph.Push();
+            root.Union(one, root.Make(num.Of(2L)));
+            root.Assume(Fact.Exists(Primitives.MultiSetUnionValues<Node>().Of(ms.Of())));
+            root.Run(rules);
+            Assert.False(root.IsFaulted);
+            Assert.True(root.AreEqual(one, root.Make(num.Of(4L))));
+            Assert.Equal(2L, root.Get(h.Of(f.Of())));
+            Assert.True(root.Check(Primitives.SetLength<Node>().Of(s.Of()).Is(1L)));
+            Assert.True(root.Check(f.Of().Is(v3.Of())));
+            Assert.Equal(1, root.CountRows(l));
+            Assert.Equal(1, root.CountRows(h));
+            root.Engine.Context.CheckInvariants();
+            graph.Pop();
+
+            Assert.Equal(before, root.Serialize().ToJson());
+            Assert.Equal(interned, graph.Values.InternedCount);
+            Assert.False(root.Check(f.Of().Is(v3.Of())));
+            Assert.Equal(2, root.CountRows(l));
+            Assert.Equal(2, root.CountRows(h));
+            root.Engine.Context.CheckInvariants();
+        }
+
+        [Fact]
+        public void ContainersInternedInsideALevelGoAndBaseValuesStay()
+        {
+            // A pop drops the containers interned inside its level, a vector of classes the level made and a set of
+            // values, so the environments of their types, registered before the push, hold what they held at the push;
+            // a string interned there stays, a base value, so the store counts one value more than at the push, and
+            // writing the string again after the pop interns nothing.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterVec<Node>();
+            var vectors = graph.DefineRelation<Vec<Node>>("vectors");
+            var sets = graph.DefineRelation<Set<long>>("sets");
+            var names = graph.DefineRelation<string>("names");
+            var root = graph.Root;
+            root.Assume(vectors.Of(Primitives.VecOf<Node>().Of(num.Of(1L))), sets.Of(Primitives.SetOf<long>().Of(1L)), names.Of("before"));
+            var containers = graph.Engine.ContainerValues;
+            var vectorCount = containers.GetEnvironment<Relations.VecContainer>().Count;
+            var setCount = containers.GetEnvironment<Relations.SetContainer>().Count;
+            var interned = graph.Values.InternedCount;
+
+            graph.Push();
+            root.Assume(vectors.Of(Primitives.VecOf<Node>().Of(num.Of(2L))), sets.Of(Primitives.SetOf<long>().Of(2L, 3L)), names.Of("inside"));
+            Assert.Equal(vectorCount + 1, containers.GetEnvironment<Relations.VecContainer>().Count);
+            Assert.Equal(setCount + 1, containers.GetEnvironment<Relations.SetContainer>().Count);
+            Assert.Equal(interned + 3, graph.Values.InternedCount);
+            graph.Pop();
+
+            Assert.Equal(vectorCount, containers.GetEnvironment<Relations.VecContainer>().Count);
+            Assert.Equal(setCount, containers.GetEnvironment<Relations.SetContainer>().Count);
+            Assert.Equal(interned + 1, graph.Values.InternedCount);
+            Assert.Equal(1, root.CountRows(vectors));
+            Assert.Equal(1, root.CountRows(sets));
+            Assert.False(root.Check(names.Of("inside")));
+            root.Assume(names.Of("inside"));
+            Assert.Equal(interned + 1, graph.Values.InternedCount);
+            Assert.Equal(2, root.CountRows(names));
+            root.Engine.Context.CheckInvariants();
+        }
+
+        [Fact]
+        public void AContainerTypeThatCameToHoldIdsInsideALevelDoesNotAfterItsPop()
+        {
+            // Pairs of values, registered before the push, share one environment with the pairs of a class and a value
+            // registered inside the level, which make it hold ids there; the pop puts back the environment as the push
+            // found it, holding none, and it holds none through the root's later unions.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterPair<long, long>();
+            var values = graph.DefineFunction<Pair<long, long>>("values");
+            var root = graph.Root;
+            root.Assume(values.Of().Is(Primitives.PairOf<long, long>().Of(1L, 2L)));
+            Assert.False(graph.Engine.ContainerValues.GetEnvironment<Relations.PairContainer>().HoldsIds);
+
+            graph.Push();
+            graph.Values.RegisterPair<Node, long>();
+            var held = graph.DefineFunction<Pair<Node, long>>("held");
+            root.Assume(held.Of().Is(Primitives.PairOf<Node, long>().Of(num.Of(1L), 7L)));
+            Assert.True(graph.Engine.ContainerValues.GetEnvironment<Relations.PairContainer>().HoldsIds);
+            root.Union(root.Make(num.Of(1L)), root.Make(num.Of(2L)));
+            Assert.True(root.Check(Primitives.PairFirst<Node, long>().Of(held.Of()).Is(num.Of(2L))));
+            graph.Pop();
+
+            Assert.False(graph.Engine.ContainerValues.GetEnvironment<Relations.PairContainer>().HoldsIds);
+            Assert.False(graph.Values.TryGetType<Pair<Node, long>>(out _));
+            root.Engine.Context.CheckInvariants();
+            root.Union(root.Make(num.Of(3L)), root.Make(num.Of(4L)));
+            Assert.Equal(new Pair<long, long>(1L, 2L), root.Get(values.Of()));
+            Assert.False(graph.Engine.ContainerValues.GetEnvironment<Relations.PairContainer>().HoldsIds);
+            root.Engine.Context.CheckInvariants();
         }
 
         [Fact]

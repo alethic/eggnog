@@ -53,10 +53,11 @@ namespace Eggnog.Relations
     /// <para>
     /// The extractor reads the e-graph as it was when created, which must be rebuilt (canonical), as it is after every
     /// flush and run. Using it after what it reads changed throws: the rows of its functions' tables, or the
-    /// union-find, at any level of its context's chain that was not frozen when it was created
-    /// (<see cref="ExtractionWatch"/>). The clock is not consulted, so rule runs, queries and write batches that change
-    /// none of that keep it current. Not thread-safe: queries extend its caches. Extractors over a frozen context share
-    /// nothing mutable, so any number of them may run at once, each on its own thread.
+    /// union-find, at any level of its context's chain that was not frozen when it was created, or, when that chain
+    /// reaches the root, the root restored (<see cref="EGraph.RestoreRoot"/>) since (<see cref="ExtractionWatch"/>).
+    /// The clock is not consulted, so rule runs, queries and write batches that change none of that keep it current.
+    /// Not thread-safe: queries extend its caches. Extractors over a frozen context share nothing mutable, so any
+    /// number of them may run at once, each on its own thread.
     /// </para>
     /// </remarks>
     internal sealed partial class Extractor
@@ -307,7 +308,8 @@ namespace Eggnog.Relations
         /// The context must be clean (<see cref="EGraphContext.IsClean"/>; call <see cref="EGraphContext.EnsureClean"/>
         /// first). Each query enters the context's thread domain while it is not frozen, and refuses to run once the rows
         /// of an extractable function's table or the union-find changed in the context or in an ancestor that was not
-        /// frozen at the creation (<see cref="ExtractionWatch"/>); the clock is not consulted.
+        /// frozen at the creation, or once a writable root it reads was restored (<see cref="ExtractionWatch"/>); the
+        /// clock is not consulted.
         /// </para>
         /// <para>
         /// On a frozen context any number of extractors may run at once, one per thread: a frozen chain never changes, its
@@ -649,7 +651,7 @@ namespace Eggnog.Relations
             if (change != ExtractionWatch.NoChange)
             {
                 scope.Dispose();
-                if (change == ExtractionWatch.UnionFindChanged)
+                if (change == ExtractionWatch.UnionFindChanged || change == ExtractionWatch.Restored)
                     throw new InvalidOperationException("The e-graph changed since the extractor was created; create a new one.");
 
                 throw new InvalidOperationException(

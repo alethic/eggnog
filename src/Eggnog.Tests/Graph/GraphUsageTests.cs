@@ -14,8 +14,9 @@ namespace Eggnog.Tests.Graph
     /// <see cref="OverflowException"/> and leaves the scope unfaulted: a host write that makes a term, a run whose rule
     /// makes one, at the root and in a child, a write batch, a child's creation, and a run that runs out part-way. A
     /// merge failure that a rebuild cut short by the epochs left pending faults a child at its next call that brings it
-    /// up to date. The tests move the store's counters to just below their limits, as a long-lived graph would reach
-    /// them.
+    /// up to date. A pop of the root gives back the ids, the epochs and the containers its level took, and keeps the
+    /// base values the level interned in types registered before its push. The tests move the store's counters to just
+    /// below their limits, as a long-lived graph would reach them.
     /// </summary>
     public sealed class GraphUsageTests
     {
@@ -75,6 +76,60 @@ namespace Eggnog.Tests.Graph
                 Assert.True(after.Epochs > before.Epochs);
                 Assert.True(after.FractionUsed > before.FractionUsed);
             }
+        }
+
+        /// <summary>
+        /// A pop gives back the ids and epochs its level took and the containers the level interned, as egglog's pop
+        /// puts back the clone its push kept, and keeps the base values the level interned in types registered before
+        /// the push, whose intern tables the clone shares, as egglog's copies share theirs. After it the gauge's ids
+        /// and epochs are their values at the push, though the level ran both out, and its interned values are their
+        /// value at the push and one: a string interned inside stays; its singleton set goes, as every container made
+        /// inside a level does; and a set of classes of a type registered inside and a vector, of a kind first
+        /// registered inside, go with their types. A level with nothing inside changes none of it.
+        /// </summary>
+        [Fact]
+        public void APopGivesBackTheIdsEpochsAndContainersOfItsLevelAndKeepsItsBaseValues()
+        {
+            var t = new NodeTheory();
+            var store = t.Graph.Engine.Store;
+            var tags = t.Graph.DefineRelation<Set<string>>("tags");
+            var a = t.Root.Make(t.A.Of());
+            var atPush = t.Graph.Usage;
+
+            t.Graph.Push();
+            var made = t.Root.Make(t.B.Of());
+            t.Root.Assume(tags.Of(Set.Of(["inside"])));
+            t.Graph.Values.RegisterSet<Node>();
+            t.Root.Assume(t.Graph.DefineRelation<Set<Node>>("groups").Of(Set.Of([a, made])));
+            t.Graph.Values.RegisterVec<long>();
+            t.Root.Assume(t.Graph.DefineRelation<Vec<long>>("rows").Of(Vec.Of([1L, 2L])));
+            Assert.Equal(atPush.InternedValues + 4, t.Graph.Usage.InternedValues);
+            Assert.True(t.Graph.Usage.IdsReserved > atPush.IdsReserved);
+            Assert.True(t.Graph.Usage.Epochs > atPush.Epochs);
+            LeaveIds(t.Graph, 0);
+            LeaveEpochs(t.Graph, 0);
+            Assert.Throws<OverflowException>(() => t.Root.Make(t.Lit.Of(1L)));
+            t.Graph.Pop();
+
+            var usage = t.Graph.Usage;
+            Assert.Equal(atPush.IdsReserved, usage.IdsReserved);
+            Assert.Equal(atPush.Epochs, usage.Epochs);
+            Assert.Equal(store.Counters.Read(store.IdCounter), usage.IdsReserved);
+            Assert.Equal(store.Counters.Read(store.ClockCounter) - 1, usage.Epochs);
+            Assert.Equal(atPush.InternedValues + 1, usage.InternedValues);
+            Assert.Equal(t.Graph.Values.InternedCount, usage.InternedValues);
+            Assert.False(t.Graph.Values.TryGetType<Set<Node>>(out _));
+            Assert.False(t.Graph.Values.TryGetType<Vec<long>>(out _));
+
+            // The string stays interned: written again, it interns nothing but its singleton set.
+            t.Root.Assume(tags.Of(Set.Of(["inside"])));
+            Assert.Equal(atPush.InternedValues + 2, t.Graph.Usage.InternedValues);
+            var written = t.Graph.Usage;
+
+            t.Graph.Push();
+            t.Graph.Pop();
+            Assert.Equal(written, t.Graph.Usage);
+            Assert.True(t.Root.AreEqual(t.Root.Make(t.B.Of()), t.B.Of()));
         }
 
         /// <summary>
@@ -289,8 +344,9 @@ namespace Eggnog.Tests.Graph
         /// A merge failure that a union's rebuild recorded before the epochs ran out between its passes is not reported
         /// by the union, which throws <see cref="OverflowException"/> and leaves the child unfaulted, but by the
         /// child's next call that brings it up to date. Here that call is <c>Freeze</c>: it throws
-        /// <see cref="RuleEvaluationException"/>, does not freeze, and faults the child, which then refuses every call
-        /// with the failure as the cause. The root is not faulted.
+        /// <see cref="RuleEvaluationException"/> with the library's detail of the failure, the lattice's message and
+        /// exception, does not freeze, and faults the child, which then refuses every call with the failure as the
+        /// cause. The root is not faulted.
         /// </summary>
         [Fact]
         public void AMergeFailureTheEpochsLeftUnreportedFaultsTheChildAtItsFreeze()
@@ -299,8 +355,7 @@ namespace Eggnog.Tests.Graph
             var scope = ChildWithAMergeFailureLeftUnreported(t);
 
             var failure = Assert.Throws<RuleEvaluationException>(scope.Freeze);
-            Assert.Null(failure.RuleName);
-            Assert.Contains("picky", failure.Message);
+            AssertPickyFailed(failure);
             Assert.True(scope.IsFaulted);
             Assert.Same(failure, scope.Failure);
             Assert.False(scope.IsFrozen);
@@ -312,9 +367,9 @@ namespace Eggnog.Tests.Graph
         }
 
         /// <summary>
-        /// The same failure, with <c>Check</c> as the child's next call: the read reports it, throwing
-        /// <see cref="RuleEvaluationException"/>, and faults the child, which then refuses every call with the failure
-        /// as the cause.
+        /// The same failure, with <c>Check</c> as the child's next call: the read reports it with the same detail,
+        /// throwing <see cref="RuleEvaluationException"/>, and faults the child, which then refuses every call with the
+        /// failure as the cause.
         /// </summary>
         [Fact]
         public void AMergeFailureTheEpochsLeftUnreportedFaultsTheChildAtItsNextRead()
@@ -323,8 +378,7 @@ namespace Eggnog.Tests.Graph
             var scope = ChildWithAMergeFailureLeftUnreported(t);
 
             var failure = Assert.Throws<RuleEvaluationException>(() => scope.Check(t.Tag.Of(t.A.Of())));
-            Assert.Null(failure.RuleName);
-            Assert.Contains("picky", failure.Message);
+            AssertPickyFailed(failure);
             Assert.True(scope.IsFaulted);
             Assert.Same(failure, scope.Failure);
             var refused = Assert.Throws<InvalidOperationException>(() => scope.Check(t.Tag.Of(t.A.Of())));
@@ -425,6 +479,18 @@ namespace Eggnog.Tests.Graph
             Assert.False(scope.IsFaulted);
             Assert.Equal(1, t.Graph.Usage.FractionUsed);
             return scope;
+        }
+
+        /// <summary>
+        /// Asserts that a call reported the refusal of <c>f</c>'s lattice <c>picky</c> with the library's detail: its
+        /// message, no rule, and the exception the lattice threw as the inner exception, not the engine's message.
+        /// </summary>
+        /// <param name="e">The call's exception.</param>
+        static void AssertPickyFailed(RuleEvaluationException e)
+        {
+            Assert.Equal("the lattice 'picky' of function 'f' threw InvalidOperationException: merge refused", e.Message);
+            Assert.Null(e.RuleName);
+            Assert.Equal("merge refused", Assert.IsType<InvalidOperationException>(e.InnerException).Message);
         }
 
         /// <summary>

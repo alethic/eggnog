@@ -22,10 +22,12 @@ namespace Eggnog
         /// </summary>
         /// <param name="graph">The graph.</param>
         /// <param name="name">The name, unique among the graph's rulesets.</param>
-        internal Ruleset(EGraph graph, string name)
+        /// <param name="level">The root's innermost open push level (<see cref="Scope.CurrentLevel"/>).</param>
+        internal Ruleset(EGraph graph, string name, PushLevel? level)
         {
             Graph = graph;
             Name = name;
+            Level = level;
         }
 
         /// <summary>
@@ -53,7 +55,8 @@ namespace Eggnog
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
         /// <exception cref="RuleDefinitionException">The rule is not valid; nothing is registered.</exception>
-        /// <exception cref="InvalidOperationException">Called from a primitive, lattice, filter or cost function.</exception>
+        /// <exception cref="InvalidOperationException">Called from a primitive, lattice, filter or cost function; or
+        /// the ruleset was defined inside a push level that has been popped.</exception>
         public Rule DefineRule(string name, Action<RuleBuilder> define)
         {
             EngineCallMarker.ThrowIfActive();
@@ -71,6 +74,7 @@ namespace Eggnog
 
             lock (Graph.DefinitionLock)
             {
+                ThrowIfPopped();
                 var rule = RuleCompiler.Compile(Graph, builder.Draft, this, null);
                 Add(rule);
                 return rule.Rule;
@@ -101,6 +105,7 @@ namespace Eggnog
             var (forward, backward) = BiRewrite.Draft(Graph, name, define);
             lock (Graph.DefinitionLock)
             {
+                ThrowIfPopped();
                 var (first, second) = BiRewrite.Compile(Graph, forward, backward, this, null);
                 Add(first, second);
                 return (first.Rule, second.Rule);
@@ -125,6 +130,23 @@ namespace Eggnog
         internal CompiledRule[] Compiled => Volatile.Read(ref compiled);
 
         /// <summary>
+        /// Gets the push level the ruleset was defined in: the root's innermost open level at its definition
+        /// (<see cref="Scope.CurrentLevel"/>); <c>null</c> when the root held none.
+        /// </summary>
+        internal PushLevel? Level { get; }
+
+        /// <summary>
+        /// Refuses a global rule of a ruleset defined inside a push level that has been popped. Called under the
+        /// definition lock, which a pop holds.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The ruleset was defined inside a popped level.</exception>
+        void ThrowIfPopped()
+        {
+            if (PoppedHandles.IsPopped(this))
+                throw new InvalidOperationException(PoppedHandles.Message(this));
+        }
+
+        /// <summary>
         /// Appends compiled rules in one copy-on-write publication, so that a run sees all of them or none. Called under
         /// the definition lock.
         /// </summary>
@@ -142,6 +164,29 @@ namespace Eggnog
             rules = nextRules;
             Volatile.Write(ref compiled, nextCompiled);
             Volatile.Write(ref rulesView, Array.AsReadOnly(nextRules));
+        }
+
+        /// <summary>
+        /// Captures the global rules for a push's frame, as published: the compiled rules, the rules and their view,
+        /// written copy-on-write and kept by reference. Called under the definition lock, which every global rule's
+        /// definition takes.
+        /// </summary>
+        /// <param name="frame">The frame being built.</param>
+        internal void CaptureRules(RootFrame frame) => frame.RulesetRules.Add((this, compiled, rules, rulesView));
+
+        /// <summary>
+        /// Puts back the global rules a push's frame captured (<see cref="CaptureRules"/>), for its pop, so a rule
+        /// defined inside the level is not among them: the compiled rules and the view with volatile writes, since runs
+        /// and <see cref="Rules"/> read them without the lock. Called under the definition lock.
+        /// </summary>
+        /// <param name="compiled">The compiled rules the frame captured.</param>
+        /// <param name="rules">The rules the frame captured.</param>
+        /// <param name="rulesView">The view the frame captured.</param>
+        internal void RestoreRules(CompiledRule[] compiled, Rule[] rules, ReadOnlyCollection<Rule> rulesView)
+        {
+            this.rules = rules;
+            Volatile.Write(ref this.compiled, compiled);
+            Volatile.Write(ref this.rulesView, rulesView);
         }
 
     }

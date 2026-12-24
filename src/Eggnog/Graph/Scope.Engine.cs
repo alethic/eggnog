@@ -23,9 +23,13 @@ namespace Eggnog
         /// end.</param>
         /// <returns>What the run did.</returns>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
-        /// <exception cref="ArgumentException">A ruleset of the schedule belongs to another graph, or an <c>Until</c>
-        /// condition cannot be checked here: it names a table or column type of another graph, or a class this scope
-        /// cannot use. All are refused before any work, so nothing is written.</exception>
+        /// <exception cref="ArgumentException">A ruleset of the schedule belongs to another graph or was defined inside
+        /// a push level that has been popped; an <c>Until</c> condition cannot be checked here: it names a table or
+        /// column type of another graph or defined inside a push level that has been popped, or a class this scope
+        /// cannot use; or a <c>RunWith</c> step's scheduler was removed or was added inside a push level that has been
+        /// popped (<see cref="RuleScheduler.IsRemoved"/>), or a rule its ruleset reaches cannot be scheduled
+        /// (<see cref="Schedule.RunWith"/>) or shares its name with another. All are refused before any work, so
+        /// nothing is written.</exception>
         /// <exception cref="ArgumentOutOfRangeException">The iteration, time or row limit is negative.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen or faulted; a rule the schedule reaches
         /// writes a function whose merge is not a lattice and would run below the root (before any work); or the call
@@ -37,11 +41,14 @@ namespace Eggnog
         /// applied before it stopped keep what they wrote before a call of theirs failed, merged and rebuilt; the iteration
         /// counts as run, so a later run does not apply the matches of a semi-naive rule it did not reach, as egglog's; and
         /// the scope is not faulted. Or a scheduler threw, or the call reported a merge failure that an earlier write
-        /// or run left unreported (<see cref="IsFaulted"/>): the scope is then faulted.</exception>
+        /// or run left unreported (<see cref="IsFaulted"/>): the scope is then faulted. Or, at the root, the run
+        /// reported a merge failure that a push left recorded (<see cref="EGraph.Push"/>), as one of its own: the root
+        /// is not faulted.</exception>
         /// <exception cref="OverflowException">The graph has run out of ids or epochs (<see cref="EGraph.Usage"/>): the
         /// step that ran out changes nothing, what the run's earlier iterations wrote stays, and the scope is not
-        /// faulted, but every later call that needs an id or an epoch throws the same way. A rule that makes a term
-        /// needs an id, and every iteration and rebuild pass needs epochs.</exception>
+        /// faulted, but until a pop of the root (<see cref="EGraph.Pop"/>) gives back what its levels used, every later
+        /// call that needs an id or an epoch throws the same way. A rule that makes a term needs an id, and every
+        /// iteration and rebuild pass needs epochs.</exception>
         public RunReport Run(Schedule schedule, RunOptions? options = null, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(schedule);
@@ -64,8 +71,13 @@ namespace Eggnog
                 var conditions = new List<Fact>();
                 schedule.Collect(rulesets, conditions);
                 foreach (var ruleset in rulesets)
+                {
                     if (ReferenceEquals(ruleset.Graph, Graph) == false)
                         throw new ArgumentException($"Ruleset '{ruleset.Name}' belongs to another graph.", nameof(schedule));
+
+                    if (PoppedHandles.IsPopped(ruleset))
+                        throw new ArgumentException(PoppedHandles.Message(ruleset), nameof(schedule));
+                }
 
                 foreach (var fact in conditions)
                     if (TermReader.Validate(this, fact) is { } error)
@@ -117,7 +129,8 @@ namespace Eggnog
 
         /// <summary>
         /// Creates an extractor over this scope as it is now. Reads, queries and writes that change nothing never
-        /// invalidate it; a write that changes the scope, or a run, may.
+        /// invalidate it; a write that changes the scope, or a run, may, and a pop of the root
+        /// (<see cref="EGraph.Pop"/>) does.
         /// </summary>
         /// <param name="costs">The cost model; <c>null</c> for <see cref="CostModel.Default"/>.</param>
         /// <returns>The extractor.</returns>
@@ -125,7 +138,8 @@ namespace Eggnog
         /// <exception cref="InvalidOperationException">The scope is faulted; or it is writable and in use on another
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
-        /// <exception cref="ArgumentException">The cost model names a constructor or column type of another graph.</exception>
+        /// <exception cref="ArgumentException">The cost model names a constructor or column type of another graph, or
+        /// one defined inside a push level that has been popped.</exception>
         public Extractor CreateExtractor(CostModel? costs = null)
         {
             costs ??= CostModel.Default;
@@ -154,7 +168,8 @@ namespace Eggnog
         /// writable and in use on another thread, or has a <c>Write</c> batch open; or the call comes from a primitive,
         /// lattice, filter or cost function.</exception>
         /// <exception cref="ArgumentException">The cost model names a constructor or column type of another graph, or
-        /// the class value is not usable in this scope.</exception>
+        /// one defined inside a push level that has been popped; or the class value is not usable in this
+        /// scope.</exception>
         public ExtractedTerm Extract<TSort>(TSort root, CostModel? costs = null) where TSort : struct, ISort<TSort> =>
             CreateExtractor(costs).Extract(root);
 
@@ -174,7 +189,8 @@ namespace Eggnog
         /// thread, or has a <c>Write</c> batch open; or the call comes from a primitive, lattice, filter or cost
         /// function.</exception>
         /// <exception cref="ArgumentException">The cost model names a constructor or column type of another graph, or
-        /// the class value is not usable in this scope.</exception>
+        /// one defined inside a push level that has been popped; or the class value is not usable in this
+        /// scope.</exception>
         public IReadOnlyList<ExtractedTerm> ExtractVariants<TSort>(TSort root, int count, CostModel? costs = null) where TSort : struct, ISort<TSort>
         {
             ArgumentOutOfRangeException.ThrowIfNegative(count);

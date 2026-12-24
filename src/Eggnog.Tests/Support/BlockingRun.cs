@@ -63,22 +63,26 @@ namespace Eggnog.Tests.Support
         }
 
         /// <summary>
-        /// Releases the run and waits for its report.
+        /// Releases the run and waits at most 30 seconds for its report, so that a run that never ends fails the test
+        /// rather than hanging the test host. A failure of the run is rethrown as the run threw it.
         /// </summary>
         /// <returns>The report.</returns>
+        /// <exception cref="TimeoutException">The run did not end within 30 seconds of its release.</exception>
         public RunReport Finish()
         {
             release.Set();
-            return run!.GetAwaiter().GetResult();
+            return run!.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
         }
 
         /// <summary>
-        /// Releases the run if it is still blocked.
+        /// Releases the run if it is still blocked and waits at most 30 seconds for it to end; a failure of the run is
+        /// left to <see cref="Finish"/>, so that the test reports what Finish throws.
         /// </summary>
         public void Dispose()
         {
             release.Set();
-            run?.Wait(TimeSpan.FromSeconds(30));
+            if (run is not null)
+                Task.WaitAny([run], TimeSpan.FromSeconds(30));
         }
 
     }

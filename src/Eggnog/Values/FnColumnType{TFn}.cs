@@ -28,8 +28,18 @@ namespace Eggnog
         readonly Relations.CounterSet counters;
         readonly FnTargets targets;
         readonly Relations.FunctionSort sort;
+
+        /// <summary>
+        /// Serializes the writes of <see cref="partialTypes"/> and of the sort's inner sorts, and a push's read of the
+        /// two, so a push captures one state of both and a pop puts one back: a note of a target's types takes it
+        /// (<see cref="NoteTypes"/>), and so do a push's capture (<see cref="CaptureNotedTypes"/>) and a pop's restore
+        /// (<see cref="RestoreNotedTypes"/>), inside the value store's lock (<see cref="ValueStore.DefinitionSync"/>).
+        /// Under it only the sort's own lock is taken, and the store's lookup takes none
+        /// (<see cref="ValueStore.Holds"/>), so the three are always taken in that order: the store's, this one, the
+        /// sort's.
+        /// </summary>
         readonly object sync = new();
-        readonly System.Collections.Concurrent.ConcurrentDictionary<object, FnTarget> resolved = new(ReferenceEqualityComparer.Instance);
+
         ColumnType[] partialTypes = [];
 
         /// <summary>
@@ -81,14 +91,25 @@ namespace Eggnog
         internal override Relations.ColumnTy EngineType => Relations.ColumnTy.Id;
 
         /// <inheritdoc />
-        /// <remarks>The types of the partially applied arguments of the values made so far, as egglog's
-        /// <c>inner_sorts</c>.</remarks>
+        /// <remarks>The types of the partially applied arguments of the values made so far, in the order they were
+        /// first noted, as egglog's <c>inner_sorts</c> (src/sort/fn.rs:187-189), and after a pop of the root those its
+        /// push found (<see cref="RestoreNotedTypes"/>). egglog's copies of the e-graph share a function sort's
+        /// <c>partial_arcsorts</c> (src/sort/fn.rs:79), so its pop keeps the sorts the values made inside a popped
+        /// level added, which a copy taken at the push would not hold, and its extractor walks those sorts by name, in
+        /// their order (src/extract.rs:246-286): the popped level goes on deciding which of the terms of equal cost an
+        /// extraction picks, through the sort of a type registered before the push as through one registered inside the
+        /// level, and the sort of a type registered inside the level hides one of its name declared after the pop. The
+        /// pop puts back here, and among the sort's inner sorts, what its push found, so over the same rows an
+        /// extraction after a pop picks as one with no push (defect 30 of the engine map's list).</remarks>
         public IReadOnlyList<ColumnType> ElementTypes => Volatile.Read(ref partialTypes);
 
         /// <inheritdoc />
         public Relations.ContainerEnvBase Environment => env;
 
         /// <inheritdoc />
+        /// <remarks>By the values' own order (<see cref="IComparable{T}"/>), in which a <see cref="Set{T}"/>, a
+        /// <see cref="MultiSet{T}"/> or a <see cref="Map{TKey, TValue}"/> keeps them on the host; the graph orders them
+        /// by cell (<see cref="CompareValues"/>).</remarks>
         internal override bool IsOrdered => true;
 
         /// <inheritdoc />
@@ -99,10 +120,12 @@ namespace Eggnog
         /// </summary>
         /// <param name="target">The table or the primitive.</param>
         /// <returns>The target.</returns>
-        /// <exception cref="ArgumentException">The target's signature is not this type's.</exception>
+        /// <exception cref="ArgumentException">The target's signature is not this type's or names a type that is not
+        /// registered, or the target is a table defined inside a push level that has been popped.</exception>
         public FnTarget Resolve(object target)
         {
             var resolved = targets.Resolve(target, inputs, output);
+            Store!.ResolveHook?.Invoke();
             NoteTypes(resolved);
             return resolved;
         }
@@ -113,8 +136,9 @@ namespace Eggnog
         /// </summary>
         /// <param name="value">The value.</param>
         /// <returns>The cell.</returns>
-        /// <exception cref="ArgumentException">The value is a default one, or its function's signature is not this
-        /// type's.</exception>
+        /// <exception cref="ArgumentException">The value is a default one; its function's signature is not this type's
+        /// or names a type that is not registered; or its function is a table defined inside a push level that has been
+        /// popped.</exception>
         /// <exception cref="InvalidOperationException">The value holds classes, which encode in a scope
         /// (<see cref="EncodeIn"/>).</exception>
         internal override uint Encode(TFn value)
@@ -262,7 +286,7 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Formats a function value as egglog reconstructs one: <c>(unstable-fn "name" args)</c> (fn.rs:225-238).
+        /// Formats a function value as egglog reconstructs one: <c>(unstable-fn "name" args)</c> (fn.rs:226-240).
         /// </summary>
         /// <param name="value">The value.</param>
         /// <returns>The literal.</returns>
@@ -303,47 +327,62 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Compares two function values: by name, by code point, then by target, then argument by argument. Never interns.
+        /// Compares two function values by the cells the graph minted for them, as egglog orders its function values:
+        /// neither the function's name nor its partially applied arguments decide, nor its target's id, which a pop
+        /// leaves as it is (<see cref="FnTargets"/>). Cells are read with <see cref="TryEncodeExisting"/> through the
+        /// root's containers, as a type ordered by cell reads them, so comparing never interns, which would mint an id:
+        /// a value never interned comes after every interned one, and two such values compare by hash code (zero when
+        /// they are equal). The root's containers are read in every scope, as the comparison takes none: a value of
+        /// classes that a child made in its own containers is not among them, so it compares as one never interned,
+        /// while the child's rows sort it by the cell the child holds (<see cref="CompareCells"/>).
         /// </summary>
+        /// <remarks>egglog's function value is a container (src/sort/fn.rs:21, 56, 160) whose value is an id from the
+        /// e-graph's id counter (egglog-bridge/src/lib.rs:242-246, core-relations/src/containers/mod.rs:375), and
+        /// whatever orders values orders it by that id: a set's elements, which <c>set-get</c> reads
+        /// (src/sort/set.rs:7, 122), a multiset's (src/sort/multiset.rs:9, 841-846), a map's keys (src/sort/map.rs:8),
+        /// and <c>ordering-min</c> and <c>ordering-max</c> (src/lib.rs:456-461).</remarks>
         /// <param name="x">One value.</param>
         /// <param name="y">The other value.</param>
         /// <returns>The order.</returns>
         internal override int CompareValues(TFn x, TFn y)
         {
-            var (left, leftTarget) = Content(x);
-            var (right, rightTarget) = Content(y);
-            var order = CompareTargets(leftTarget, rightTarget);
-            var a = left.ArgumentArray;
-            var b = right.ArgumentArray;
-            for (var i = 0; order == 0 && i < a.Length; i++)
-                order = leftTarget.Partial[i].CompareObjects(a[i], b[i]);
+            bool hasX, hasY;
+            uint cellX, cellY;
+            Relations.ContainerView.EnterRootRead();
+            try
+            {
+                hasX = TryEncodeExisting(x, default, out cellX);
+                hasY = TryEncodeExisting(y, default, out cellY);
+            }
+            finally
+            {
+                Relations.ContainerView.ExitRootRead();
+            }
 
-            return order;
+            if (hasX && hasY)
+                return cellX.CompareTo(cellY);
+
+            if (hasX)
+                return -1;
+
+            if (hasY)
+                return 1;
+
+            if (EqualityComparer<TFn>.Default.Equals(x, y))
+                return 0;
+
+            return EqualityComparer<TFn>.Default.GetHashCode(x).CompareTo(EqualityComparer<TFn>.Default.GetHashCode(y));
         }
 
         /// <summary>
-        /// Compares two function values' cells as <see cref="CompareValues"/> compares the values, through their arguments'
-        /// cells.
+        /// Compares two function values' cells as <see cref="CompareValues"/> compares the values: by the cells
+        /// themselves, which reads no container.
         /// </summary>
         /// <param name="x">One cell.</param>
         /// <param name="y">The other cell.</param>
         /// <param name="view">The containers of the scope the cells belong to.</param>
         /// <returns>The order.</returns>
-        internal override int CompareCells(uint x, uint y, Relations.ContainerView view)
-        {
-            if (x == y)
-                return 0;
-
-            var (left, leftTarget) = Read(x, view);
-            var (right, rightTarget) = Read(y, view);
-            var order = CompareTargets(leftTarget, rightTarget);
-            var a = left.Arguments;
-            var b = right.Arguments;
-            for (var i = 0; order == 0 && i < a.Length; i++)
-                order = leftTarget.Partial[i].CompareCells(a[i], b[i], view);
-
-            return order;
-        }
+        internal override int CompareCells(uint x, uint y, Relations.ContainerView view) => x.CompareTo(y);
 
         /// <inheritdoc />
         internal override bool ValuesEqual(TFn x, TFn y)
@@ -449,24 +488,28 @@ namespace Eggnog
         }
 
         /// <inheritdoc />
-        /// <remarks>The function's name, as egglog's <c>serialized_name</c> (fn.rs:178-183).</remarks>
+        /// <remarks>The function's name, as egglog's <c>serialized_name</c> (fn.rs:180-185).</remarks>
         public string SerializedName(uint cell, Relations.ContainerView view) => Read(cell, view).Target.Name;
 
         /// <summary>
-        /// Gets a value's content and its target resolved for this type.
+        /// Gets a value's content and its target, resolved for this type at each call (<see cref="Resolve"/>), as the
+        /// graph's targets resolve it (<see cref="FnTargets.Resolve"/>): a table defined inside a push level that has
+        /// been popped is refused, and a target over a column type a pop has dropped is resolved again.
         /// </summary>
-        /// <exception cref="ArgumentException">The value is a default one, or its target's signature is not this type's.</exception>
+        /// <exception cref="ArgumentException">The value is a default one; its target's signature is not this type's or
+        /// names a type that is not registered; or its target is a table defined inside a push level that has been
+        /// popped.</exception>
         (FnValue Content, FnTarget Target) Content(TFn value)
         {
             var content = value.Content ?? throw new ArgumentException($"A default {Name} applies nothing; make one with UnstableFn.Of or unstable-fn.", nameof(value));
-            return (content, resolved.TryGetValue(content.Target, out var target) ? target : resolved.GetOrAdd(content.Target, Resolve(content.Target)));
+            return (content, Resolve(content.Target));
         }
 
         /// <summary>
         /// Gets which of a value's partially applied arguments hold classes, which its container rebuilds: those of its
         /// target's that do (<see cref="FnTarget.Rebuild"/>), but a nested function value that holds none. egglog's
-        /// <c>rebuild_contents</c> (src/sort/fn.rs:57-66) decides a nested one by its sort's inputs; a value's own arguments
-        /// decide it here, so a function value of values is one in any scope, and one of classes is rebuilt.
+        /// <c>rebuild_contents</c> (src/sort/fn.rs:57-67) decides a nested one by its sort's inputs; a value's own
+        /// arguments decide it here, so a function value of values is one in any scope, and one of classes is rebuilt.
         /// </summary>
         static Relations.ArgumentFlags MaskOf(FnValue content, FnTarget target)
         {
@@ -499,15 +542,6 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Compares two targets: by name, by code point, then by id.
-        /// </summary>
-        static int CompareTargets(FnTarget x, FnTarget y)
-        {
-            var order = Relations.CodePointComparer.Instance.Compare(x.Name, y.Name);
-            return order != 0 ? order : x.Id.CompareTo(y.Id);
-        }
-
-        /// <summary>
         /// Gets a target's name and its arguments' extraction sorts.
         /// </summary>
         (string Name, Relations.Sort[] Partial) SortsOf(int id)
@@ -517,7 +551,13 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Notes the types of a target's arguments as the type's element types and the sort's inner sorts.
+        /// Notes the types of a target's arguments as the type's element types and the sort's inner sorts, those the
+        /// store holds: a target resolved over a type before a pop that drops it notes nothing of that type. Both are
+        /// written under the lock, which a push takes to capture the two (<see cref="CaptureNotedTypes"/>) and a pop to
+        /// put them back (<see cref="RestoreNotedTypes"/>), so a note made while a push copies the graph comes wholly
+        /// before the capture, and stays after the level's pop, or wholly after it, and goes at that pop; and one made
+        /// while a pop restores the graph comes wholly before the restore, and goes, or wholly after it, over the types
+        /// the pop leaves, and stays.
         /// </summary>
         void NoteTypes(FnTarget target)
         {
@@ -535,14 +575,38 @@ namespace Eggnog
             lock (sync)
             {
                 var grown = new List<ColumnType>(partialTypes);
+                var sorts = new List<Relations.Sort>(target.Partial.Length);
                 foreach (var type in target.Partial)
+                {
+                    if (Store!.Holds(type) == false)
+                        continue;
+
                     if (grown.Contains(type) == false)
                         grown.Add(type);
 
-                Volatile.Write(ref partialTypes, grown.ToArray());
-            }
+                    sorts.Add(type.ExtractionSort);
+                }
 
-            sort.AddInnerSorts(Array.ConvertAll(target.Partial, type => type.ExtractionSort));
+                Volatile.Write(ref partialTypes, grown.ToArray());
+                sort.AddInnerSorts(sorts.ToArray());
+            }
+        }
+
+        /// <inheritdoc />
+        public void CaptureNotedTypes(RootFrame frame)
+        {
+            lock (sync)
+                frame.NotedTypes.Add((this, partialTypes, sort.CaptureInnerSorts()));
+        }
+
+        /// <inheritdoc />
+        public void RestoreNotedTypes(ColumnType[] partialTypes, Relations.Sort[] innerSorts)
+        {
+            lock (sync)
+            {
+                Volatile.Write(ref this.partialTypes, partialTypes);
+                sort.RestoreInnerSorts(innerSorts);
+            }
         }
 
     }

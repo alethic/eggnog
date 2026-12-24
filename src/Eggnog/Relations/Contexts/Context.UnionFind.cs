@@ -23,7 +23,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets the number of ids displaced in the context's union-find table: the root's union rows, or the rows of a
-        /// child's journal. Only grows.
+        /// child's journal. Only grows, except at the root across <see cref="Store.RestoreRoot"/>, which puts back the
+        /// save's union-find.
         /// </summary>
         public int DisplacedCount => journal is { } j ? j.Count : store.RootUnionFind.UnionFind.Count;
 
@@ -36,7 +37,8 @@ namespace Eggnog.Relations
 
         /// <summary>
         /// Gets the ids displaced in the context's union-find table, in row order: the root's union children, or a
-        /// child's journal. Valid until the next union.
+        /// child's journal. Valid until the next union, or at the root until the next restore
+        /// (<see cref="Store.RestoreRoot"/>), which replaces the union-find the span reads.
         /// </summary>
         public ReadOnlySpan<uint> DisplacedIds => journal is { } j ? j.Ids : store.RootUnionFind.UnionFind.Children;
 
