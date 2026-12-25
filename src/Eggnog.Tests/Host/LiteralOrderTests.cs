@@ -164,6 +164,25 @@ namespace Eggnog.Tests.Host
         }
 
         [Fact]
+        public void ARuleInternsItsLiteralsOnceItsRepeatedCallsAreOne()
+        {
+            // egglog's remove_dup_vars (src/core.rs:1042-1081) equates the results of the two calls of f, y and "a", so
+            // that "a" takes the place of y in the first atom: (rule ((R y "b") (= (f x) y) (= (f x) "a") (T x))
+            // ((Q y "c"))) interns a0 b1 c2, where canonicalize alone leaves y there, b0 a1 c2.
+            AssertInterns(new[] { "a", "b", "c" }, (graph, r, q) =>
+            {
+                var f = graph.DefineFunction<long, string>("f");
+                var t = graph.DefineRelation<long>("T");
+                graph.DefineRuleset("rules").DefineRule("r", b =>
+                {
+                    var (x, y) = b.Vars<long, string>("x", "y");
+                    b.When(r.Of(y, "b"), f.Of(x).Is(y), f.Of(x).Is("a"), t.Of(x));
+                    b.Then(q.Of(y, "c"));
+                });
+            });
+        }
+
+        [Fact]
         public void ACallABodyTestsForARowInternsItsLiteralsInItsPlace()
         {
             // (rule ((F "a") (q "b")) ((q "c"))): a0 b1 c2, the call a body fact tests for a row in its place.
@@ -257,6 +276,46 @@ namespace Eggnog.Tests.Host
             var r = rationals.DefineConstructor<BigRational, string, Node>("R");
             rationals.Root.Make(r.Of(new BigRational(3, 4), "x"));
             AssertCells(rationals, "3", "4", "x");
+        }
+
+        [Fact]
+        public void ABigRatInABodyInternsItsStringsAndNotItsParts()
+        {
+            // (rule ((Q "a") (Has (bigrat (from-string "3") (from-string "4"))) (Q "b")) ((Q "c"))): a0 "3"1 "4"2 b3
+            // c4. egglog makes the two BigInts when the rule's calls run, so a rule that is only defined interns
+            // neither.
+            var graph = new EGraph();
+            var q = graph.DefineRelation<string>("Q");
+            var has = graph.DefineRelation<BigRational>("Has");
+            graph.DefineRuleset("rules").DefineRule("r", r =>
+            {
+                r.When(q.Of("a"), has.Of(new BigRational(3, 4)), q.Of("b"));
+                r.Then(q.Of("c"));
+            });
+
+            AssertCells(graph, "a", "3", "4", "b", "c");
+            var integers = graph.Values.TypeOf<System.Numerics.BigInteger>();
+            Assert.False(integers.TryEncodeExisting(3, default, out _));
+            Assert.False(integers.TryEncodeExisting(4, default, out _));
+        }
+
+        [Fact]
+        public void AMapInABodyInternsItsStringsAsAChainOfInserts()
+        {
+            // (rule ((Has (map-insert (map-insert (map-empty) "a" (set-of "b")) "c" (set-of "d")))) ((Q "e"))): b0 a1
+            // d2 c3 e4, each entry's calls before its own literals, and the entries in order
+            // (src/sort/map.rs:157-171).
+            var graph = new EGraph();
+            graph.Values.RegisterMap<string, Set<string>>();
+            var q = graph.DefineRelation<string>("Q");
+            var has = graph.DefineRelation<Map<string, Set<string>>>("Has");
+            graph.DefineRuleset("rules").DefineRule("r", r =>
+            {
+                r.When(has.Of(Map.Of(("a", Set.Of(["b"])), ("c", Set.Of(["d"])))));
+                r.Then(q.Of("e"));
+            });
+
+            AssertCells(graph, "b", "a", "d", "c", "e");
         }
 
         /// <summary>

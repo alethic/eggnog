@@ -5,8 +5,8 @@ namespace Eggnog
 
     /// <summary>
     /// The matches a scheduler's query collects for one rule in one engine call: egglog's <c>CollectMatches</c>, which
-    /// appends every match, equal ones included, since a match holds only the values the head uses and two body matches
-    /// may agree on those. Thread-safe to fill; read once the call has returned.
+    /// appends every match, equal ones included, since a match holds only some of the values that the body binds and
+    /// two matches of the body may agree on those. Thread-safe to fill; read once the call has returned.
     /// </summary>
     internal sealed class SchedulerMatchBuffer
     {

@@ -132,7 +132,7 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Leaves out the rules that cannot be scheduled: those whose head uses no variable of their body. Returns
+        /// Leaves out the rules that cannot be scheduled: those whose match has no column. Returns
         /// <paramref name="rules"/> itself, allocation-free, when every rule can be.
         /// </summary>
         static IReadOnlyList<CompiledRule> Schedulable(IReadOnlyList<CompiledRule> rules)
@@ -140,7 +140,7 @@ namespace Eggnog
             List<CompiledRule>? kept = null;
             for (var i = 0; i < rules.Count; i++)
             {
-                if (ScheduledRule.HasFreeVariables(rules[i].Program))
+                if (ScheduledRule.HasColumns(rules[i].Program))
                 {
                     kept?.Add(rules[i]);
                 }
@@ -341,7 +341,7 @@ namespace Eggnog
                 if (count > 0 && rule.ClassColumns.Length > 0)
                     engine.CanonicalizeColumns(cells, width, rule.ClassColumns);
 
-                var matches = new RuleMatches(cells, count, rule.Variables, rule.Types, scope);
+                var matches = new RuleMatches(cells, count, rule.Columns, scope);
                 var name = names[i];
                 var seek = Call(scope, scheduler, name, () => state.Instance.FilterMatches(name, ruleset.Name, matches));
                 var progress = held.Progress;

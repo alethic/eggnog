@@ -44,6 +44,9 @@
     <ItemGroup>
         <!-- The library's public surface, which Surface/PublicSurfaceTests compares with the built assembly. -->
         <EmbeddedResource Include="Surface\PublicSurface.txt" LogicalName="Eggnog.Tests.Surface.PublicSurface.txt" />
+
+        <!-- How often a rule fires in egglog, for many bodies, which Scheduling/MatchCountTests compares Eggnog with. -->
+        <EmbeddedResource Include="Scheduling\MatchCounts.txt" LogicalName="Eggnog.Tests.Scheduling.MatchCounts.txt" />
     </ItemGroup>
 
 </Project>

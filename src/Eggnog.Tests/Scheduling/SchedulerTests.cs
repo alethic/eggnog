@@ -230,11 +230,11 @@ namespace Eggnog.Tests.Scheduling
         }
 
         /// <summary>
-        /// A rule whose head uses no variable of its body cannot be scheduled, where egglog at 5e655cae panics: refused
-        /// before any work.
+        /// A rule whose match has no column, since its head reads no variable and its body states no equality and no
+        /// call twice, cannot be scheduled, where egglog at 5e655cae panics: refused before any work.
         /// </summary>
         [Fact]
-        public void ARuleWhoseHeadUsesNoVariableIsRefused()
+        public void ARuleWhoseMatchHasNoColumnIsRefused()
         {
             var (graph, test, _, _) = Hundred();
             var flag = graph.DefineRelation("flag");
@@ -288,7 +288,7 @@ namespace Eggnog.Tests.Scheduling
         }
 
         /// <summary>
-        /// A match holds the values of the variables the head uses, by name; another name is refused.
+        /// A match holds the value of the variable the head reads, by name; another name is refused.
         /// </summary>
         [Fact]
         public void AMatchHoldsTheHeadsVariables()

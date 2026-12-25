@@ -8,17 +8,17 @@ namespace Eggnog
 {
 
     /// <summary>
-    /// The mutable state of one compilation: the registers and their union-find, the body's atoms and steps, the class
-    /// constants, and the head. <see cref="RuleCompiler"/> drives it; every error is a
-    /// <see cref="RuleDefinitionException"/> naming the rule, with a fixed message saying what is wrong.
+    /// The mutable state of one compilation: the registers and what replaced them, the body's atoms and steps, the
+    /// class constants, and the head. <see cref="RuleCompiler"/> drives it; every error is a <see
+    /// cref="RuleDefinitionException"/> naming the rule, with a fixed message saying what is wrong.
     /// </summary>
     /// <remarks>
-    /// Before the body is resolved, operands name raw registers, which unification merges into classes; a class may be
-    /// bound to a constant. Resolution renumbers the classes that stay registers (body registers first, then head
-    /// registers), substitutes constants, places the steps, and checks range restriction. One instance per compilation;
-    /// not thread-safe.
+    /// Before the body is resolved, operands name raw registers, one per variable and per call; an equality replaces a
+    /// register by another or by a literal, and the registers that one stands for are a class. Resolution numbers the
+    /// classes that stay registers (body registers first, then head registers), substitutes constants, places the
+    /// steps, and checks range restriction. One instance per compilation; not thread-safe.
     /// </remarks>
-    internal sealed class ProgramBuilder
+    internal sealed partial class ProgramBuilder
     {
 
         readonly EGraph graph;
@@ -48,19 +48,39 @@ namespace Eggnog
         /// <summary>
         /// The placeholder cells of the new constants of a builder that interns nothing.
         /// </summary>
-        Dictionary<(ColumnType, object), uint>? placeholders;
+        readonly Dictionary<(ColumnType, object), uint> placeholders = new();
+
+        /// <summary>
+        /// The constants that have a placeholder cell, in the order they were met: the n-th has the cell
+        /// <c>uint.MaxValue - n</c>.
+        /// </summary>
+        readonly List<(ColumnType Type, object Value)> newConstants = new();
 
         readonly List<ColumnType> rawTypes = new();
         readonly List<string> rawNames = new();
         readonly List<RegisterKind> rawKinds = new();
-        readonly List<int> parent = new();
-        readonly List<Operand?> constants = new();
+
+        /// <summary>
+        /// The value the definition knows each raw register to have: a constant's, or the unit value of an atom that
+        /// only holds; <c>null</c> for any other.
+        /// </summary>
+        readonly List<Operand?> known = new();
+
+        /// <summary>
+        /// The operand that replaced each raw register (<see cref="Canonicalize"/>); <c>null</c> for one that stands.
+        /// </summary>
+        readonly List<Operand?> replacedBy = new();
+
+        readonly HashSet<string> variableNames = new(StringComparer.Ordinal);
         readonly Dictionary<Term, int> declared = new(ReferenceEqualityComparer.Instance);
         readonly Dictionary<Term, string> makeVariables = new(ReferenceEqualityComparer.Instance);
         readonly Dictionary<Term, int> made = new(ReferenceEqualityComparer.Instance);
-        readonly List<(TableHandle Table, Operand[] Columns)> rawAtoms = new();
-        readonly List<(ProgramStepKind Kind, Primitive? Primitive, Operand[] Arguments, Operand Target)> rawSteps = new();
-        readonly Dictionary<string, int> bodyMemo = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The output of each call in the body, by the term that states it, for a rewrite's left side.
+        /// </summary>
+        readonly Dictionary<Term, Operand> outputs = new(ReferenceEqualityComparer.Instance);
+
         readonly Dictionary<string, int> headMemo = new(StringComparer.Ordinal);
         readonly Dictionary<Primitive, int> primitiveIds = new(ReferenceEqualityComparer.Instance);
         readonly List<uint> idCells = new();
@@ -109,23 +129,7 @@ namespace Eggnog
         {
             InternLiterals(static builder => builder.CheckRule());
             CheckRule();
-            var named = new List<int>();
-            foreach (var (_, _, variable) in draft.Variables)
-            {
-                var operand = Resolve(Operand.Register(declared[variable], rawTypes[declared[variable]]));
-                named.Add(operand.IsRegister ? operand.Index : -1);
-            }
-
-            foreach (var item in draft.Head)
-                if (item.Kind == HeadItemKind.Make)
-                    named.Add(made.TryGetValue(item.Variable!, out var register) ? register : -1);
-
-            return new RuleProgram(ruleName, registers.ToArray(), atoms, steps, head.ToArray(), idCells.ToArray(), idOrigins.ToArray(),
-                named.ToArray())
-            {
-                BodyContext = bodyContext,
-                HeadContext = headContext,
-            };
+            return Program(Columns());
         }
 
         /// <summary>
@@ -165,38 +169,38 @@ namespace Eggnog
         public RuleProgram BuildQuery()
         {
             InternLiterals(static builder => builder.LowerQuery());
-            var columns = LowerQuery();
-            var named = new int[columns.Length];
-            for (var i = 0; i < named.Length; i++)
-                named[i] = columns[i].IsRegister ? columns[i].Index : -1;
+            LowerQuery();
+            return Program(MatchColumns.None);
+        }
 
-            return new RuleProgram(ruleName, registers.ToArray(), atoms, steps, head.ToArray(), idCells.ToArray(), idOrigins.ToArray(),
-                named)
+        /// <summary>
+        /// Makes the program of what the builder lowered.
+        /// </summary>
+        RuleProgram Program(MatchColumns columns) =>
+            new(ruleName, registers.ToArray(), atoms, steps, head.ToArray(), idCells.ToArray(), idOrigins.ToArray())
             {
+                MatchColumns = columns,
                 BodyContext = bodyContext,
                 HeadContext = headContext,
             };
-        }
 
         /// <summary>
         /// Lowers a query's draft: the body checked and normalized as a rule's, and the head's collector of the declared
         /// variables.
         /// </summary>
-        /// <returns>The collected operands.</returns>
-        Operand[] LowerQuery()
+        void LowerQuery()
         {
             var columns = new Term[draft.Variables.Count];
             for (var i = 0; i < columns.Length; i++)
                 columns[i] = draft.Variables[i].Variable;
 
-            return LowerCollect(columns);
+            LowerCollect(columns);
         }
 
         /// <summary>
         /// Lowers a draft whose head collects <paramref name="columns"/>: a query's.
         /// </summary>
-        /// <returns>The collected operands.</returns>
-        Operand[] LowerCollect(IReadOnlyList<Term> columns)
+        void LowerCollect(IReadOnlyList<Term> columns)
         {
             DeclareVariables();
             foreach (var fact in draft.Body)
@@ -208,25 +212,24 @@ namespace Eggnog
                 operands[i] = EvalHead(columns[i]);
 
             head.Add(new HeadOp(HeadOpKind.Collect, null, operands, -1, null));
-            return operands;
         }
 
         /// <summary>
-        /// Interns the draft's value constants before it is lowered, in the order egglog interns a rule's
-        /// (<see cref="LiteralOrder"/>): the body's atoms as egglog canonicalizes them, the literals its equalities bind
-        /// at the start of the head, then the head's items; the lowering then finds them interned, where it would intern
-        /// them in the order it meets them. First <paramref name="lower"/> checks the draft in a twin builder that interns
-        /// nothing, as egglog typechecks a rule before it lowers it: a refused draft interns no constant.
+        /// Interns the draft's value constants before it is lowered, in the order egglog interns a rule's: the body's,
+        /// as its atoms are left (<see cref="InternBodyLiterals"/>), then those of the head's items (<see
+        /// cref="LiteralOrder"/>); the lowering then finds them interned, where it would intern them in the order it
+        /// meets them. First <paramref name="lower"/> checks the draft in a twin builder that interns nothing, as
+        /// egglog typechecks a rule before it lowers it: a refused draft interns no constant, and the twin's atoms are
+        /// the body's.
         /// </summary>
         /// <param name="lower">The lowering this builder is about to run.</param>
         /// <exception cref="RuleDefinitionException">The draft is not valid.</exception>
         void InternLiterals(Action<ProgramBuilder> lower)
         {
-            lower(new ProgramBuilder(graph, draft, owner, query) { interns = false });
+            var twin = new ProgramBuilder(graph, draft, owner, query) { interns = false };
+            lower(twin);
+            twin.InternBodyLiterals();
             var order = new LiteralOrder(InternConstant, Parts);
-            foreach (var bound in order.Query(draft.Body))
-                InternConstant(bound);
-
             foreach (var item in draft.Head)
             {
                 switch (item.Kind)
@@ -273,12 +276,29 @@ namespace Eggnog
         /// </summary>
         void InternConstant(TermShape shape)
         {
-            if (ConstantTypeOf(shape) is not { InvolvesClasses: false } type)
-                return;
+            if (ConstantTypeOf(shape) is { InvolvesClasses: false } type)
+                Intern(type, shape.Constant!);
+        }
 
+        /// <summary>
+        /// Interns the constant that an operand of this builder, which interns nothing, is a placeholder for
+        /// (<see cref="Placeholder"/>); nothing for any other operand.
+        /// </summary>
+        void InternPlaceholder(Operand operand)
+        {
+            var index = uint.MaxValue - operand.Bits;
+            if (operand.Kind == OperandKind.Constant && index < newConstants.Count && ReferenceEquals(newConstants[(int)index].Type, operand.Type))
+                Intern(operand.Type, newConstants[(int)index].Value);
+        }
+
+        /// <summary>
+        /// Interns a value ahead of the lowering, unless its type refuses it.
+        /// </summary>
+        static void Intern(ColumnType type, object value)
+        {
             try
             {
-                type.EncodeObject(shape.Constant!);
+                type.EncodeObject(value);
             }
             catch (ArgumentException)
             {
@@ -287,15 +307,16 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Makes a register per declared variable, in declaration order, and records the <c>Make</c> variables; duplicate
-        /// names and unknown types are errors.
+        /// Makes a register per declared variable, in declaration order, and then per rewrite, for its class; and
+        /// records the <c>Make</c> variables. Duplicate names and unknown types are errors. A rewrite's class variable
+        /// has no name to be a duplicate of, only a label it renders as, as egglog's has a generated symbol
+        /// (src/ast/desugar.rs:306-316).
         /// </summary>
         void DeclareVariables()
         {
-            var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var (name, type, variable) in draft.Variables)
             {
-                if (names.Add(name) == false)
+                if (variableNames.Add(name) == false)
                     throw Error($"variable '{name}' is declared twice");
 
                 var resolved = type ?? ResolveType(variable.ClrType);
@@ -304,20 +325,24 @@ namespace Eggnog
 
             foreach (var item in draft.Head)
             {
-                if (item.Kind != HeadItemKind.Make)
+                if (item.Kind is not (HeadItemKind.Make or HeadItemKind.Rewrite))
                     continue;
 
                 var name = item.Variable!.Shape.Name!;
-                if (names.Add(name) == false)
+                var type = ResolveType(item.Variable.ClrType);
+                if (item.Kind == HeadItemKind.Rewrite)
+                    declared.Add(item.Variable, NewRegister(type, name, RegisterKind.Declared));
+                else if (variableNames.Add(name))
+                    makeVariables.Add(item.Variable, name);
+                else
                     throw Error($"variable '{name}' is declared twice");
-
-                ResolveType(item.Variable.ClrType);
-                makeVariables.Add(item.Variable, name);
             }
         }
 
         /// <summary>
-        /// Normalizes one body fact into atoms, unifications, constant bindings and steps.
+        /// Flattens one body fact into atoms, as egglog's <c>Facts::to_query</c> does (src/ast/mod.rs:1397-1432): the
+        /// calls of its terms, then the fact, a call itself whose output is a row or the unit value, or an equality of
+        /// its two sides.
         /// </summary>
         void AddBodyFact(Fact fact)
         {
@@ -326,21 +351,21 @@ namespace Eggnog
                 case RelationFact relation:
                 {
                     CheckTable(relation.Table);
-                    var columns = new Operand[relation.Arguments.Length];
-                    for (var i = 0; i < columns.Length; i++)
-                        columns[i] = FlattenBody(relation.Arguments[i]);
+                    var key = new Operand[relation.Arguments.Length];
+                    for (var i = 0; i < key.Length; i++)
+                        key[i] = FlattenBody(relation.Arguments[i]);
 
-                    rawAtoms.Add((relation.Table, columns));
+                    AddCall(BodyAtomKind.Row, relation.Table, key, graph.Unit, relation.Table.Name, UnitValue);
                     break;
                 }
-                case EqualityFact equality when IsSameValueConstant(equality.Left.Shape, equality.Right.Shape):
+                case EqualityFact equality when IsSameLiteral(equality.Left.Shape, equality.Right.Shape):
                     // egglog's canonicalize drops an equality of two equal literals before it interns either.
                     break;
                 case EqualityFact equality:
                     Equate(FlattenBody(equality.Left), FlattenBody(equality.Right));
                     break;
                 case NotEqualFact notEqual:
-                    rawSteps.Add((ProgramStepKind.NotEqual, null, new[] { FlattenBody(notEqual.Left), FlattenBody(notEqual.Right) }, default));
+                    AddCall(BodyAtomKind.NotEqual, null, [FlattenBody(notEqual.Left), FlattenBody(notEqual.Right)], graph.Unit, "!=", UnitValue);
                     break;
                 case ExistsFact exists:
                     FlattenBody(exists.Application);
@@ -355,14 +380,23 @@ namespace Eggnog
                         if (result.ClrType != typeof(bool))
                             throw Error($"primitive '{primitive.Name}' returns {result.Name}, not bool, so it cannot filter");
 
-                        var arguments = FlattenArguments(shape.Arguments, parameters, primitive, body: true);
-                        rawSteps.Add((ProgramStepKind.Filter, primitive, arguments, default));
-                    }
-                    else
-                    {
-                        rawSteps.Add((ProgramStepKind.Filter, Primitives.IsTrue, new[] { FlattenBody(filter.Condition) }, default));
+                        if (primitive.FilterName is { } name)
+                        {
+                            var arguments = FlattenArguments(shape.Arguments, parameters, primitive, body: true);
+
+                            // Only the library gives a primitive a filter form, so this != is egglog's, the call
+                            // that IsNot states too.
+                            if (name == "!=")
+                                AddCall(BodyAtomKind.NotEqual, null, arguments, graph.Unit, name, UnitValue);
+                            else
+                                AddCall(BodyAtomKind.Filter, primitive, arguments, graph.Unit, name, UnitValue);
+
+                            break;
+                        }
                     }
 
+                    // Any other condition is a term that egglog's guard takes: (guard (p a)).
+                    AddGuard(FlattenBody(filter.Condition));
                     break;
                 }
                 default:
@@ -371,7 +405,7 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Turns a body term into an operand, creating atoms for applications and lets for computations.
+        /// Turns a body term into an operand, adding an atom for each call in it, after those of its arguments.
         /// </summary>
         Operand FlattenBody(Term term)
         {
@@ -390,42 +424,73 @@ namespace Eggnog
                     throw Error($"variable '{shape.Name}' belongs to another rule");
                 }
                 case TermShapeKind.Constant:
-                    return ConstantOperand(shape);
+                    return FlattenConstant(shape);
                 case TermShapeKind.Application:
                 {
                     var table = shape.Table!;
                     CheckTable(table);
-                    var columns = new Operand[shape.Arguments.Length + 1];
-                    for (var i = 0; i < shape.Arguments.Length; i++)
-                        columns[i] = FlattenBody(shape.Arguments[i]);
+                    var key = new Operand[shape.Arguments.Length];
+                    for (var i = 0; i < key.Length; i++)
+                        key[i] = FlattenBody(shape.Arguments[i]);
 
-                    var key = "a" + table.Index.ToString(CultureInfo.InvariantCulture) + Key(columns.AsSpan(0, shape.Arguments.Length));
-                    if (bodyMemo.TryGetValue(key, out var shared))
-                        return Operand.Register(shared, rawTypes[shared]);
-
-                    var output = NewRegister(table.Output!, "$" + table.Name + (fresh++).ToString(CultureInfo.InvariantCulture), RegisterKind.Fresh);
-                    columns[^1] = Operand.Register(output, table.Output!);
-                    rawAtoms.Add((table, columns));
-                    bodyMemo.Add(key, output);
-                    return columns[^1];
+                    return outputs[term] = AddCall(BodyAtomKind.Row, table, key, table.Output!, table.Name);
                 }
                 default:
                 {
                     var primitive = shape.Primitive!;
                     var (parameters, result) = CheckPrimitive(primitive, body: true);
                     var arguments = FlattenArguments(shape.Arguments, parameters, primitive, body: true);
-                    var key = "c" + PrimitiveId(primitive).ToString(CultureInfo.InvariantCulture) + Key(arguments);
-                    if (bodyMemo.TryGetValue(key, out var shared))
-                        return Operand.Register(shared, rawTypes[shared]);
-
-                    var target = NewRegister(result, "$" + primitive.Name + (fresh++).ToString(CultureInfo.InvariantCulture), RegisterKind.Fresh);
-                    var operand = Operand.Register(target, result);
-                    rawSteps.Add((ProgramStepKind.Let, primitive, arguments, operand));
-                    bodyMemo.Add(key, target);
-                    return operand;
+                    return outputs[term] = ReferenceEquals(primitive, BooleanPrimitives.Guard)
+                        ? AddGuard(arguments[0])
+                        : AddCall(BodyAtomKind.Compute, primitive, arguments, result, primitive.Name);
                 }
             }
         }
+
+        /// <summary>
+        /// Turns a body constant into an operand: a literal, or the output of the call that egglog writes it as, whose
+        /// value is the constant. A class the caller holds is a global there, a call of no argument
+        /// (src/ast/remove_globals.rs), and a container, a <c>BigInt</c> or a <c>BigRat</c> a call of its parts.
+        /// </summary>
+        Operand FlattenConstant(TermShape shape)
+        {
+            var constant = ConstantOperand(shape);
+            if (constant.Kind == OperandKind.IdConstant)
+                return AddCall(BodyAtomKind.Constant, constant.Type, [constant], constant.Type, constant.Type.Name, constant);
+
+            if (Parts(shape) is not { } parts)
+                return constant;
+
+            var output = FlattenCall(constant.Type, parts);
+            known[output.Index] = constant;
+            return output;
+        }
+
+        /// <summary>
+        /// Adds the call that egglog writes a constant as, after the calls among its parts. A map's is a chain of
+        /// calls, each of which inserts an entry into the map of the entries before it (src/sort/map.rs:157-171).
+        /// egglog runs each of these calls. The library makes the whole constant only, so one inside it has no value.
+        /// </summary>
+        /// <param name="type">The constant's type.</param>
+        /// <param name="parts">The constant's parts (<see cref="LiteralOrder.Parts"/>).</param>
+        /// <returns>The output of the call.</returns>
+        Operand FlattenCall(ColumnType type, TermShape[] parts)
+        {
+            if (type.ExtractionSort is not Relations.MapSort)
+                return AddCall(BodyAtomKind.Constant, type, Array.ConvertAll(parts, FlattenPart), type, type.Name);
+
+            var map = AddCall(BodyAtomKind.Constant, type, [], type, type.Name);
+            for (var i = 0; i < parts.Length; i += 2)
+                map = AddCall(BodyAtomKind.Constant, type, [map, FlattenPart(parts[i]), FlattenPart(parts[i + 1])], type, type.Name);
+
+            return map;
+        }
+
+        /// <summary>
+        /// Turns a part of a body constant into an operand: a literal, or the output of the call that egglog writes the
+        /// part as.
+        /// </summary>
+        Operand FlattenPart(TermShape part) => Parts(part) is { } parts ? FlattenCall(part.ConstantType!, parts) : ConstantOperand(part);
 
         /// <summary>
         /// Flattens a computation's arguments, checking each against its parameter's type.
@@ -444,125 +509,108 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Equates two operands: unifies registers, binds a constant, or compares two constants
-        /// (<see cref="EquateConstants"/>).
+        /// Adds an equality of two operands to the body; their types must agree.
         /// </summary>
         void Equate(Operand left, Operand right)
         {
-            if (left.IsRegister && right.IsRegister)
-                Unify(left.Index, right.Index);
-            else if (left.IsRegister)
-                Bind(left.Index, right);
-            else if (right.IsRegister)
-                Bind(right.Index, left);
-            else if (ReferenceEquals(left.Type, right.Type) == false)
+            if (ReferenceEquals(left.Type, right.Type) == false)
                 throw Error($"variables '{Literal(left)}' ({left.Type.Name}) and '{Literal(right)}' ({right.Type.Name}) are equated");
-            else
-                EquateConstants(left, right);
+
+            body.Add(new BodyAtom(BodyAtomKind.Equality, null, [left, right], UnitValue));
         }
 
         /// <summary>
-        /// Merges the classes of two raw registers; their types must agree. When both have a constant, the class keeps the
-        /// first and the two are compared (<see cref="EquateConstants"/>).
-        /// </summary>
-        void Unify(int a, int b)
-        {
-            var ra = Find(a);
-            var rb = Find(b);
-            if (ra == rb)
-                return;
-
-            if (ReferenceEquals(rawTypes[ra], rawTypes[rb]) == false)
-                throw Error($"variables '{rawNames[a]}' ({rawTypes[a].Name}) and '{rawNames[b]}' ({rawTypes[b].Name}) are equated");
-
-            var ca = constants[ra];
-            var cb = constants[rb];
-            if (ca is { } x && cb is { } y)
-                EquateConstants(x, y);
-
-            var root = Math.Min(ra, rb);
-            var child = Math.Max(ra, rb);
-            parent[child] = root;
-            constants[root] = ca ?? cb;
-        }
-
-        /// <summary>
-        /// Binds a raw register's class to a constant; a class bound already keeps its constant, compared with the new one
-        /// (<see cref="EquateConstants"/>).
-        /// </summary>
-        void Bind(int register, Operand constant)
-        {
-            var root = Find(register);
-            if (ReferenceEquals(rawTypes[root], constant.Type) == false)
-                throw Error($"variables '{rawNames[register]}' ({rawTypes[register].Name}) and '{Literal(constant)}' ({constant.Type.Name}) are equated");
-
-            if (constants[root] is { } existing)
-                EquateConstants(existing, constant);
-            else
-                constants[root] = constant;
-        }
-
-        /// <summary>
-        /// Resolves the register classes, places the steps in rounds, and checks that every step's inputs are bound (range
-        /// restriction).
+        /// Leaves the body's atoms as egglog does (<see cref="NormalizeBody"/>), resolves the register classes, turns
+        /// the atoms into the program's atoms and steps, orders the steps, and checks that every step's inputs are
+        /// bound (range restriction).
         /// </summary>
         void ResolveBody()
         {
-            var count = rawTypes.Count;
-            finalOf = new int[count];
-            Array.Fill(finalOf, -1);
-            registers = new List<ProgramRegister>();
-            for (var i = 0; i < count; i++)
+            NormalizeBody();
+
+            // A class whose registers have a known value has it; of two, it keeps one, and the two are compared. Where
+            // a literal replaced them, as in (= (guard b) ()), both are the unit value: no other known value is a
+            // literal.
+            var pending = new List<ProgramStep>();
+            for (var i = 0; i < known.Count; i++)
             {
-                var root = Find(i);
-                if (constants[root] is not null)
+                var survivor = Survivor(Operand.Register(i, rawTypes[i]));
+                if (known[i] is not { } value || survivor.IsRegister == false || survivor.Index == i)
                     continue;
 
-                if (finalOf[root] < 0)
-                {
-                    finalOf[root] = registers.Count;
-                    registers.Add(new ProgramRegister(rawTypes[root], rawNames[root], rawKinds[root]));
-                }
-
-                finalOf[i] = finalOf[root];
+                if (known[survivor.Index] is { } other)
+                    EquateConstants(other, value, pending);
+                else
+                    known[survivor.Index] = value;
             }
 
-            atoms = new ProgramAtom[rawAtoms.Count];
-            for (var i = 0; i < atoms.Length; i++)
-                atoms[i] = new ProgramAtom(rawAtoms[i].Table, rawAtoms[i].Columns.Select(Resolve).ToArray());
+            // A call inside a constant has no value here, so its column, the same in every match, holds the unit value.
+            foreach (var atom in body)
+                if (atom.Kind == BodyAtomKind.Constant)
+                    known[atom.Output.Index] ??= UnitValue;
 
-            var pending = new List<ProgramStep>(rawSteps.Count);
-            foreach (var (kind, primitive, arguments, target) in rawSteps)
-                pending.Add(new ProgramStep(kind, primitive, arguments.Select(Resolve).ToArray(), kind == ProgramStepKind.Let ? Resolve(target) : default));
+            finalOf = new int[rawTypes.Count];
+            Array.Fill(finalOf, -1);
+            registers = new List<ProgramRegister>();
+            for (var i = 0; i < finalOf.Length; i++)
+            {
+                var survivor = Survivor(Operand.Register(i, rawTypes[i]));
+                if (survivor.IsRegister == false || known[survivor.Index] is not null || finalOf[survivor.Index] >= 0)
+                    continue;
 
+                finalOf[survivor.Index] = registers.Count;
+                registers.Add(new ProgramRegister(rawTypes[i], rawNames[i], rawKinds[i]));
+            }
+
+            var rows = new List<ProgramAtom>();
+            for (var i = 0; i < body.Count; i++)
+            {
+                var atom = body[i];
+                var inputs = Array.ConvertAll(atom.Inputs, Resolve);
+                switch (atom.Kind)
+                {
+                    case BodyAtomKind.Row:
+                        var table = (TableHandle)atom.Head!;
+                        rows.Add(new ProgramAtom(table, table.IsRelation ? inputs : [.. inputs, Resolve(atom.Output)]));
+                        break;
+                    case BodyAtomKind.Compute:
+                        pending.Add(new ProgramStep(ProgramStepKind.Let, (Primitive)atom.Head!, inputs, Resolve(atom.Output)));
+                        break;
+                    case BodyAtomKind.Filter when IsGuardOfItsOwnCall(i):
+                        // The call is the step before: the two are one, a filter by the call.
+                        pending[^1] = pending[^1] with { Kind = ProgramStepKind.Filter, Target = default };
+                        break;
+                    case BodyAtomKind.Filter:
+                        pending.Add(new ProgramStep(ProgramStepKind.Filter, (Primitive)atom.Head!, inputs, default));
+                        break;
+                    case BodyAtomKind.NotEqual:
+                        pending.Add(new ProgramStep(ProgramStepKind.NotEqual, null, inputs, default));
+                        break;
+                    case BodyAtomKind.Equal:
+                        pending.Add(new ProgramStep(ProgramStepKind.Equal, null, inputs, default));
+                        break;
+                }
+            }
+
+            atoms = rows.ToArray();
             bound = new bool[registers.Count];
             foreach (var atom in atoms)
                 foreach (var column in atom.Columns)
                     if (column.IsRegister)
                         bound[column.Index] = true;
 
-            // Rounds: each scans the pending steps in declaration order and places every step whose inputs were bound when
-            // the round began; the targets the round's lets bind count from the next round.
+            // The steps run in the order of their atoms, as egglog runs a query's primitives after its join
+            // (egglog-bridge/src/rule.rs:448-470, 742-754), so no call runs for a match that a filter stated before it
+            // drops. A step that takes what a later call gives waits for that call, where egglog panics.
             var placed = new List<ProgramStep>(pending.Count);
-            var round = new List<ProgramStep>();
-            while (pending.Count > 0)
+            while (pending.FindIndex(step => step.Arguments.All(IsBound)) is var next and >= 0)
             {
-                round.Clear();
-                foreach (var step in pending)
-                    if (step.Arguments.All(IsBound))
-                        round.Add(step);
+                var step = pending[next];
+                if (step.Kind == ProgramStepKind.Let && step.Target.IsRegister)
+                    bound[step.Target.Index] = true;
 
-                if (round.Count == 0)
-                    break;
-
-                foreach (var step in round)
-                {
-                    if (step.Kind == ProgramStepKind.Let && step.Target.IsRegister)
-                        bound[step.Target.Index] = true;
-
-                    placed.Add(step);
-                    pending.Remove(step);
-                }
+                placed.Add(step);
+                pending.RemoveAt(next);
             }
 
             if (pending.Count > 0)
@@ -570,6 +618,14 @@ namespace Eggnog
 
             steps = placed.ToArray();
         }
+
+        /// <summary>
+        /// Gets whether an atom of the body is a guard of the call before it, whose output nothing else reads.
+        /// </summary>
+        bool IsGuardOfItsOwnCall(int index) =>
+            index > 0 && ReferenceEquals(body[index].Head, Primitives.IsTrue)
+                && body[index - 1] is { Kind: BodyAtomKind.Compute } call && call.Output == body[index].Inputs[0]
+                && replacements.Exists(by => Survivor(by) == call.Output) == false;
 
         /// <summary>
         /// Names the first unbound input of an unplaced step, following generated registers to the step that would have
@@ -651,6 +707,7 @@ namespace Eggnog
 
                 variables.Add(variable);
                 inputs.Add(operand);
+                reads.Add(Operand.Register(raw, rawTypes[raw]));
             }
 
             foreach (var (variable, register) in made)
@@ -758,22 +815,42 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets the operands the body bound for terms it flattened, such as the arguments of a rewrite's left side.
-        /// Flattening them again finds each in the body's memo, so it creates no atom and no step.
+        /// Gets the operands the body bound for the arguments of a rewrite's left side: a call's is its output. The
+        /// head also reads the variables and the held classes inside a call, as egglog's does, which evaluates the
+        /// arguments again (src/ast/desugar.rs:320-334).
         /// </summary>
-        /// <exception cref="InvalidOperationException">A term was not flattened by the body.</exception>
         Operand[] BodyOperands(Term[] terms)
         {
-            var atomCount = rawAtoms.Count;
-            var stepCount = rawSteps.Count;
             var operands = new Operand[terms.Length];
             for (var i = 0; i < operands.Length; i++)
-                operands[i] = Resolve(FlattenBody(terms[i]));
+            {
+                if (outputs.TryGetValue(terms[i], out var output) == false)
+                {
+                    operands[i] = EvalHead(terms[i]);
+                    continue;
+                }
 
-            if (rawAtoms.Count != atomCount || rawSteps.Count != stepCount)
-                throw new InvalidOperationException($"Rule '{ruleName}': a term of the head was not flattened by the body.");
+                ReadArguments(terms[i]);
+                reads.Add(output);
+                operands[i] = Resolve(output);
+            }
 
             return operands;
+        }
+
+        /// <summary>
+        /// Reads the variables and the held classes among the arguments of a call that the body states, and of the
+        /// calls among them.
+        /// </summary>
+        void ReadArguments(Term call)
+        {
+            foreach (var argument in call.Shape.Arguments)
+            {
+                if (outputs.ContainsKey(argument))
+                    ReadArguments(argument);
+                else
+                    EvalHead(argument);
+            }
         }
 
         /// <summary>
@@ -856,10 +933,12 @@ namespace Eggnog
                     CheckOwner(shape);
                     if (declared.TryGetValue(term, out var raw))
                     {
-                        var operand = Resolve(Operand.Register(raw, rawTypes[raw]));
+                        var read = Operand.Register(raw, rawTypes[raw]);
+                        var operand = Resolve(read);
                         if (operand.IsRegister && bound[operand.Index] == false)
                             throw Error($"variable '{shape.Name}' is not bound by any When clause");
 
+                        reads.Add(read);
                         return operand;
                     }
 
@@ -874,7 +953,13 @@ namespace Eggnog
                     throw Error($"variable '{shape.Name}' belongs to another rule");
                 }
                 case TermShapeKind.Constant:
-                    return ConstantOperand(shape);
+                {
+                    var constant = ConstantOperand(shape);
+                    if (constant.Kind == OperandKind.IdConstant)
+                        reads.Add(HeldClass(constant));
+
+                    return constant;
+                }
                 case TermShapeKind.Application:
                 {
                     var table = shape.Table!;
@@ -973,12 +1058,12 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets whether two terms are one value constant, of a type this graph knows and that holds no classes: an
-        /// equality of them holds whatever the match, and egglog drops it.
+        /// Gets whether two terms are one literal, of a type this graph knows: an equality of them holds whatever the
+        /// match, and egglog drops it. A constant that egglog writes as a call is none.
         /// </summary>
-        bool IsSameValueConstant(TermShape left, TermShape right) =>
+        bool IsSameLiteral(TermShape left, TermShape right) =>
             left.Kind == TermShapeKind.Constant && right.Kind == TermShapeKind.Constant && left.ClrType == right.ClrType
-                && ConstantTypeOf(left) is { InvolvesClasses: false } && Equals(left.Constant, right.Constant);
+                && ConstantTypeOf(left) is { InvolvesClasses: false } && Equals(left.Constant, right.Constant) && Parts(left) is null;
 
         /// <summary>
         /// Gets the cell a value constant has in a builder that interns nothing: its cell when it is interned already,
@@ -991,9 +1076,11 @@ namespace Eggnog
             if (type.TryEncodeExistingObject(value, default, out var cell))
                 return cell;
 
-            placeholders ??= new Dictionary<(ColumnType, object), uint>();
             if (placeholders.TryGetValue((type, value), out cell) == false)
-                placeholders.Add((type, value), cell = uint.MaxValue - (uint)placeholders.Count);
+            {
+                placeholders.Add((type, value), cell = uint.MaxValue - (uint)newConstants.Count);
+                newConstants.Add((type, value));
+            }
 
             return cell;
         }
@@ -1088,37 +1175,15 @@ namespace Eggnog
         bool IsBound(Operand operand) => operand.IsRegister == false || bound[operand.Index];
 
         /// <summary>
-        /// Maps a raw operand to its final form: its class's constant, or the class's final register.
+        /// Maps a raw operand to its final form: its class's literal, known value or final register.
         /// </summary>
         Operand Resolve(Operand operand)
         {
-            if (operand.IsRegister == false)
-                return operand;
+            var survivor = Survivor(operand);
+            if (survivor.IsRegister == false)
+                return survivor;
 
-            var root = Find(operand.Index);
-            if (constants[root] is { } constant)
-                return constant;
-
-            return Operand.Register(finalOf[root], rawTypes[root]);
-        }
-
-        /// <summary>
-        /// Finds a raw register's class, compressing the path.
-        /// </summary>
-        int Find(int register)
-        {
-            var root = register;
-            while (parent[root] != root)
-                root = parent[root];
-
-            while (parent[register] != root)
-            {
-                var next = parent[register];
-                parent[register] = root;
-                register = next;
-            }
-
-            return root;
+            return known[survivor.Index] ?? Operand.Register(finalOf[survivor.Index], survivor.Type);
         }
 
         /// <summary>
@@ -1130,8 +1195,8 @@ namespace Eggnog
             rawTypes.Add(type);
             rawNames.Add(name);
             rawKinds.Add(kind);
-            parent.Add(index);
-            constants.Add(null);
+            known.Add(null);
+            replacedBy.Add(null);
             return index;
         }
 
@@ -1172,22 +1237,21 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Equates two constant operands of one type (<c>c1.Is(c2)</c>, directly or through unification); the caller keeps
-        /// the first. Equal constants need nothing. Different value constants are accepted, as egglog accepts
-        /// <c>(= 1 2)</c> in a rule, which then never fires, and in a check, which then fails: an
-        /// <see cref="ProgramStepKind.Equal"/> step of the two never holds, so the program has no match. Class constants
-        /// are compared where the rule runs: a global rule runs in every scope a run reaches and a local rule in its
-        /// owner's descendants, and a child, which starts as a copy of its parent, may union two classes that differ where
-        /// the rule's constants come from. When the two are already one class there (in the owner for a local rule; in the
-        /// root for a global rule) and that can be read now, the union holds in every scope the rule runs in and nothing
-        /// is added. Otherwise (different classes, a scope that cannot be read without racing another thread, or a query,
-        /// whose classes may come from any scope and are checked against the scope it runs in) an
-        /// <see cref="ProgramStepKind.Equal"/> step keeps only the matches where the two constants are one class in the
+        /// Compares two known values of one class of registers; the caller keeps the first. Equal ones need nothing. Of
+        /// two containers that differ, an <see cref="ProgramStepKind.Equal"/> step never holds, so the program has no
+        /// match, as egglog joins the two calls on one result. Class constants are compared where the rule runs: a
+        /// global rule runs in every scope a run reaches and a local rule in its owner's descendants, and a child,
+        /// which starts as a copy of its parent, may union two classes that differ where the rule's constants come
+        /// from. When the two are already one class there (in the owner for a local rule; in the root for a global
+        /// rule) and that can be read now, the union holds in every scope the rule runs in and nothing is added.
+        /// Otherwise (different classes, a scope that cannot be read without racing another thread, or a query, whose
+        /// classes may come from any scope and are checked against the scope it runs in) an <see
+        /// cref="ProgramStepKind.Equal"/> step keeps only the matches where the two constants are one class in the
         /// running context, whose canonical forms the engine substitutes. So a definition's outcome never depends on
         /// another thread. Cost: one <c>Find</c> per class at definition, and one comparison per match when the step is
         /// added.
         /// </summary>
-        void EquateConstants(Operand x, Operand y)
+        void EquateConstants(Operand x, Operand y, List<ProgramStep> pending)
         {
             if (x.Kind == OperandKind.Constant)
             {
@@ -1199,7 +1263,7 @@ namespace Eggnog
                 return;
             }
 
-            rawSteps.Add((ProgramStepKind.Equal, null, new[] { x, y }, default));
+            pending.Add(new ProgramStep(ProgramStepKind.Equal, null, [x, y], default));
         }
 
         /// <summary>
@@ -1252,13 +1316,13 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Renders a constant operand.
+        /// Renders a raw operand: a constant, or a register's name.
         /// </summary>
         string Literal(Operand operand) => operand.Kind switch
         {
             OperandKind.Constant => operand.Type.FormatCell(operand.Bits, default),
             OperandKind.IdConstant => "#" + idCells[operand.Index].ToString(CultureInfo.InvariantCulture),
-            _ => rawNames[operand.Index],
+            _ => known[operand.Index] is { } value ? Literal(value) : rawNames[operand.Index],
         };
 
         /// <summary>

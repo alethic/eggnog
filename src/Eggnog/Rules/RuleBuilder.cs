@@ -231,7 +231,9 @@ namespace Eggnog
             ThrowIfClosed();
             ArgumentNullException.ThrowIfNull(left);
             ArgumentNullException.ThrowIfNull(right);
-            var variable = Var<TSort>("$rw" + (rewrites++).ToString(CultureInfo.InvariantCulture));
+
+            // The class variable is none of the rule's declared variables: it has a label to render as, not a name.
+            var variable = new Var<TSort>(this, "$rw" + (rewrites++).ToString(CultureInfo.InvariantCulture));
             draft.Body.Insert(first ? 0 : draft.Body.Count, variable.Is(left));
             draft.Head.Add(new HeadItem(HeadItemKind.Rewrite, null, variable, left, right));
             if (subsume)
@@ -308,7 +310,8 @@ namespace Eggnog
         /// semi-naive; <see cref="ThenCallFull"/> reads. It runs in order with the other head items, sees the variables
         /// the body binds and those made before it, and runs on the engine's threads, so it must be thread-safe. A write
         /// is checked when the callback makes it (<see cref="RuleCallbackContext"/>); one refused, or an exception it
-        /// throws, fails the rule.
+        /// throws, fails the rule. Under a scheduler (<see cref="Schedule.RunWith"/>) a match holds every variable the
+        /// body binds, since the callback may read any, where <c>rust_rule</c> lists those that its callback gets.
         /// </summary>
         /// <param name="callback">The callback.</param>
         public void ThenCall(Action<RuleCallbackContext> callback)

@@ -2,8 +2,8 @@ namespace Eggnog
 {
 
     /// <summary>
-    /// The engine-independent normal form of a rule: its registers, atoms, body steps and head operations, and its class
-    /// constants. Immutable once built.
+    /// The engine-independent normal form of a rule: its registers, atoms, body steps and head operations, its class
+    /// constants, and the columns of its match. Immutable once built.
     /// </summary>
     internal sealed class RuleProgram
     {
@@ -20,10 +20,8 @@ namespace Eggnog
         /// index.</param>
         /// <param name="idConstantOrigins">The class constants' origins (the scopes that returned them), same
         /// indexing.</param>
-        /// <param name="namedRegisters">The registers of the declared body variables, then of the <c>Make</c> variables;
-        /// -1 for a variable bound to a constant or unused.</param>
         public RuleProgram(string name, ProgramRegister[] registers, ProgramAtom[] atoms, ProgramStep[] steps, HeadOp[] head,
-            uint[] writtenIdConstants, ScopeOrigin[] idConstantOrigins, int[] namedRegisters)
+            uint[] writtenIdConstants, ScopeOrigin[] idConstantOrigins)
         {
             Name = name;
             Registers = registers;
@@ -32,7 +30,6 @@ namespace Eggnog
             Head = head;
             WrittenIdConstants = writtenIdConstants;
             IdConstantOrigins = idConstantOrigins;
-            NamedRegisters = namedRegisters;
             foreach (var op in head)
             {
                 if (op.Kind is HeadOpKind.Write or HeadOpKind.Delete && op.Table is FunctionHandle { Merge: not null } function)
@@ -76,10 +73,10 @@ namespace Eggnog
         public ScopeOrigin[] IdConstantOrigins { get; }
 
         /// <summary>
-        /// Gets the registers of the declared body variables, then of the <c>Make</c> variables; -1 for a variable bound
-        /// to a constant or unused.
+        /// Gets the columns of the rule's match under a scheduler; none for a query, or for either half of a scheduled
+        /// rule.
         /// </summary>
-        public int[] NamedRegisters { get; }
+        public MatchColumns MatchColumns { get; init; } = MatchColumns.None;
 
         /// <summary>
         /// Gets the first function the head writes or deletes from whose merge is not a lattice
