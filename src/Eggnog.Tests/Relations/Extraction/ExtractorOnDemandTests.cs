@@ -190,21 +190,54 @@ namespace Eggnog.Relations.Tests
         }
 
         [Fact]
-        public void QueriesCheckSortNamesWithoutBreakingTheExtractor()
+        public void ASortOfAKnownNameMetLaterIsItsOwn()
         {
+            // An extractor registers a sort where it first meets it, by object. Another e-class sort named E, which no
+            // constructor produces, has no terms, a base sort named E reads its own values, and the schema's E keeps
+            // its terms.
             var fx = new ExtractionFixture();
             var e = new EqSort("E");
             var leaf = fx.Constructor("leaf", e, 1);
             var l = fx.Make(leaf);
-            var extractor = Extractor.CreateOnDemand(fx.Schema);
+            foreach (var extractor in new[] { Extractor.ComputeCostsFromRootSorts(fx.Schema), Extractor.CreateOnDemand(fx.Schema) })
+            {
+                var other = new EqSort("E");
+                Assert.False(extractor.TryGetCost(other, l, out _));
+                Assert.False(extractor.TryExtractTerm(other, l, out _));
+                Assert.Empty(extractor.ExtractVariants(other, l, 1, new TermDag()));
+                Assert.Equal("4", extractor.ExtractTerm(new BaseSort<Int64Codec, long>("E"), fx.Int(4)).ToString());
+                var term = extractor.ExtractTerm(e, l);
+                Assert.Equal(("(leaf)", 1UL), (term.ToString(), term.Cost));
+            }
 
-            Assert.Throws<ArgumentException>(() => extractor.TryGetCost(new EqSort("E"), l, out _));
-            Assert.Throws<ArgumentException>(() => extractor.ExtractVariants(new BaseSort<Int64Codec, long>("E"), l, 1, new TermDag()));
-            Assert.True(extractor.TryGetCost(new EqSort("Fresh"), l, out _) == false);
-            Assert.Throws<ArgumentException>(() => extractor.TryExtractTerm(new EqSort("Fresh"), l, out _));
-            Assert.True(extractor.TryGetCost(e, l, out var cost));
-            Assert.Equal<ulong>(1, cost);
-            Assert.Throws<ArgumentException>(() => Extractor.ComputeCostsFromRootSorts(fx.Schema, [new EqSort("E")]));
+            // As a root sort, it leads to no constructor, so nothing is read.
+            var elsewhere = Extractor.ComputeCostsFromRootSorts(fx.Schema, [new EqSort("E")]);
+            Assert.Equal(0, elsewhere.NodeCount);
+            Assert.False(elsewhere.TryGetCost(e, l, out _));
+        }
+
+        [Fact]
+        public void ASortOfAKnownNameInsideAContainerIsItsOwn()
+        {
+            // A query meets the sorts inside a container sort while it runs: when it reads a container's elements, and
+            // when it walks the sorts below the one asked about, which is where it meets those of an empty container.
+            // They are registered there whatever their names, so the query answers and the extractor stays usable.
+            var fx = new ExtractionFixture();
+            var e = new EqSort("E");
+            var leaf = fx.Constructor("leaf", e, 1, fx.I64);
+            var l = fx.Make(leaf, fx.Int(1));
+            var numbers = fx.EGraph.GetContainerValue(new VecContainer(false, fx.Int(1).Rep, fx.Int(2).Rep));
+            var classes = fx.EGraph.GetContainerValue(new VecContainer(l.Rep));
+            var empty = fx.EGraph.GetContainerValue(new VecContainer(false));
+            foreach (var extractor in new[] { Extractor.ComputeCostsFromRootSorts(fx.Schema), Extractor.CreateOnDemand(fx.Schema) })
+            {
+                var ofNumbers = new TestVecSort("Numbers", new BaseSort<Int64Codec, long>("i64", value => $"#{value}"));
+                Assert.Equal("(vec-of #1 #2)", extractor.ExtractTerm(ofNumbers, numbers).ToString());
+                Assert.False(extractor.TryGetCost(new TestVecSort("Classes", new EqSort("E")), classes, out _));
+                Assert.Equal("(vec-empty)", extractor.ExtractTerm(new TestVecSort("Empties", new EqSort("E")), empty).ToString());
+                Assert.Equal("(vec-of (leaf 1))", extractor.ExtractTerm(new TestVecSort("Leaves", e), classes).ToString());
+                Assert.Equal("(leaf 1)", extractor.ExtractTerm(e, l).ToString());
+            }
         }
 
         [Fact]

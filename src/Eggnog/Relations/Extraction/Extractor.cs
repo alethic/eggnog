@@ -105,7 +105,6 @@ namespace Eggnog.Relations
 
         readonly List<Sort> sorts;
         readonly Dictionary<Sort, int> sortIndex;
-        readonly Dictionary<string, Sort> sortNames;
         readonly List<SortKind> sortKinds;
         readonly List<ulong> sortCost;
         readonly List<BaseValueCostFunction?> sortBaseCostFunction;
@@ -150,17 +149,11 @@ namespace Eggnog.Relations
 
             sorts = new List<Sort>();
             sortIndex = new Dictionary<Sort, int>(ReferenceEqualityComparer.Instance);
-            sortNames = new Dictionary<string, Sort>(StringComparer.Ordinal);
             sortKinds = new List<SortKind>();
             sortCost = new List<ulong>();
             sortBaseCostFunction = new List<BaseValueCostFunction?>();
             sortContainerCostFunction = new List<ContainerCostFunction?>();
             sortProducers = new List<List<int>>();
-            foreach (var sort in schema.Sorts)
-                SortIndexOf(sort);
-
-            foreach (var sort in this.rootSorts)
-                SortIndexOf(sort);
 
             slots = functions.ToArray();
             slotColumnSorts = new int[slots.Length][];
@@ -413,13 +406,12 @@ namespace Eggnog.Relations
         /// <param name="value">The value; canonicalized for e-class and container sorts.</param>
         /// <param name="cost">The cost, when a finite term exists.</param>
         /// <returns>Whether the value has a finite term the extractor may use.</returns>
-        /// <exception cref="ArgumentException">The extractor knows a different sort of the same name.</exception>
         /// <exception cref="InvalidOperationException">The e-graph changed since the extractor was created, or an earlier
         /// query failed.</exception>
         public bool TryGetCost(Sort sort, Value value, out ulong cost)
         {
             ArgumentNullException.ThrowIfNull(sort);
-            using var scope = Enter(sort);
+            using var scope = Enter();
             var found = TryResolve(sort, value, out _, out _, out cost);
             Exit();
             return found;
@@ -434,14 +426,13 @@ namespace Eggnog.Relations
         /// <param name="dag">The DAG to extract into.</param>
         /// <param name="result">The term and its cost, when a finite term exists.</param>
         /// <returns>Whether the value has a finite term the extractor may use.</returns>
-        /// <exception cref="ArgumentException">The extractor knows a different sort of the same name.</exception>
         /// <exception cref="InvalidOperationException">The e-graph changed since the extractor was created, or an earlier
         /// query failed.</exception>
         public bool TryExtractBest(Sort sort, Value value, TermDag dag, out ExtractionResult result)
         {
             ArgumentNullException.ThrowIfNull(sort);
             ArgumentNullException.ThrowIfNull(dag);
-            using var scope = Enter(sort);
+            using var scope = Enter();
             var found = TryExtractBestCore(sort, value, dag, null, out result);
             Exit();
             return found;
@@ -470,13 +461,12 @@ namespace Eggnog.Relations
         /// <param name="value">The value; canonicalized for e-class and container sorts.</param>
         /// <param name="term">The term, when a finite term exists.</param>
         /// <returns>Whether the value has a finite term the extractor may use.</returns>
-        /// <exception cref="ArgumentException">The extractor knows a different sort of the same name.</exception>
         /// <exception cref="InvalidOperationException">The e-graph changed since the extractor was created, or an earlier
         /// query failed.</exception>
         public bool TryExtractTerm(Sort sort, Value value, [NotNullWhen(true)] out ExtractedTerm? term)
         {
             ArgumentNullException.ThrowIfNull(sort);
-            using var scope = Enter(sort);
+            using var scope = Enter();
             term = null;
             if (TryResolve(sort, value, out var index, out var canonical, out _))
             {
@@ -514,23 +504,17 @@ namespace Eggnog.Relations
         internal Sort SortAt(int index) => sorts[index];
 
         /// <summary>
-        /// Gets the index of <paramref name="sort"/>, registering it (and resolving its costs) on first use. Fails before
-        /// changing anything.
+        /// Gets the index of <paramref name="sort"/>, registering it (and resolving its costs) on first use. A sort is
+        /// found by its object, so another sort of the same name gets an index of its own.
         /// </summary>
-        /// <exception cref="ArgumentException">A different sort of the same name is registered, in the schema or
-        /// here.</exception>
         internal int SortIndexOf(Sort sort)
         {
             if (sortIndex.TryGetValue(sort, out var index))
                 return index;
 
-            if (sortNames.ContainsKey(sort.Name))
-                throw new ArgumentException($"Sort {sort.Name} is not the sort of that name this extractor knows.", nameof(sort));
-
             index = sorts.Count;
             sorts.Add(sort);
             sortIndex.Add(sort, index);
-            sortNames.Add(sort.Name, sort);
             sortKinds.Add(sort.Kind);
             sortProducers.Add(new List<int>());
             switch (sort.Kind)
@@ -615,18 +599,6 @@ namespace Eggnog.Relations
                 throw new InvalidOperationException($"This requires an extractor with a single root sort; it has {rootSorts.Length}.");
 
             return rootSorts[0];
-        }
-
-        /// <summary>
-        /// Starts a query about values of <paramref name="sort"/>: checks the sort, then as <see cref="Enter()"/>.
-        /// </summary>
-        /// <returns>The query's hold on the context's thread domain, to dispose when the query ends.</returns>
-        /// <exception cref="ArgumentException">A different sort of the same name is registered.</exception>
-        /// <exception cref="InvalidOperationException">The extractor is stale or broken.</exception>
-        ExtractionQueryScope Enter(Sort sort)
-        {
-            SortIndexOf(sort);
-            return Enter();
         }
 
         /// <summary>
