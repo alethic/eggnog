@@ -534,8 +534,7 @@ namespace Eggnog
         public static Primitive<T, T, T> OrderingMax<T>() where T : notnull => PrimitiveCache<T>.OrderingMax;
 
         /// <summary>
-        /// Gets the internal <c>is-true</c> filter a rule body applies to a <see cref="Fact.True"/> condition that is
-        /// not a computation.
+        /// Gets the internal <c>is-true</c> filter that stands for egglog's <c>guard</c> in a rule's body.
         /// </summary>
         internal static Primitive<bool, bool> IsTrue { get; } = new("is-true", static b => b, false);
 

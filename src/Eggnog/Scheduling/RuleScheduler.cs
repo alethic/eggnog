@@ -69,7 +69,7 @@ namespace Eggnog
         /// </summary>
         /// <param name="compiled">The rule.</param>
         /// <returns>The scheduled rule.</returns>
-        /// <exception cref="ArgumentException">The head uses no variable of the body.</exception>
+        /// <exception cref="ArgumentException">The rule's match has no column.</exception>
         /// <exception cref="InvalidOperationException">The scheduler was removed, or another thread is using the writable
         /// root.</exception>
         internal ScheduledRule Schedule(CompiledRule compiled)

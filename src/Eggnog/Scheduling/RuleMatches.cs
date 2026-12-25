@@ -6,15 +6,17 @@ namespace Eggnog
 
     /// <summary>
     /// A rule's matches in a step of <see cref="Schedule.RunWith"/>, for its <see cref="IRuleScheduler"/> to choose from:
-    /// egglog's <c>Matches</c>. A match holds the values of the variables the rule's head uses (<see cref="Variables"/>),
-    /// a class as its canonical member in the scope that steps; those the scheduler does not choose wait for the next
-    /// step. Valid only during <see cref="IRuleScheduler.FilterMatches"/>.
+    /// egglog's <c>Matches</c>. A match holds the value of each variable and class constant that the rule's head uses,
+    /// and of each term that the rule's body equates with another or states twice, unless that is a literal; a class as
+    /// its canonical member in the scope that steps. The head fires once for the equal matches among those chosen; the
+    /// matches the scheduler does not choose wait for the next step. Valid only during <see
+    /// cref="IRuleScheduler.FilterMatches"/>.
     /// </summary>
     public sealed class RuleMatches
     {
 
         readonly uint[] cells;
-        readonly ColumnType[] types;
+        readonly MatchColumns columns;
         readonly Scope scope;
         readonly List<int> chosen = new();
 
@@ -23,16 +25,14 @@ namespace Eggnog
         /// </summary>
         /// <param name="cells">The matches' cells, one tuple after another.</param>
         /// <param name="count">The number of matches.</param>
-        /// <param name="variables">The names of a tuple's variables.</param>
-        /// <param name="types">The column types of a tuple's variables.</param>
+        /// <param name="columns">The columns of a tuple.</param>
         /// <param name="scope">The scope that steps, which decodes a class.</param>
-        internal RuleMatches(uint[] cells, int count, IReadOnlyList<string> variables, ColumnType[] types, Scope scope)
+        internal RuleMatches(uint[] cells, int count, MatchColumns columns, Scope scope)
         {
             this.cells = cells;
-            this.types = types;
+            this.columns = columns;
             this.scope = scope;
             Count = count;
-            Variables = variables;
         }
 
         /// <summary>
@@ -41,15 +41,16 @@ namespace Eggnog
         public int Count { get; }
 
         /// <summary>
-        /// Gets the names of a match's variables, those the rule's head uses, in their order in a match; a term the head
-        /// shares with the body, which egglog names <c>__v…</c>, is named <c>$</c> and its register.
+        /// Gets a name for each value of a match, in their order there: the first of the rule's variables that has the
+        /// value, or else a label made of what computes it, such as <c>$Mul0</c>. Labels may repeat. egglog keeps a
+        /// match's names private too (src/scheduler.rs:40-52).
         /// </summary>
-        public IReadOnlyList<string> Variables { get; }
+        internal IReadOnlyList<string> Variables => columns.Names;
 
         /// <summary>
         /// Gets the number of values in a match: egglog's <c>tuple_len</c>.
         /// </summary>
-        public int TupleLength => types.Length;
+        public int TupleLength => columns.Names.Count;
 
         /// <summary>
         /// Gets a match: egglog's <c>get_match</c>.
@@ -95,16 +96,12 @@ namespace Eggnog
         /// <summary>
         /// Gets the value of variable <paramref name="variable"/> in match <paramref name="index"/>.
         /// </summary>
-        /// <exception cref="ArgumentException">No variable of the match has the name.</exception>
+        /// <exception cref="ArgumentException">The match has no value for the name.</exception>
         internal object Get(int index, string variable)
         {
             ArgumentNullException.ThrowIfNull(variable);
-            for (var i = 0; i < types.Length; i++)
-                if (string.Equals(Variables[i], variable, StringComparison.Ordinal))
-                    return types[i].DecodeObject(cells[index * types.Length + i], scope);
-
-            throw new ArgumentException(
-                $"A match has no variable '{variable}'; its variables are {string.Join(", ", Variables)}.", nameof(variable));
+            return columns.Find(variable, cells.AsSpan(index * TupleLength, TupleLength), scope) ?? throw new ArgumentException(
+                $"A match has no value for '{variable}'; its columns are {string.Join(", ", Variables)}.", nameof(variable));
         }
 
         /// <summary>

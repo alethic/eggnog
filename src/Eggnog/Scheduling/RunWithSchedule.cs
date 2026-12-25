@@ -43,8 +43,8 @@ namespace Eggnog
 
         /// <summary>
         /// Checks, before any work, that the step can run in <paramref name="scope"/>: its scheduler is not removed, and
-        /// every rule of the ruleset it reaches there can be scheduled, its head using a variable of its body, under a
-        /// name no other of them has, since a scheduler tells rules apart by name.
+        /// every rule of the ruleset it reaches there can be scheduled, its match having a column, under a name no
+        /// other of them has, since a scheduler tells rules apart by name.
         /// </summary>
         /// <param name="scope">The scope the run starts in.</param>
         /// <exception cref="ArgumentException">The scheduler was removed, a rule cannot be scheduled, or two rules share a
@@ -57,8 +57,8 @@ namespace Eggnog
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (var compiled in ScheduleExecutor.RulesFor([Ruleset], scope))
             {
-                if (ScheduledRule.HasFreeVariables(compiled.Program) == false)
-                    throw new ArgumentException(ScheduledRule.NoFreeVariables(compiled.Rule));
+                if (ScheduledRule.HasColumns(compiled.Program) == false)
+                    throw new ArgumentException(ScheduledRule.NoColumns(compiled.Rule));
 
                 if (names.Add(compiled.Rule.Name) == false)
                     throw new ArgumentException($"Ruleset '{Ruleset.Name}' has two rules named '{compiled.Rule.Name}', which "

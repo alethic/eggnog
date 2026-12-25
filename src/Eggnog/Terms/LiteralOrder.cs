@@ -7,17 +7,17 @@ namespace Eggnog
 {
 
     /// <summary>
-    /// The order in which egglog interns the literals of a command or a rule. It lowers each to core actions and query
-    /// atoms (src/core.rs, <c>to_core_actions</c> and <c>to_query</c>), each application or computation a <c>let</c> or
-    /// an atom before what uses it, and interns the literals as it compiles them, before it evaluates any. So a call's
-    /// literal arguments come after those of the calls among its arguments, a fact's own literals after every call in it,
-    /// and a rule's query before its actions: <c>(F "a" (G "b") "c")</c> interns <c>"b"</c>, <c>"a"</c>, <c>"c"</c>,
-    /// <c>(set (f "k") (g "v"))</c> interns <c>"v"</c> before <c>"k"</c>, and <c>(= "d" (f "e"))</c> <c>"e"</c> before
-    /// <c>"d"</c>. A constant egglog has no literal for, a container, a <c>BigInt</c> or a <c>BigRat</c>, is the call it
-    /// renders as, <c>(set-of "a" "b")</c>, <c>(from-string "123")</c> or <c>(bigrat (from-string "3") (from-string
-    /// "4"))</c>: the walks take its parts as that call's literal arguments,
-    /// and leave the constant itself to the call's evaluation, as egglog makes the container or the number when it runs
-    /// the call. Each walk calls <c>constant</c> on the plain constants in that order, a constant met again included.
+    /// The order in which egglog interns the literals of a command or of a rule's head. It lowers each to core actions
+    /// (src/core.rs, <c>to_core_actions</c>), each application or computation a <c>let</c> before what uses it, and
+    /// interns the literals as it compiles them, before it evaluates any. So a call's literal arguments come after
+    /// those of the calls among its arguments, and a fact's own literals after every call in it: <c>(F "a" (G "b")
+    /// "c")</c> interns <c>"b"</c>, <c>"a"</c>, <c>"c"</c>, and <c>(set (f "k") (g "v"))</c> <c>"v"</c> before
+    /// <c>"k"</c>. The literals of a rule's body, which come before its head's, are in the order of the atoms it is
+    /// lowered to (<see cref="ProgramBuilder"/>). A constant egglog has no literal for, a container, a <c>BigInt</c> or
+    /// a <c>BigRat</c>, is the call it renders as, <c>(set-of "a" "b")</c>, <c>(from-string "123")</c> or <c>(bigrat
+    /// (from-string "3") (from-string "4"))</c>: the walks take its parts as that call's literal arguments, and leave
+    /// the constant itself to the call's evaluation, as egglog makes the container or the number when it runs the call.
+    /// Each walk calls <c>constant</c> on the plain constants in that order, a constant met again included.
     /// </summary>
     internal sealed class LiteralOrder
     {
@@ -40,9 +40,10 @@ namespace Eggnog
         /// <summary>
         /// Gets the parts of a constant egglog writes as a call, the call's arguments in order: a set's, a vector's or a
         /// multiset's elements, a pair's two, a map's keys and values in key order, a <c>BigInt</c>'s decimal string, a
-        /// <c>BigRat</c>'s numerator and denominator, each a <c>BigInt</c>;
-        /// <c>null</c> for a plain constant. A map is the one call here, where its egglog form is a chain of
-        /// <c>map-insert</c>s, which orders the parts that are calls themselves otherwise.
+        /// <c>BigRat</c>'s numerator and denominator, each a <c>BigInt</c>; <c>null</c> for a plain constant. egglog
+        /// writes a map as a chain of <c>map-insert</c>s, and a rule's body takes it as one (<see
+        /// cref="ProgramBuilder"/>). The walks here take it as one call of all its parts, which orders the parts that
+        /// are calls themselves otherwise.
         /// </summary>
         /// <param name="type">The constant's column type.</param>
         /// <param name="value">The constant.</param>
@@ -75,9 +76,9 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Walks the literals of an application or a computation, as egglog's <c>let</c> or atom for it interns them:
-        /// those of the calls among its arguments first, then its own literal arguments, in order. A constant that is a
-        /// call walks as one; nothing for a plain constant or a variable.
+        /// Walks the literals of an application or a computation, as egglog's <c>let</c> for it interns them: those of
+        /// the calls among its arguments first, then its own literal arguments, in order. A constant that is a call
+        /// walks as one; nothing for a plain constant or a variable.
         /// </summary>
         /// <param name="shape">The term.</param>
         public void Call(TermShape shape)
@@ -150,156 +151,6 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Walks the literals of a rule's body, or a query's, as egglog's lowering compiles them. The facts flatten to
-        /// atoms, each call an atom after those of the calls among its arguments, its output a variable of its own; an
-        /// equality is an atom of its two sides. Then egglog's <c>canonicalize</c> (src/core.rs:933-1004): while an
-        /// equality's sides differ and one is a variable, the first such equality substitutes its other side for the
-        /// variable in every atom, so a literal equated with a variable takes the variable's places; then an equality of
-        /// two equal sides is dropped, and one of two different literals stays, as egglog's <c>value-eq</c>. The atoms'
-        /// literals are walked last, atom by atom, so a literal equated with a variable that no atom uses is not.
-        /// </summary>
-        /// <param name="body">The facts.</param>
-        /// <returns>The literals the substitutions bind at the start of the head, in the head's order: each substitution
-        /// binds its variable there before the bindings of those made before it (<c>GenericCoreActions::subst</c>,
-        /// core.rs:511-521), and the head compiles them first.</returns>
-        public List<TermShape> Query(IEnumerable<Fact> body)
-        {
-            var atoms = new List<(bool IsEquality, (int Variable, TermShape Literal)[] Arguments)>();
-            var variables = new Dictionary<(object? Owner, string? Name), int>();
-            var next = 0;
-            foreach (var fact in body)
-                Flatten(fact, atoms, variables, ref next);
-
-            var bindings = new List<(int Variable, TermShape Literal)>();
-            while (true)
-            {
-                var substituted = -1;
-                var by = default((int Variable, TermShape Literal));
-                foreach (var (isEquality, arguments) in atoms)
-                {
-                    if (isEquality == false || Same(arguments[0], arguments[1]))
-                        continue;
-
-                    if (arguments[0].Variable >= 0)
-                    {
-                        (substituted, by) = (arguments[0].Variable, arguments[1]);
-                        break;
-                    }
-
-                    if (arguments[1].Variable >= 0)
-                    {
-                        (substituted, by) = (arguments[1].Variable, arguments[0]);
-                        break;
-                    }
-                }
-
-                if (substituted < 0)
-                    break;
-
-                foreach (var (_, arguments) in atoms)
-                    for (var i = 0; i < arguments.Length; i++)
-                        if (arguments[i].Variable == substituted)
-                            arguments[i] = by;
-
-                bindings.Insert(0, by);
-            }
-
-            foreach (var (isEquality, arguments) in atoms)
-            {
-                if (isEquality && Same(arguments[0], arguments[1]))
-                    continue;
-
-                foreach (var argument in arguments)
-                    if (argument.Variable < 0)
-                        constant(argument.Literal);
-            }
-
-            var bound = new List<TermShape>();
-            foreach (var binding in bindings)
-                if (binding.Variable < 0)
-                    bound.Add(binding.Literal);
-
-            return bound;
-        }
-
-        /// <summary>
-        /// Flattens a fact of a body into atoms.
-        /// </summary>
-        void Flatten(Fact fact, List<(bool IsEquality, (int Variable, TermShape Literal)[] Arguments)> atoms,
-            Dictionary<(object? Owner, string? Name), int> variables, ref int next)
-        {
-            switch (fact)
-            {
-                case RelationFact relation:
-                {
-                    var arguments = new (int Variable, TermShape Literal)[relation.Arguments.Length];
-                    for (var i = 0; i < arguments.Length; i++)
-                        arguments[i] = Slot(relation.Arguments[i].Shape, atoms, variables, ref next);
-
-                    atoms.Add((false, arguments));
-                    break;
-                }
-                case EqualityFact equality:
-                {
-                    var left = Slot(equality.Left.Shape, atoms, variables, ref next);
-                    var right = Slot(equality.Right.Shape, atoms, variables, ref next);
-                    atoms.Add((true, [left, right]));
-                    break;
-                }
-                case NotEqualFact inequality:
-                {
-                    var left = Slot(inequality.Left.Shape, atoms, variables, ref next);
-                    var right = Slot(inequality.Right.Shape, atoms, variables, ref next);
-                    atoms.Add((false, [left, right]));
-                    break;
-                }
-                case FilterFact filter:
-                    Slot(filter.Condition.Shape, atoms, variables, ref next);
-                    break;
-                case ExistsFact exists:
-                    Slot(exists.Application.Shape, atoms, variables, ref next);
-                    break;
-            }
-        }
-
-        /// <summary>
-        /// Gets the argument a term is in an atom: a variable, a literal, or a call's output, a new variable, after the
-        /// call's atom and those of the calls among its arguments.
-        /// </summary>
-        (int Variable, TermShape Literal) Slot(TermShape shape, List<(bool IsEquality, (int Variable, TermShape Literal)[] Arguments)> atoms,
-            Dictionary<(object? Owner, string? Name), int> variables, ref int next)
-        {
-            TermShape[] arguments;
-            switch (shape.Kind)
-            {
-                case TermShapeKind.Variable:
-                    if (variables.TryGetValue((shape.Owner, shape.Name), out var known) == false)
-                        variables.Add((shape.Owner, shape.Name), known = next++);
-
-                    return (known, default);
-                case TermShapeKind.Constant:
-                    if (parts(shape) is not { } called)
-                        return (-1, shape);
-
-                    arguments = called;
-                    break;
-                default:
-                    arguments = Shapes(shape.Arguments);
-                    break;
-            }
-
-            var slots = new (int Variable, TermShape Literal)[arguments.Length + 1];
-            for (var i = 0; i < arguments.Length; i++)
-                slots[i] = Slot(arguments[i], atoms, variables, ref next);
-
-            // A call's output is a variable no fact names.
-            var output = next++;
-            slots[^1] = (output, default);
-            atoms.Add((false, slots));
-            return (output, default);
-        }
-
-        /// <summary>
         /// Walks the literals of a call of <paramref name="arguments"/>: the calls among them first, then the plain
         /// constants.
         /// </summary>
@@ -319,17 +170,6 @@ namespace Eggnog
         {
             if (shape.Kind == TermShapeKind.Constant && parts(shape) is null)
                 constant(shape);
-        }
-
-        /// <summary>
-        /// Gets whether two atom arguments are one: the same variable, or equal literals.
-        /// </summary>
-        static bool Same((int Variable, TermShape Literal) a, (int Variable, TermShape Literal) b)
-        {
-            if (a.Variable >= 0 || b.Variable >= 0)
-                return a.Variable == b.Variable;
-
-            return a.Literal.ClrType == b.Literal.ClrType && Equals(a.Literal.Constant, b.Literal.Constant);
         }
 
         /// <summary>

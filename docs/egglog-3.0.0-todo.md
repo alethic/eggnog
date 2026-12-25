@@ -113,7 +113,7 @@ Eggnog follows egglog at 5e655cae in its schedulers (`Schedule.RunWith`, [`archi
   `src/scheduler.rs:398-400`. The scheduler's non-canonical residual ids (defect 9) stay; Eggnog canonicalizes them.
 - [ ] **Variable-free scheduled rules** (#920). A scheduled rule whose head has no free variables now fires; before,
   its match size divided by zero. Upstream: `src/scheduler.rs:40-161`, `402-411`. Eggnog refuses such a rule before a
-  run (`ScheduledRule.NoFreeVariables`).
+  run (`ScheduledRule.NoColumns`).
 - [ ] **Scheduler state after an error** (#920). `step_rules_with_scheduler` restores its rulesets and schedulers on
   every error path, and an unknown ruleset is an error. Upstream: `src/scheduler.rs:196-315`. At 5e655cae a failed
   step loses every ruleset and scheduler (defect 28 of the engine map's list); Eggnog keeps each scope's scheduler

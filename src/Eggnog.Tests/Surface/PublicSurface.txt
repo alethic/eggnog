@@ -617,7 +617,6 @@ struct Eggnog.RuleMatch
     Object Get(String variable)
     T Get<T>(String variable)
 sealed class Eggnog.RuleMatches
-    IReadOnlyList<String> Variables { get }
     Int32 Count { get }
     Int32 TupleLength { get }
     RuleMatch this[Int32 index] { get }

@@ -254,12 +254,14 @@ arguments, and a fact's own literals, its keys' then its value's, after every ca
 interns `"b"` first. A container or `BigInt` constant counts as the call egglog writes it as, `(set-of "a" "b")` or
 `(from-string "123")`: its parts intern with the calls, and the container or number when the write makes it. A
 deletion and a subsumption intern their keys, as egglog's do, whether or not a row is there. A rule or a query interns
-its constants when it is defined, in egglog's order of its query and then its head: a variable equated with a literal
-takes the literal where the variable is used, as egglog's `canonicalize` substitutes it, and the literals equated with
-variables that no atom uses intern at the head's start, the last equality's first; an equality of two equal literals
-interns neither. A definition refused interns none: it is checked first by a lowering that interns nothing, as egglog
-typechecks a rule before it lowers it. A `birewrite` interns its left side before its conditions, and its forward rule's
-constants before its backward rule's, as egglog's desugaring orders them.
+its constants when it is defined, in egglog's order of its query and then its head. The query's are those of its atoms
+as egglog's lowering leaves them (`ProgramBuilder.Atoms.cs`): a variable equated with a literal takes the literal where
+the variable is used, as egglog's `canonicalize` substitutes it, and a fact or a call stated twice counts once, as its
+`remove_dup_vars` leaves it. The literals equated with variables that no atom uses intern at the head's start, the last
+replacement's first; an equality of two equal literals interns neither. A definition refused interns none: it is checked
+first by a lowering that interns nothing, as egglog typechecks a rule before it lowers it. A `birewrite` interns its
+left side before its conditions, and its forward rule's constants before its backward rule's, as egglog's desugaring
+orders them.
 
 There is one pool per type for the whole graph, and every scope interns into it, a child scope included: the engine's
 child databases share their root's base-value registry and container environments by reference, and
@@ -506,8 +508,12 @@ rules.DefineRule("a singleton domain makes a path present", r =>
 A rule definition is checked and compiled at once (`RuleCompiler`): errors are `RuleDefinitionException`s naming the
 rule. The compiler normalizes the builder's draft into a `RuleProgram`, an engine-independent form with registers,
 atoms, body steps and head operations, and lowers it (`RuleLowering`) to an engine rule through the bridge's rule
-builder. Every primitive, lambda and lattice becomes an engine external function. A `CompiledRule` keeps the program
-and its engine variants: the semi-naive one, and on demand a naive twin that differential tests use.
+builder. The body's atoms are those that egglog's lowering leaves (section 2.6, on a match's columns), so a fact or a
+call stated twice joins once. The primitives among them run after the join in the order of the atoms, as egglog's do
+(`egglog-bridge/src/rule.rs:448-470`), so a call never runs for a match that a filter stated before it drops; one that
+takes the result of a call stated later waits for it. Every primitive, lambda and lattice becomes an engine external
+function. A `CompiledRule` keeps the program and its engine variants: the semi-naive one, and on demand a naive twin
+that differential tests use.
 
 ### 2.6 Schedules and runs
 
@@ -529,7 +535,7 @@ global or local to the scope or one of its ancestors (section 2.8).
 A scheduler (`IRuleScheduler`, added with `EGraph.AddScheduler`) is egglog's `Scheduler` (`src/scheduler.rs`). It
 chooses which of a rule's matches fire in a step of `RunWith` (`FilterMatches`); the others wait for the next step, and
 whether the rule's query runs again is its answer. As egglog does, each rule is split in two over a worklist: a
-semi-naive query rule over the rule's body that collects the values of the variables the head uses, and a naive action
+semi-naive query rule over the rule's body that collects each match's columns, described below, and a naive action
 rule over the worklist that runs the head and deletes the row it fired. The two run in two engine iterations, which the
 report counts as one. A step changes the scope when a head does; one that changes nothing ends a `Saturate` only when
 the scheduler can stop (`CanStop`; `RunReport.CanStop`), as egglog-experimental's `saturate`, the only saturation over
@@ -545,9 +551,61 @@ matches its parent left wait in the child, as do those a failed step of the pare
 ancestor's; the step sets the child's own). This is where egglog's defect 10 goes
 ([`history/egglog-engine-map.md`](history/egglog-engine-map.md)): egglog's clone and original share part of the buffers.
 Its defect 9 goes too: the matches offered hold classes as the scope's canonical members, where egglog's left matches
-keep the ids they were found with. As at 5e655cae, the query matches subsumed rows too, and a rule whose head uses no
-variable of its body cannot be scheduled (egglog panics; 3.0.0 fires it). A scheduler runs on the scope's thread under
-the engine-call marker, so it cannot call into a graph; one that throws faults the scope.
+keep the ids they were found with. As at 5e655cae, the query matches subsumed rows too, and a rule whose match has no
+column cannot be scheduled (egglog divides by the length of a match, and panics; 3.0.0 fires the rule). A scheduler runs
+on the scope's thread under the engine-call marker, so it cannot call into a graph; one that throws faults the scope.
+
+A match's columns decide how often a scheduled rule fires, since the equal matches among those that a step chooses are
+one row of the worklist and fire the head once. They are egglog's: the variables that its lowering leaves the head to
+read (`get_free_vars`, `src/core.rs:527-572`), which are not only the variables that the head uses. That lowering, which
+the library follows (`ProgramBuilder.Atoms.cs`), makes an atom of each fact and of each call inside it, with a result of
+its own; replaces each variable or result that the body equates with another term by that term (`canonicalize`); and of
+the atoms that are one call of equal arguments keeps the first and equates the results of the others with its result
+(`remove_dup_vars`), again until nothing changes (`src/core.rs:933-1081`). So the equal terms of a body share one column
+when the head reads one of them, or when one of them was replaced, whether the head reads it or not; terms that are a
+literal have none. `(rule ((R x) (S y)) ((Out x)))` fires once for each `x`, and with `(= z (f y))` in its body once for
+each `x` and value of `(f y)`. A class that the caller holds counts as a call without arguments, as the global that
+egglog has for it is (`src/ast/remove_globals.rs`), and a container, `BigInt` or `BigRat` constant as the calls that
+egglog writes it as, a map as its chain of `map-insert`s; a filter and a disequality are calls whose result is the unit
+value. The column of such a call has the same value in every match, so it tells no matches apart, but it counts in
+`RuleMatches.TupleLength`, and it is enough for a rule to be scheduled.
+
+Seven things differ from egglog's matches:
+
+- A relation's row has no id here, where a fact is a call in egglog whose result is one. Where egglog has a column for
+  the id of a fact stated twice, the library has one for each variable among the fact's arguments, which tell the same
+  matches apart. A fact of constants alone has one column, of the unit value. When a union makes two rows of a relation
+  one, egglog unites their ids too, and if that changes the id of the row that stays, it finds the row's matches, and
+  offers them, again (section 2.12, item 4); the library does not.
+- A class that the caller holds is an operand of the library's atoms, where egglog joins with the one row of its global.
+  That row is one more atom of egglog's query, which egglog may then decompose, or decompose otherwise (section 3.5).
+  So for a rule of more than two atoms, counting its globals', egglog may find, and offer, fewer or more equal matches
+  than the library. A step in which every match is chosen fires the rule as often, since equal matches are one row of
+  the worklist, unless some of them were left from before a union: egglog's keep the ids they were found with (its
+  defect 9), and fire beside the new ones. A plain rule fires once for each match found, so its total may differ; and
+  one that has the class only in an equality is matched again in egglog when a union changes the class, since the
+  global's row changes, and not here.
+- Some of egglog's calls have two forms here, which count as two calls: a constant and the primitive that computes it,
+  such as `(set-of 1 2)` as a `Set` and as `Primitives.SetOf` over 1 and 2. A rule whose body states both forms may
+  have fewer columns than in egglog, and cannot be scheduled when that leaves it none. The library makes a constant
+  whole, so the column of a call inside one, such as the numerator of a `BigRat`, holds the unit value and not the
+  call's.
+- The head of a subsuming rewrite reads the class that the body bound for a call inside its left side (decision 20 of
+  [`engine/decisions.md`](engine/decisions.md)), so that class has a column, beside those of the call's variables. The
+  variables have theirs in egglog too, whose head evaluates the left side's arguments again
+  (`src/ast/desugar.rs:320-334`).
+- A rule callback (`ThenCall`) may read any variable of its rule, so each one that the body binds has a column, where
+  egglog's `rust_rule` lists the variables that its callback gets, and only those are read (`src/prelude.rs:464-504`).
+  Under a scheduler a callback that needs only some of them may run more often than egglog's.
+- `RuleMatch.Get` answers to every variable of the rule that has a value in the match: to all of those that the body
+  equates with each other, and to one that it equates with a literal. egglog's `get_value` (`src/scheduler.rs:53-59`)
+  panics on a variable that its lowering replaced, though its documentation promises the variable's value: a defect of
+  egglog's that is fixed here.
+- A column whose value no variable of the rule has is named by a label, `$Mul0` for the class of a call of `Mul` or
+  `$rw0` for the class of a rewrite, where egglog has the symbol that its lowering made up. A scheduler sees the
+  columns' names only in the message of `Get`, as egglog keeps them private (`src/scheduler.rs:40-52`), and should not
+  rely on a label, though `Get` answers to one: labels may repeat, and a rule may have a variable of the same name, for
+  which `Get` then answers, or refuses the name if the variable has no value in the match.
 
 `RunOptions` bounds a run: `IterationLimit` (iterations, a `RunWith` step counting as one), `TimeLimit` and `RowLimit`
 (rows in the scope's own layers). All three are off by default, so a `Saturate` runs until nothing changes, as egglog's
@@ -762,7 +820,12 @@ lists:
 2. Rule heads never read tables, except a full rule callback's (`ThenCallFull`) or a full primitive's, a function
    value's application among them, in its naive rule, and functions have no defaults: a lookup without a row fails.
 3. No proofs or explanations.
-4. Relations are unit-valued functions rather than constructors over a fresh sort; this is invisible to users.
+4. Relations are unit-valued functions rather than constructors over a fresh sort. A relation's row has no id here,
+   where each of egglog's takes one from the graph's counter: serialization names and numbers the rows' classes its own
+   way (decision 23(a) of [`engine/decisions.md`](engine/decisions.md)), a class made after a row has another number
+   than in egglog, and a scheduler's matches have other columns (section 2.6). And when a union moves a row onto
+   another, egglog writes the other again if the moved row's id is the smaller (`egglog-bridge/src/lib.rs:1087-1097`,
+   `1193-1199`): there a semi-naive rule matches that row again, and fires again, plain or under a scheduler.
 5. A rule or a merge expression may not hold a constant container of classes, which egglog's global may be and egglog
    lowers as it lowers a class global (`(let $v (vec-of (A)))` read by a rule or by `:merge $v`); it builds the
    container from terms and class constants with its primitives, such as `Primitives.VecOf`, which gives the same.

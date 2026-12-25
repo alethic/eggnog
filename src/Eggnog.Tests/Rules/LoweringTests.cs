@@ -65,6 +65,29 @@ namespace Eggnog.Tests.Rules
             Assert.Equal(Relations.RuleActionKind.LookupOrInsert, actions[3].Kind);
         }
 
+        /// <summary>
+        /// The steps follow the body, each call after those among its arguments, as egglog runs a query's primitives
+        /// in the order of its atoms (egglog-bridge/src/rule.rs:448-470): a filter comes after the calls stated
+        /// before it, and before those stated after it.
+        /// </summary>
+        [Fact]
+        public void StepsFollowTheOrderOfTheBody()
+        {
+            var t = new NodeTheory();
+            var rule = t.Rules.DefineRule("steps", r =>
+            {
+                var (x, y, z) = r.Vars<long, long, long>("x", "y", "z");
+                r.When(t.Num.Of(x), y.Is(Int64Primitives.Add.Of(Int64Primitives.Multiply.Of(x, 2L), 1L)));
+                r.Where(Int64Primitives.Less.Of(x, 10L));
+                r.When(z.Is(Int64Primitives.Subtract.Of(x, 1L)));
+                r.Then(t.Num.Of(y), t.Num.Of(z));
+            });
+
+            Assert.Equal(
+                new Primitive?[] { Int64Primitives.Multiply, Int64Primitives.Add, Int64Primitives.Less, Int64Primitives.Subtract },
+                rule.Compiled.Program.Steps.Select(s => s.Primitive));
+        }
+
         [Fact]
         public void HeadOperationsFollowTheBuilderCalls()
         {
@@ -176,8 +199,8 @@ namespace Eggnog.Tests.Rules
         static Relations.BridgeQuery QueryOf(NodeTheory t, Rule rule) => t.Graph.Engine.GetRuleInfo(rule.Compiled.Variants.Default!.Id).Query;
 
         /// <summary>
-        /// A let whose target feeds a filter declared before it: steps are placed in rounds, so the filter runs once
-        /// the let has bound its target.
+        /// A let whose target feeds a filter declared before it: the filter waits until the let has bound its target,
+        /// where egglog panics.
         /// </summary>
         [Fact]
         public void AFilterOverALetDeclaredAfterItIsPlaced()

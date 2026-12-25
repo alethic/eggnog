@@ -2,8 +2,10 @@ namespace Eggnog
 {
 
     /// <summary>
-    /// A body step of a program, run after the join on every match, in placement order: rounds over the steps in
-    /// declaration order, each placing every step whose inputs the atoms or the steps of earlier rounds bind.
+    /// A body step of a program, run after the join on every match that the steps before it keep. The comparisons of
+    /// two constants that the body equates, each a call in egglog (<see cref="BodyAtomKind.Constant"/>), come first.
+    /// The others are in the order of the body's atoms, but for one that takes what a later step binds, which comes
+    /// after that step.
     /// </summary>
     /// <param name="Kind">What the step does.</param>
     /// <param name="Primitive">The primitive of a let or filter.</param>

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Threading;
 
 namespace Eggnog
@@ -8,14 +7,15 @@ namespace Eggnog
 
     /// <summary>
     /// A rule as one scheduler steps it: egglog's <c>SchedulerRuleInfo</c> (<c>src/scheduler.rs</c>), the rule split in
-    /// two over a worklist. Its query rule is the rule's body, semi-naive, whose head collects the values of the
-    /// variables the rule's head uses into the rule's slot; its action rule matches the worklist, runs the rule's head
-    /// and deletes the worklist row it fired. Built once per scheduler and rule, and shared by every scope.
+    /// two over a worklist. Its query rule is the rule's body, semi-naive, whose head collects the match's columns
+    /// (<see cref="RuleProgram.MatchColumns"/>) into the rule's slot; its action rule matches the worklist, runs the
+    /// rule's head and deletes the worklist row it fired. Built once per scheduler and rule, and shared by every scope.
     /// </summary>
     /// <remarks>
     /// As egglog at 5e655cae builds it, the query matches subsumed rows too (<see cref="RuleProgram.IncludeSubsumed"/>).
     /// The worklist is context-private, so a child's is its own; its rows are canonical when staged and deleted by the
-    /// bits the action rule matched.
+    /// bits the action rule matched. A column may be a constant, which the query collects, and the action rule matches
+    /// and deletes: a class constant as its canonical id in the scope that runs the two, which the row holds too.
     /// </remarks>
     internal sealed class ScheduledRule
     {
@@ -25,12 +25,11 @@ namespace Eggnog
         /// <summary>
         /// Initializes a new instance.
         /// </summary>
-        ScheduledRule(CompiledRule compiled, int slot, IReadOnlyList<string> variables, ColumnType[] types, int[] classColumns,
-            TableHandle worklist, RuleVariants query, RuleVariants action)
+        ScheduledRule(CompiledRule compiled, int slot, ColumnType[] types, int[] classColumns, TableHandle worklist, RuleVariants query,
+            RuleVariants action)
         {
             Compiled = compiled;
             Slot = slot;
-            Variables = variables;
             Types = types;
             ClassColumns = classColumns;
             Worklist = worklist;
@@ -50,9 +49,9 @@ namespace Eggnog
         public int Slot { get; }
 
         /// <summary>
-        /// Gets the names of a match's values: the variables the head uses, in first-use order.
+        /// Gets the columns of a match.
         /// </summary>
-        public IReadOnlyList<string> Variables { get; }
+        public MatchColumns Columns => Compiled.Program.MatchColumns;
 
         /// <summary>
         /// Gets the column types of a match's values.
@@ -100,26 +99,21 @@ namespace Eggnog
         /// <param name="compiled">The rule.</param>
         /// <param name="slot">The rule's slot.</param>
         /// <returns>The scheduled rule.</returns>
-        /// <exception cref="ArgumentException">The head uses no variable of the body.</exception>
+        /// <exception cref="ArgumentException">The rule's match has no column.</exception>
         /// <exception cref="InvalidOperationException">Another thread is using the writable root.</exception>
         public static ScheduledRule Create(EGraph graph, RuleScheduler scheduler, CompiledRule compiled, int slot)
         {
             var program = compiled.Program;
-            var free = FreeRegisters(program);
-            if (free.Count == 0)
-                throw new ArgumentException(NoFreeVariables(compiled.Rule));
+            if (HasColumns(program) == false)
+                throw new ArgumentException(NoColumns(compiled.Rule));
 
-            var names = new string[free.Count];
-            var types = new ColumnType[free.Count];
-            var operands = new Operand[free.Count];
+            var operands = program.MatchColumns.Operands;
+            var types = new ColumnType[operands.Length];
             var classColumns = new List<int>();
-            for (var i = 0; i < free.Count; i++)
+            for (var i = 0; i < types.Length; i++)
             {
-                var register = program.Registers[free[i]];
-                names[i] = string.IsNullOrEmpty(register.Name) ? "$" + free[i].ToString(CultureInfo.InvariantCulture) : register.Name;
-                types[i] = register.Type;
-                operands[i] = Operand.Register(free[i], register.Type);
-                if (register.Type.InvolvesClasses)
+                types[i] = operands[i].Type;
+                if (types[i].InvolvesClasses)
                     classColumns.Add(i);
             }
 
@@ -128,8 +122,7 @@ namespace Eggnog
             // name is another table; its name holds a space, so it is never an egglog symbol.
             var worklist = graph.TakeWorklist("$worklist " + description, types);
             var query = new RuleProgram(program.Name, program.Registers, program.Atoms, program.Steps,
-                [new HeadOp(HeadOpKind.Collect, null, operands, slot, null)], program.WrittenIdConstants, program.IdConstantOrigins,
-                free.ToArray())
+                [new HeadOp(HeadOpKind.Collect, null, operands, slot, null)], program.WrittenIdConstants, program.IdConstantOrigins)
             {
                 IncludeSubsumed = true,
                 BodyContext = program.BodyContext,
@@ -140,45 +133,32 @@ namespace Eggnog
             program.Head.CopyTo(head, 0);
             head[^1] = new HeadOp(HeadOpKind.Delete, worklist, operands, -1, null);
             var action = new RuleProgram(program.Name, program.Registers, [new ProgramAtom(worklist, operands)], [], head,
-                program.WrittenIdConstants, program.IdConstantOrigins, program.NamedRegisters)
+                program.WrittenIdConstants, program.IdConstantOrigins)
             {
                 BodyContext = program.BodyContext,
                 HeadContext = program.HeadContext,
             };
-            return new ScheduledRule(compiled, slot, Array.AsReadOnly(names), types, classColumns.ToArray(), worklist,
+            return new ScheduledRule(compiled, slot, types, classColumns.ToArray(), worklist,
                 new RuleVariants(query, null, description + ":query", false),
                 new RuleVariants(action, compiled.Rule, description + ":action", true));
         }
 
         /// <summary>
-        /// Gets why <paramref name="rule"/> cannot be scheduled when its head uses no variable of its body.
+        /// Gets why <paramref name="rule"/> cannot be scheduled when its match has no column.
         /// </summary>
         /// <param name="rule">The rule.</param>
         /// <returns>The message.</returns>
-        public static string NoFreeVariables(Rule rule) =>
-            $"Rule '{rule.Name}' cannot be scheduled: its head uses no variable of its body. egglog at 5e655cae panics on such a rule "
-            + "(a match has no value to hold); egglog 3.0.0 fires it.";
+        public static string NoColumns(Rule rule) =>
+            $"Rule '{rule.Name}' cannot be scheduled: its match has no column, since its head uses no variable of its body and no class "
+            + "constant, and no equality or repeated call of its body leaves one. egglog at 5e655cae divides by the length of a match, and "
+            + "panics on one without columns; egglog 3.0.0 fires such a rule.";
 
         /// <summary>
-        /// Gets whether a rule can be scheduled: its head uses a variable of its body, which a match holds.
+        /// Gets whether a rule can be scheduled: its match has a column.
         /// </summary>
         /// <param name="program">The rule's program.</param>
-        /// <returns>Whether the head uses one.</returns>
-        public static bool HasFreeVariables(RuleProgram program) => FreeRegisters(program).Count > 0;
-
-        /// <summary>
-        /// Gets the body registers the head reads: egglog's <c>head.get_free_vars()</c>, in first-use order.
-        /// </summary>
-        static List<int> FreeRegisters(RuleProgram program)
-        {
-            var free = new List<int>();
-            foreach (var op in program.Head)
-                foreach (var input in op.Inputs)
-                    if (input.IsRegister && program.Registers[input.Index].Kind != RegisterKind.Head && free.Contains(input.Index) == false)
-                        free.Add(input.Index);
-
-            return free;
-        }
+        /// <returns>Whether it has one.</returns>
+        public static bool HasColumns(RuleProgram program) => program.MatchColumns.Operands.Length > 0;
 
     }
 

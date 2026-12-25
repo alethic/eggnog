@@ -33,7 +33,8 @@ namespace Eggnog
 
         /// <summary>
         /// Gets the declared body variables in declaration order: name, column type (<c>null</c> when the type was unknown
-        /// at declaration; the compiler reports it), and the variable.
+        /// at declaration; the compiler reports it), and the variable. A rewrite's class variable is in its head item
+        /// only.
         /// </summary>
         public List<(string Name, ColumnType? Type, Term Variable)> Variables { get; } = new();
 

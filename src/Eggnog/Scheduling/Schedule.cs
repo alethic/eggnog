@@ -100,9 +100,9 @@ namespace Eggnog
         /// stepped starts afresh.
         /// </para>
         /// <para>
-        /// As egglog at 5e655cae, a rule's query matches subsumed rows too, and a rule whose head uses no variable of its
-        /// body cannot be scheduled. The matches offered hold classes as their canonical members in the scope, where
-        /// egglog's left matches keep the ids they were found with.
+        /// As egglog at 5e655cae, a rule's query matches subsumed rows too, and a rule whose match holds no value (<see
+        /// cref="RuleMatches"/>) cannot be scheduled. The matches offered hold classes as their canonical members in
+        /// the scope, where egglog's left matches keep the ids they were found with.
         /// </para>
         /// </remarks>
         /// <param name="scheduler">The scheduler, of the ruleset's graph.</param>
