@@ -87,7 +87,7 @@ ExtractedTerm best = root.Extract(e);                              // (Add (Var 
 | `Scope` | Where facts are written, rules run and reads answered: the root, or a child of a frozen scope (`CreateChild`); writable until frozen (`Freeze`). |
 | `Query` | A reusable conjunctive query (`DefineQuery`), run with `Any`, `Count` or `ForEachMatch`. |
 | `Extractor`, `CostModel` | The cheapest equivalent term of a class (`Scope.Extract`), or several of its variants cheapest first (`Scope.ExtractVariants`, egglog's `(extract x n)`), under a cost model. |
-| `RunOptions`, `RunReport` | Limits for a run (iterations, time, rows), and what it did (iterations, per-rule statistics, steps). |
+| `RunOptions`, `RunReport` | Limits for a run (iterations, time, rows), and what it did (iterations, per-rule statistics, the times of each ruleset, steps); its text is that of egglog's report. |
 
 ## Threads
 

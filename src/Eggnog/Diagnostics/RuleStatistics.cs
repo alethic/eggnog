@@ -19,13 +19,15 @@ namespace Eggnog
         /// <param name="iterationsWithMatches">The iterations in which the rule matched.</param>
         /// <param name="plan">The rule's query plan as the engine reports it; <c>null</c> unless
         /// <see cref="EGraphOptions.RecordPlans"/> is set.</param>
-        internal RuleStatistics(Rule rule, long matches, TimeSpan searchTime, int iterationsWithMatches, string? plan)
+        /// <param name="searched">Whether the engine searched for the rule's matches in an iteration.</param>
+        internal RuleStatistics(Rule rule, long matches, TimeSpan searchTime, int iterationsWithMatches, string? plan, bool searched = true)
         {
             Rule = rule;
             Matches = matches;
             SearchTime = searchTime;
             IterationsWithMatches = iterationsWithMatches;
             Plan = plan;
+            Searched = searched;
         }
 
         /// <summary>
@@ -54,6 +56,14 @@ namespace Eggnog
         /// unless <see cref="EGraphOptions.RecordPlans"/> is set, or when no variant of the rule ran.
         /// </summary>
         public string? Plan { get; }
+
+        /// <summary>
+        /// Gets whether the engine searched for the rule's matches in an iteration. Like egglog's, it leaves a rule
+        /// out of an iteration when a constraint of its query selects no row of a table
+        /// (core-relations/src/query.rs:248-256). egglog's report has no entry for a rule left out of them all, so
+        /// <see cref="RunReport.ToString"/> has no line for it.
+        /// </summary>
+        internal bool Searched { get; }
 
         /// <summary>
         /// Renders the statistics: <c>lower uuid: 2 matches in 1 iterations, 0.1 ms</c>.

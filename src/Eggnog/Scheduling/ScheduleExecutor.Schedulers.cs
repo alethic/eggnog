@@ -22,7 +22,8 @@ namespace Eggnog
         /// egglog's <c>step_rules_with_scheduler</c> (<c>src/scheduler.rs</c>). The queries of the rules whose scheduler
         /// asked for new matches run in one engine iteration; the scheduler chooses among each rule's matches, those left
         /// first; the chosen ones go to the rules' worklists; and every rule's action rule runs in a second iteration.
-        /// One step counts as one iteration, one with no rule too.
+        /// One step counts as one iteration, one with no rule too, and the times of both iterations count for the
+        /// ruleset.
         /// </summary>
         /// <param name="scope">The scope.</param>
         /// <param name="scheduler">The scheduler.</param>
@@ -79,6 +80,7 @@ namespace Eggnog
             if (rules.Count == 0)
             {
                 Statistics.Iterations++;
+                AccountTimes(ruleset, Relations.RuleSetReport.Empty, TimeSpan.Zero);
                 RecordStep(RunStepKind.Iteration, scope, false, Stopwatch.GetElapsedTime(started), null);
                 HoldBackUnlessStopping(scope, scheduler, state, names, ruleset);
                 return false;
@@ -86,7 +88,7 @@ namespace Eggnog
 
             var queries = new LoweredRule[rules.Count];
             var buffers = new Dictionary<int, SchedulerMatchBuffer>();
-            var queried = RunQueries(scope, state, scheduled, queries, buffers);
+            var queried = RunQueries(scope, state, ruleset, scheduled, queries, buffers);
             if (Choose(scope, scheduler, state, ruleset, names, scheduled, queries, buffers) > 0)
             {
                 try
@@ -121,7 +123,7 @@ namespace Eggnog
                 throw FailRun(scope, panic);
             }
 
-            var changed = Account(scope, actions, iteration, Stopwatch.GetElapsedTime(started));
+            var changed = Account(scope, ruleset, actions, iteration, Stopwatch.GetElapsedTime(started));
             if (queried is not null)
                 AccountQueries(rules, queries, queried);
 
@@ -157,11 +159,12 @@ namespace Eggnog
 
         /// <summary>
         /// Runs, in one engine iteration, the queries of the rules whose scheduler asked for new matches at the last step
-        /// (all of them at the first), each into its own buffer. Their time counts in the run's totals.
+        /// (all of them at the first), each into its own buffer. Their time counts for the run and for the ruleset, as
+        /// in egglog's report of a step (<c>src/scheduler.rs</c>, 255-269).
         /// </summary>
         /// <returns>The iteration's report; <c>null</c> when no query ran.</returns>
-        Relations.RuleSetReport? RunQueries(Scope scope, SchedulerState state, ScheduledRule[] scheduled, LoweredRule[] queries,
-            Dictionary<int, SchedulerMatchBuffer> buffers)
+        Relations.RuleSetReport? RunQueries(Scope scope, SchedulerState state, Ruleset ruleset, ScheduledRule[] scheduled,
+            LoweredRule[] queries, Dictionary<int, SchedulerMatchBuffer> buffers)
         {
             var engine = scope.Engine;
             var ids = new List<Relations.EGraphRuleId>(scheduled.Length);
@@ -196,9 +199,7 @@ namespace Eggnog
                 runtime.SchedulerMatches = null;
             }
 
-            Statistics.SearchTime += iteration.Report.SearchAndApplyTime;
-            Statistics.MergeTime += iteration.Report.MergeTime;
-            Statistics.RebuildTime += iteration.RebuildTime;
+            AccountTimes(ruleset, iteration.Report, iteration.RebuildTime);
             return iteration.Report;
         }
 

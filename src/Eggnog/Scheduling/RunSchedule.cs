@@ -25,7 +25,7 @@ namespace Eggnog
 
         /// <inheritdoc />
         internal override bool Execute(ScheduleExecutor executor, Scope scope) =>
-            executor.RunIteration(scope, ScheduleExecutor.RulesFor(Rulesets, scope));
+            executor.RunIteration(scope, Rulesets.Length == 1 ? Rulesets[0] : null, ScheduleExecutor.RulesFor(Rulesets, scope));
 
         /// <inheritdoc />
         internal override void Collect(ISet<Ruleset> rulesets, ICollection<Fact> conditions)

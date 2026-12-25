@@ -37,6 +37,12 @@ namespace Eggnog
         public Dictionary<Rule, RuleStatisticsBuilder> Rules = new();
 
         /// <summary>
+        /// The engine's times of every ruleset that an iteration ran on its own, each updated in place through a
+        /// reference to its value.
+        /// </summary>
+        public Dictionary<Ruleset, RulesetStatisticsBuilder> Rulesets = new();
+
+        /// <summary>
         /// The engine's search-and-apply time.
         /// </summary>
         public TimeSpan SearchTime;

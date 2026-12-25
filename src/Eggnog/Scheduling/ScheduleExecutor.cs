@@ -145,19 +145,24 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Runs one engine iteration of <paramref name="rules"/> in <paramref name="scope"/>.
+        /// Runs one engine iteration of <paramref name="rules"/> in <paramref name="scope"/>. Without a rule to run
+        /// there is none, and <paramref name="ruleset"/> gets zero times, as an empty ruleset does in egglog's report.
         /// </summary>
         /// <param name="scope">The scope.</param>
+        /// <param name="ruleset">Their ruleset; <c>null</c> when the schedule names several, or none.</param>
         /// <param name="rules">The rules.</param>
         /// <returns>Whether the iteration changed the scope (its rules' writes or the rebuild).</returns>
         /// <exception cref="RuleEvaluationException">An evaluation failure, which leaves the scope usable
         /// (<see cref="FailRun"/>).</exception>
-        public bool RunIteration(Scope scope, IReadOnlyList<CompiledRule> rules)
+        public bool RunIteration(Scope scope, Ruleset? ruleset, IReadOnlyList<CompiledRule> rules)
         {
             BeforeStep(scope);
             rules = Permitted(scope, rules);
             if (rules.Count == 0)
+            {
+                AccountTimes(ruleset, Relations.RuleSetReport.Empty, TimeSpan.Zero);
                 return false;
+            }
 
             var engine = scope.Engine;
             engine.EnsureClean();
@@ -178,7 +183,7 @@ namespace Eggnog
                 throw FailRun(scope, panic);
             }
 
-            return Account(scope, lowered, iteration, Stopwatch.GetElapsedTime(started));
+            return Account(scope, ruleset, lowered, iteration, Stopwatch.GetElapsedTime(started));
         }
 
         /// <summary>
@@ -198,14 +203,16 @@ namespace Eggnog
 
         /// <summary>
         /// Accounts for one iteration in <paramref name="scope"/>: counts it, adds each variant's matches and time to its
-        /// rule's statistics (a variant of no rule adds only time), sums the engine times, and records the step.
+        /// rule's statistics (a variant of no rule adds only time), sums the engine times (<see cref="AccountTimes"/>),
+        /// and records the step.
         /// </summary>
         /// <param name="scope">The scope the iteration ran in.</param>
+        /// <param name="ruleset">The ruleset it ran; <c>null</c> when it ran several.</param>
         /// <param name="lowered">The variants the iteration ran.</param>
         /// <param name="iteration">What the engine did.</param>
         /// <param name="elapsed">The iteration's wall time.</param>
         /// <returns>Whether the iteration changed the scope (its rules' writes or the rebuild).</returns>
-        bool Account(Scope scope, LoweredRule[] lowered, EngineIteration iteration, TimeSpan elapsed)
+        bool Account(Scope scope, Ruleset? ruleset, LoweredRule[] lowered, EngineIteration iteration, TimeSpan elapsed)
         {
             Statistics.Iterations++;
             var report = iteration.Report;
@@ -232,14 +239,32 @@ namespace Eggnog
                     matched.Add(new RuleStatistics(rule, matches, searchTime, 1, plan));
             }
 
-            Statistics.SearchTime += report.SearchAndApplyTime;
-            Statistics.MergeTime += report.MergeTime;
-            Statistics.RebuildTime += iteration.RebuildTime;
+            AccountTimes(ruleset, report, iteration.RebuildTime);
             var changed = iteration.Changed || iteration.RebuildChanged;
             Statistics.LastTopStepChanged = changed;
             Statistics.TopChanged |= changed;
             RecordStep(RunStepKind.Iteration, scope, changed, elapsed, matched);
             return changed;
+        }
+
+        /// <summary>
+        /// Adds the times of one engine iteration to the run's and to those of the ruleset it ran: egglog makes the
+        /// iteration's report under the ruleset's name (<c>singleton</c>, egglog-reports/src/lib.rs:230-253) and unites
+        /// it with the run's (<c>union</c>, 260-281).
+        /// </summary>
+        /// <param name="ruleset">The ruleset; <c>null</c> when the schedule names several, or none: egglog runs several
+        /// as a combined ruleset and reports them under its name, which a schedule does not have, so they count only in
+        /// the run's times.</param>
+        /// <param name="report">The engine's report, <see cref="Relations.RuleSetReport.Empty"/> when there was no rule
+        /// to run.</param>
+        /// <param name="rebuildTime">The time the rebuild took.</param>
+        void AccountTimes(Ruleset? ruleset, Relations.RuleSetReport report, TimeSpan rebuildTime)
+        {
+            Statistics.SearchTime += report.SearchAndApplyTime;
+            Statistics.MergeTime += report.MergeTime;
+            Statistics.RebuildTime += rebuildTime;
+            if (ruleset is not null)
+                CollectionsMarshal.GetValueRefOrAddDefault(Statistics.Rulesets, ruleset, out _).Add(report.SearchAndApplyTime, report.MergeTime, rebuildTime);
         }
 
         /// <summary>
@@ -329,11 +354,15 @@ namespace Eggnog
             foreach (var (rule, builder) in Statistics.Rules)
                 rules.Add(rule, builder.Build(rule));
 
+            var rulesets = new Dictionary<Ruleset, RulesetStatistics>(Statistics.Rulesets.Count, ReferenceEqualityComparer.Instance);
+            foreach (var (ruleset, builder) in Statistics.Rulesets)
+                rulesets.Add(ruleset, builder.Build(ruleset));
+
             var saturated = reason == RunStopReason.Completed && Statistics.LastTopStepChanged == false;
             IReadOnlyList<RunStep> steps = Statistics.Steps is { } recorded ? recorded.AsReadOnly() : Array.Empty<RunStep>();
             return new RunReport(Statistics.Iterations, Statistics.TopChanged, saturated, reason, clock.Elapsed,
-                new ReadOnlyDictionary<Rule, RuleStatistics>(rules), Statistics.SearchTime, Statistics.MergeTime, Statistics.RebuildTime, steps,
-                Statistics.HeldBack);
+                new ReadOnlyDictionary<Rule, RuleStatistics>(rules), new ReadOnlyDictionary<Ruleset, RulesetStatistics>(rulesets),
+                Statistics.SearchTime, Statistics.MergeTime, Statistics.RebuildTime, steps, Statistics.HeldBack);
         }
 
         /// <summary>
