@@ -52,7 +52,20 @@ namespace Eggnog.Relations
         public override string ToString()
         {
             var b = new StringBuilder();
-            b.Append(Scan).Append(" key[");
+            AppendTo(b, null);
+            return b.ToString();
+        }
+
+        /// <summary>
+        /// Appends the text of <see cref="ToString"/>, with the names of <paramref name="symbols"/> in place of ids
+        /// (<see cref="PlanText"/>).
+        /// </summary>
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        public void AppendTo(StringBuilder b, SymbolMap? symbols)
+        {
+            Scan.AppendTo(b, symbols);
+            b.Append(" key[");
             for (var i = 0; i < Key.Length; i++)
             {
                 if (i > 0)
@@ -60,7 +73,7 @@ namespace Eggnog.Relations
                 b.Append(Key[i].Index);
             }
 
-            return b.Append(']').ToString();
+            b.Append(']');
         }
 
     }

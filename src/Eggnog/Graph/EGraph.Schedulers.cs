@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 
 namespace Eggnog
@@ -93,16 +94,22 @@ namespace Eggnog
         /// Gets a worklist over <paramref name="keys"/>: one a freed scheduled rule left empty, or a new one, since an
         /// engine table is never freed. Called under the definition lock.
         /// </summary>
-        /// <param name="name">The name of a new worklist.</param>
+        /// <remarks>
+        /// A worklist is an internal table, never entered among the user's table names, so a user's table of the same
+        /// name is another table; its name holds a space, so it is never an egglog symbol. The name has the worklist's
+        /// number and not the rule it is made for, since a worklist serves one rule after another and a recorded plan
+        /// shows the name. egglog names every worklist <c>backend</c> (<c>src/scheduler.rs:343</c>).
+        /// </remarks>
         /// <param name="keys">The column types of the matches.</param>
         /// <returns>The worklist's handle.</returns>
         /// <exception cref="InvalidOperationException">Another thread is using the writable root.</exception>
-        internal TableHandle TakeWorklist(string name, ColumnType[] keys)
+        internal TableHandle TakeWorklist(ColumnType[] keys)
         {
             if (freeWorklists.TryGetValue(Signature(keys), out var free) && free.Count > 0)
                 return free.Pop();
 
-            return DefineWorklistTable(name, keys, int.MinValue + worklistCount++);
+            var number = worklistCount++;
+            return DefineWorklistTable("$worklist " + number.ToString(CultureInfo.InvariantCulture), keys, int.MinValue + number);
         }
 
         /// <summary>

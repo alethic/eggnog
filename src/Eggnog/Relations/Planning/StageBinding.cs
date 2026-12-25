@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Eggnog.Relations
 {
 
@@ -16,8 +18,28 @@ namespace Eggnog.Relations
     internal readonly record struct StageBinding(ColumnId Column, Variable Variable)
     {
 
-        /// <inheritdoc />
-        public override string ToString() => Column + "->" + Variable;
+        /// <summary>
+        /// Formats as <c>c0-&gt;v1</c>.
+        /// </summary>
+        /// <returns>The text.</returns>
+        public override string ToString()
+        {
+            var b = new StringBuilder();
+            AppendTo(b, null);
+            return b.ToString();
+        }
+
+        /// <summary>
+        /// Appends the text of <see cref="ToString"/>, with the names of <paramref name="symbols"/> in place of ids
+        /// (<see cref="PlanText"/>).
+        /// </summary>
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        public void AppendTo(StringBuilder b, SymbolMap? symbols)
+        {
+            b.Append(Column).Append("->");
+            PlanText.AppendVariable(b, Variable, symbols);
+        }
 
     }
 

@@ -10,8 +10,10 @@ namespace Eggnog.Relations.Tests
     static class PlanLines
     {
 
-        public static string[] Of(PlanTemplate plan) =>
-            plan.ToString()!.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).ToArray();
+        public static string[] Of(PlanTemplate plan) => Of(plan.ToString()!);
+
+        public static string[] Of(string plan) =>
+            plan.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries).Select(l => l.Trim()).ToArray();
 
     }
 

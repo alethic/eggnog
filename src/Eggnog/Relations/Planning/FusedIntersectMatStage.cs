@@ -79,24 +79,23 @@ namespace Eggnog.Relations
         public bool IsBarrier => Mode != MatScanMode.KeyOnly;
 
         /// <summary>
-        /// Formats as <c>Mat m0 KeyOnly bind[c0-&gt;v2] probe[...]</c>, <c>Mat m0 Value[v2] bind[c0-&gt;v4]</c> or
+        /// Appends <c>Mat m0 KeyOnly bind[c0-&gt;v2] probe[...]</c>, <c>Mat m0 Value[v2] bind[c0-&gt;v4]</c> or
         /// <c>Mat m0 Lookup[v0,v2]</c>.
         /// </summary>
-        /// <returns>The text.</returns>
-        public override string ToString()
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        public override void AppendTo(StringBuilder b, SymbolMap? symbols)
         {
-            var b = new StringBuilder();
             b.Append("Mat ").Append(Cover).Append(' ').Append(Mode);
             if (Mode == MatScanMode.Value || Mode == MatScanMode.Lookup)
             {
                 b.Append('[');
-                PlanText.AppendJoined(b, ModeVariables, ",");
+                PlanText.AppendVariables(b, ModeVariables, symbols);
                 b.Append(']');
             }
 
-            PlanText.AppendBind(b, Bind);
-            PlanText.AppendProbes(b, ToIntersect);
-            return b.ToString();
+            PlanText.AppendBind(b, Bind, symbols);
+            PlanText.AppendProbes(b, ToIntersect, symbols);
         }
 
     }

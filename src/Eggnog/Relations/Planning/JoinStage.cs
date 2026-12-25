@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Eggnog.Relations
 {
 
@@ -34,6 +36,24 @@ namespace Eggnog.Relations
         /// Gets the kind of stage.
         /// </summary>
         public JoinStageKind Kind { get; }
+
+        /// <summary>
+        /// Formats the stage with ids.
+        /// </summary>
+        /// <returns>The text.</returns>
+        public sealed override string ToString()
+        {
+            var b = new StringBuilder();
+            AppendTo(b, null);
+            return b.ToString();
+        }
+
+        /// <summary>
+        /// Appends the stage, with the names of <paramref name="symbols"/> in place of ids (<see cref="PlanText"/>).
+        /// </summary>
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        public abstract void AppendTo(StringBuilder b, SymbolMap? symbols);
 
     }
 

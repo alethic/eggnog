@@ -43,15 +43,23 @@ namespace Eggnog.Relations
         public SingleScanSpec[] Scans { get; }
 
         /// <summary>
-        /// Formats as <c>Intersect v0 [a0.c0, a2.c1]</c>.
+        /// Appends <c>Intersect v0 [a0.c0, a2.c1]</c>.
         /// </summary>
-        /// <returns>The text.</returns>
-        public override string ToString()
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        public override void AppendTo(StringBuilder b, SymbolMap? symbols)
         {
-            var b = new StringBuilder();
-            b.Append("Intersect ").Append(Variable).Append(" [");
-            PlanText.AppendJoined(b, Scans, ", ");
-            return b.Append(']').ToString();
+            b.Append("Intersect ");
+            PlanText.AppendVariable(b, Variable, symbols);
+            b.Append(" [");
+            for (var i = 0; i < Scans.Length; i++)
+            {
+                if (i > 0)
+                    b.Append(", ");
+                Scans[i].AppendTo(b, symbols);
+            }
+
+            b.Append(']');
         }
 
     }

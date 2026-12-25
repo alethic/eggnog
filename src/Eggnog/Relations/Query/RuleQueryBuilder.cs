@@ -95,7 +95,7 @@ namespace Eggnog.Relations
         /// <summary>
         /// Creates a variable. egglog's <c>new_var</c> and <c>new_var_named</c>.
         /// </summary>
-        /// <param name="name">A name for reports and plan dumps, or <c>null</c>.</param>
+        /// <param name="name">The name that recorded plans show, or <c>null</c>.</param>
         /// <returns>The variable.</returns>
         public Variable NewVariable(string? name = null)
         {

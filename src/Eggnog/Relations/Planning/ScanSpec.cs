@@ -47,9 +47,20 @@ namespace Eggnog.Relations
         public override string ToString()
         {
             var b = new StringBuilder();
-            b.Append(ToIndex);
-            PlanText.AppendConstraints(b, Constraints);
+            AppendTo(b, null);
             return b.ToString();
+        }
+
+        /// <summary>
+        /// Appends the text of <see cref="ToString"/>, with the names of <paramref name="symbols"/> in place of ids
+        /// (<see cref="PlanText"/>).
+        /// </summary>
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        public void AppendTo(StringBuilder b, SymbolMap? symbols)
+        {
+            ToIndex.AppendTo(b, symbols);
+            PlanText.AppendConstraints(b, Constraints);
         }
 
     }

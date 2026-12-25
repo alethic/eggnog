@@ -573,6 +573,27 @@ explanations, and no record of which rule wrote a row. Two routes find where a f
 Neither route says that leaving a rule out would remove the fact: a fact can come from a chain of rules, or from two
 rules at once. To decide that, run again without the rule's ruleset, on a fresh graph, and compare.
 
+A recorded plan is text: a line for each atom of the body that has conditions to check before the join, such as a
+constant in a column or that the row is not subsumed, then a line for each step of the join, in blocks when the planner
+splits the query (section 3.5). It shows names in place of ids, as egglog's report of a plan does (`Plan::to_report`,
+`core-relations/src/free_join/plan.rs:231-238`, `293-387`): each table's, so two atoms over one table read alike; each
+variable's; and egglog's stand-ins for what has no name, `@xVar(2)` for a variable, such as a row's timestamp, and
+`@RAtomId(0)` for a table. A table's columns are the engine's, by number: the keys, the output, the timestamp, then the
+subsumption cell. In a step of `RunWith`, a rule's plan is that of its action rule over the worklist, which is named by
+a number, `$worklist 0`, where egglog names every worklist `backend` (`src/scheduler.rs:343`).
+
+Two kinds of variable have another name than in egglog. The result of a nested call and the left side of a rewrite have
+a label, `$Wrap0` and `$rw0`, where egglog generates a name from the call, `@Wrap1`. And when a rule equates two terms,
+a declared variable gives the name, of two the one declared first, where egglog's canonicalization keeps the second term
+(`src/core.rs:933-958`): for `(= e (Lit x))` the text has `e`, and egglog's report `@Lit1`.
+
+egglog's report is a structured value of the steps alone, written as JSON, which only its profiler page lays out for
+reading (`profile-viz/index.html:660-705`). The text is no copy of that page, which writes a variable's column as if it
+were the variable's value (`edge.y = 1`). egglog panics on a plan that splits the query into blocks (`plan.rs:234-236`),
+where the text has every block. egglog would also name the key of a probe wrongly, since it takes positions in the cover
+for columns of the probed table (`plan.rs:349-364`), but no plan that it reports has a probe; the text shows the probed
+columns and the positions.
+
 ### 2.7 Host writes, reads and queries
 
 A scope is written through `Assume(facts)`, `Make(term)` (returns the term's class), `Union(a, b)`, `Subsume(term)` and
