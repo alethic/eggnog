@@ -84,12 +84,16 @@ namespace Eggnog.Tests.Diagnostics
             Assert.True(withoutUnions.MergeTime > TimeSpan.Zero);
         }
 
+        /// <summary>
+        /// egglog's <c>test_print_stats</c> (<c>tests/integration_test.rs</c>, 885-893): the text of a run of a ruleset
+        /// without rules is the ruleset's line, with zero times.
+        /// </summary>
         [Fact]
-        public void TheReportRendersItsOutcome()
+        public void TheReportRendersARulesetWithoutRules()
         {
             var t = new NodeTheory();
             var report = t.Root.Run(t.Rules);
-            Assert.StartsWith("Completed after 0 iterations, saturated, 0 rules, ", report.ToString());
+            Assert.Equal("Ruleset rules: search 0.000s, merge 0.000s, rebuild 0.000s\n", report.ToString());
         }
 
         /// <summary>

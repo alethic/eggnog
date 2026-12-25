@@ -58,6 +58,11 @@ namespace Eggnog.Tests.Scheduling
                 var only = Assert.Single(report.Rules);
                 Assert.Same(testRule, only.Key);
                 Assert.Equal(expectedMatches, only.Value.Matches);
+                Assert.Same(test, Assert.Single(report.Rulesets).Key);
+
+                // egglog's per-rule maps have the rule at every step, the twelfth too, so the text has its line.
+                Assert.Matches(@"\ARule test-rule: search and apply [0-9.]+s, num matches " + expectedMatches
+                    + @"\nRuleset test: search [0-9.]+s, merge [0-9.]+s, rebuild [0-9.]+s\n\z", report.ToString());
 
                 if (report.CanStop)
                     break;

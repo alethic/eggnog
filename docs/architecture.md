@@ -555,11 +555,42 @@ does. Limits and cancellation are checked before every iteration; an iteration c
 overshoots by at most one. Reaching a limit is not an error: the run stops soundly with fewer facts, and
 `RunReport.StopReason` says why.
 
-`RunReport` gives the iterations, whether the run saturated and whether it changed the scope, search, merge and
-rebuild times, and per-rule statistics (matches, search time, iterations with matches, and the plan when
-`EGraphOptions.RecordPlans` is set). With `RecordSteps` it keeps one `RunStep` per iteration; an `Observer` receives
-each step as it happens and may read the scopes of the run. There are no proofs or per-row
-explanations, and no record of which rule wrote a row. Two routes find where a fact came from:
+`RunReport` gives the iterations, whether the run saturated and whether it changed the scope, the search, merge and
+rebuild times of the run and of each ruleset (`Rulesets`), and per-rule statistics (matches, search time, iterations
+with matches, and the plan when `EGraphOptions.RecordPlans` is set). As in egglog's report, every ruleset that ran has
+its times, one without a rule to run with zeros, and a `RunWith` step counts for its ruleset with its queries and its
+actions. An iteration of `Run(a, b)` counts only in the run's times: egglog runs several rulesets in one iteration as a
+combined ruleset and reports them under that one's name, and the rulesets of a `Run` have no such name.
+
+`RunReport.ToString()` is the text egglog prints for a report (`egglog-reports/src/lib.rs:150-213` at 5e655cae): a line
+for each rule, the fastest first, then one for each of `Rulesets`, with the times in seconds to three decimals. As in
+egglog, a rule that the engine left out of every iteration has no line; `Rules` lists it with zeros. The engine leaves a
+rule out of an iteration when it can tell without a search that the rule has no new match, because a constant of its
+query, or the bound that selects the new rows, selects no row of a table. Besides the missing line of a combined
+ruleset, the text differs from egglog's in these ways:
+
+- Rulesets, and rules of equal time, come in the order they first ran, where egglog's come in the order of its hash
+  maps.
+- Two rules of one name have a line each, where egglog, which knows a rule by its name, adds them up in one.
+- A rule's name is cut after 80 UTF-16 units, or 79 where 80 would split a surrogate pair. egglog cuts after 80 bytes
+  and panics when that splits a character.
+- A rule's number of matches is this engine's and may differ from egglog's (decision 6 of
+  [`engine/decisions.md`](engine/decisions.md)).
+- A rule can have a line in egglog's text only, when its query has a constant here that it does not have in egglog and
+  no row has that constant. A class that the caller holds is one, where egglog joins with the row of its global, and so
+  is a container, `BigInt` or `BigRat` constant, which egglog's query computes. Under a scheduler, the unit value in a
+  relation's rows is one too, where egglog's relation is a constructor, so a rule of several facts is left out here
+  while one of its relations is empty.
+- Under a scheduler or in a child, a rule can have a line in either text only. A deleted row that a table still holds
+  can count as a row, and the tables of the two engines hold different ones: the worklist of a removed scheduler serves
+  another here, with its deleted rows, where egglog makes a new one; a child starts without the deleted rows of its
+  parent's tables and worklists, which egglog's `push` copies; and the ancestor rows that a child deletes stay, hidden,
+  where egglog's copy drops them when it compacts. A rule that subsumes matches in full at its first run in a child
+  (section 3.8), where egglog's copy goes on from the parent's last run.
+
+With `RecordSteps` the report keeps one `RunStep` per iteration; an `Observer` receives each step as it happens and may
+read the scopes of the run. There are no proofs or per-row explanations, and no record of which rule wrote a row. Two
+routes find where a fact came from:
 
 - **The first matching step.** Run with `RecordSteps` and `EGraphOptions.RecordPlans`, find the first step whose
   `Rules` lists a rule that derives the fact, and read the rule (`Rule.ToString()`), the facts it reads

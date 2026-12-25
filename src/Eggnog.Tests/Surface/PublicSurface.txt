@@ -644,6 +644,12 @@ sealed class Eggnog.Ruleset
     ValueTuple<Rule, Rule> DefineBiRewrite<TSort : struct, ISort<TSort>>(String name, Func<RuleBuilder, ValueTuple<Term<TSort>, Term<TSort>>> define)
     override String ToString()
     static Schedule op_Implicit(Ruleset ruleset)
+sealed class Eggnog.RulesetStatistics
+    Ruleset Ruleset { get }
+    TimeSpan MergeTime { get }
+    TimeSpan RebuildTime { get }
+    TimeSpan SearchTime { get }
+    override String ToString()
 sealed class Eggnog.RunOptions
     Action<RunStep> Observer { get; init }
     Boolean RecordSteps { get; init }
@@ -657,6 +663,7 @@ sealed class Eggnog.RunReport
     Boolean Changed { get }
     Boolean Saturated { get }
     IReadOnlyDictionary<Rule, RuleStatistics> Rules { get }
+    IReadOnlyDictionary<Ruleset, RulesetStatistics> Rulesets { get }
     IReadOnlyList<RunStep> Steps { get }
     Int32 Iterations { get }
     RunStopReason StopReason { get }
