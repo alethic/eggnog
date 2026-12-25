@@ -46,20 +46,83 @@ namespace Eggnog.Relations.Tests
             Assert.Throws<ArgumentException>(() => fx.Schema.Declare(leaf, new FunctionSignature { Inputs = [fx.I64], Output = new TestVecSort("V", e), IsConstructor = true }));
             Assert.Throws<ArgumentException>(() => fx.Schema.Declare(new FunctionId(99), Ctor(e)));
             Assert.False(fx.Schema.IsDeclared(leaf));
-            Assert.Empty(fx.Schema.Sorts);
 
             fx.Schema.Declare(leaf, Ctor(e, fx.I64));
             Assert.True(fx.Schema.IsDeclared(leaf));
-            Assert.Equal(new Sort[] { fx.I64, e }, fx.Schema.Sorts.ToArray());
             Assert.Throws<ArgumentException>(() => fx.Schema.Declare(leaf, Ctor(e, fx.I64)));
+        }
 
-            // A sort's name must be its own; a failed declaration changes nothing.
-            var other = Table(fx, "other", i64, ColumnTy.Id);
-            Assert.Throws<ArgumentException>(() => fx.Schema.Declare(other, Ctor(e, new BaseSort<Int64Codec, long>("i64"))));
-            Assert.Throws<ArgumentException>(() => fx.Schema.Declare(other, Ctor(new EqSort("i64"), fx.I64)));
-            Assert.Throws<ArgumentException>(() => fx.Schema.Declare(other, Ctor(new EqSort("E"), fx.I64)));
-            Assert.False(fx.Schema.IsDeclared(other));
-            Assert.Equal(2, fx.Schema.Sorts.Count);
+        [Fact]
+        public void SortsOfOneNameExtractTheirOwnTerms()
+        {
+            // A sort is its object, and its name a label: two e-class sorts named E keep their constructors, classes
+            // and costs apart, also where a term of one holds a term of the other.
+            var fx = new ExtractionFixture();
+            var first = new EqSort("E");
+            var second = new EqSort("E");
+            var a = fx.Constructor("A", first, 2);
+            var b = fx.Constructor("B", second, 3);
+            var wrap = fx.Constructor("Wrap", second, 1, first);
+            var x = fx.Make(a);
+            var y = fx.Make(b);
+            var z = fx.Make(wrap, x);
+
+            Assert.Equal(new Sort[] { first, second }, Extractor.ComputeCostsFromRootSorts(fx.Schema).RootSorts);
+            foreach (var extractor in new[] { Extractor.ComputeCostsFromRootSorts(fx.Schema), Extractor.CreateOnDemand(fx.Schema) })
+            {
+                var term = extractor.ExtractTerm(first, x);
+                Assert.Equal(("(A)", 2UL), (term.ToString(), term.Cost));
+                Assert.Same(first, term.Sort);
+                term = extractor.ExtractTerm(second, y);
+                Assert.Equal(("(B)", 3UL), (term.ToString(), term.Cost));
+                Assert.Same(second, term.Sort);
+                term = extractor.ExtractTerm(second, z);
+                Assert.Equal(("(Wrap (A))", 3UL), (term.ToString(), term.Cost));
+                Assert.Same(second, term.Sort);
+                Assert.Same(first, term.Child(0).Sort);
+
+                // A class of one sort is no class of the other.
+                Assert.False(extractor.TryGetCost(second, x, out _));
+                Assert.False(extractor.TryGetCost(first, y, out _));
+            }
+
+            // Rooted at the first sort, an extractor reads its constructor alone; rooted at the second, all three,
+            // since Wrap leads from it to the first.
+            Assert.Equal(1, Extractor.ComputeCostsFromRootSorts(fx.Schema, [first]).NodeCount);
+            Assert.Equal(3, Extractor.ComputeCostsFromRootSorts(fx.Schema, [second]).NodeCount);
+        }
+
+        [Fact]
+        public void SortsOfOneNameReadAValueTheirOwnWay()
+        {
+            // Two base sorts named i64 and two vector sorts named Vec over them: one number, and one vector that holds
+            // it, print and cost as the sort of their column says.
+            var fx = new ExtractionFixture();
+            var e = new EqSort("E");
+            var hex = new BaseSort<Int64Codec, long>("i64", value => $"0x{value:x}");
+            var numbers = new TestVecSort("Vec", fx.I64);
+            var hexes = new TestVecSort("Vec", hex);
+            var i64 = fx.ColumnOf(fx.I64);
+            var both = fx.EGraph.AddTable(new FunctionConfig
+            {
+                Schema = [i64, i64, ColumnTy.Id, ColumnTy.Id, ColumnTy.Id],
+                Default = DefaultVal.FreshId,
+                Merge = MergeFn.UnionId,
+                Name = "Both",
+            });
+            fx.Schema.Declare(both, Ctor(e, fx.I64, hex, numbers, hexes));
+
+            var ten = fx.Int(10);
+            var items = fx.EGraph.GetContainerValue(new VecContainer(false, ten.Rep));
+            var x = fx.Make(both, ten, ten, items, items);
+            var costs = CostModel.Default.WithBaseValueCost(hex, 5).WithContainerCost(hexes, 7);
+            foreach (var extractor in new[] { Extractor.ComputeCostsFromRootSorts(fx.Schema, null, costs), Extractor.CreateOnDemand(fx.Schema, costs) })
+            {
+                var term = extractor.ExtractTerm(e, x);
+                Assert.Equal("(Both 10 0xa (vec-of 10) (vec-of 0xa))", term.ToString());
+                Assert.Equal([1UL, 5UL, 1UL, 7UL + 5], term.Children.ToArray().Select(child => child.Cost).ToArray());
+                Assert.Equal(1UL + (1 + 5 + 1 + 12), term.Cost);
+            }
         }
 
         [Fact]

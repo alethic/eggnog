@@ -919,6 +919,9 @@ whose arguments got there before it. The on-demand form, which the library uses,
 from what it is asked about, finding each class's nodes through the cached index on its constructors' output columns,
 and extends its graph as later questions reach further; each answer depends only on the rows below the class asked
 about, so it is a from-scratch extractor's, rooted at the sort asked about as egglog's `extract` command roots its own.
+The extractor finds a sort by its object, which the typed API gives it in place of a name, so two sorts of one name are
+two sorts to it. egglog's extractor keys its tables by the sort's name (`src/extract.rs:132-140`) and needs no check,
+because egglog's typechecker refuses a second sort of a name (`src/typechecking.rs:257-269`).
 Over a context, a class's nodes are the rows the context sees, in the order its scan meets them. An `ExtractionWatch`
 records the versions of what the extractor read, so a stale extractor throws instead of answering.
 

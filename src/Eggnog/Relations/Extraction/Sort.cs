@@ -11,8 +11,10 @@ namespace Eggnog.Relations
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A sort is identified by reference; its <see cref="Name"/> must be unique within an <see cref="ExtractionSchema"/>,
-    /// as egglog keys sorts by name. The hierarchy is closed: only this assembly derives from it.
+    /// A sort is identified by reference, and its <see cref="Name"/> is only a label: two sorts of one name are as
+    /// distinct as any two. egglog's extractor keys its tables by the sort's name (src/extract.rs:132-140) and needs no
+    /// check, because egglog's typechecker refuses a second sort of a name (src/typechecking.rs:257-269). The hierarchy
+    /// is closed: only this assembly derives from it.
     /// </para>
     /// <para>
     /// Immutable and thread-safe.

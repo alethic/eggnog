@@ -13,8 +13,8 @@ namespace Eggnog.Relations
     /// <remarks>
     /// <para>
     /// Declare each function extraction should see with <see cref="Declare"/>. Functions are kept in function id order,
-    /// which is the e-graph's declaration order and egglog's iteration order over its functions. Sorts are registered as
-    /// declarations mention them; names must be unique, as egglog identifies sorts by name.
+    /// which is the e-graph's declaration order and egglog's iteration order over its functions. Their sorts are told
+    /// apart by object, whatever their names (<see cref="Sort"/>).
     /// </para>
     /// <para>
     /// An <see cref="Extractor"/> reads the schema when it is created; declarations made later do not affect it. Not
@@ -25,8 +25,6 @@ namespace Eggnog.Relations
     {
 
         readonly List<ExtractionFunction?> functions;
-        readonly List<Sort> sorts;
-        readonly Dictionary<string, Sort> sortsByName;
 
         /// <summary>
         /// Initializes a schema with no declarations for <paramref name="egraph"/>.
@@ -38,8 +36,6 @@ namespace Eggnog.Relations
 
             EGraph = egraph;
             functions = new List<ExtractionFunction?>();
-            sorts = new List<Sort>();
-            sortsByName = new Dictionary<string, Sort>(StringComparer.Ordinal);
         }
 
         /// <summary>
@@ -48,20 +44,14 @@ namespace Eggnog.Relations
         public EGraph EGraph { get; }
 
         /// <summary>
-        /// Gets the sorts the declarations mention, inner sorts of containers included, in the order they were first
-        /// mentioned.
-        /// </summary>
-        public IReadOnlyList<Sort> Sorts => sorts;
-
-        /// <summary>
         /// Declares the sorts and extraction annotations of <paramref name="function"/>.
         /// </summary>
         /// <param name="function">A function of <see cref="EGraph"/>, not yet declared here.</param>
         /// <param name="signature">Its declaration.</param>
         /// <exception cref="ArgumentException">The function is not declared in the e-graph or is already declared here; a
-        /// sort does not fit its column, or its name belongs to another sort; the number of input sorts is not the number
-        /// of keys; a constructor's output, or a view's last input, is not an e-class sort; or a view's term constructor
-        /// is not a function of the e-graph.</exception>
+        /// sort does not fit its column; the number of input sorts is not the number of keys; a constructor's output,
+        /// or a view's last input, is not an e-class sort; or a view's term constructor is not a function of the
+        /// e-graph.</exception>
         public void Declare(FunctionId function, FunctionSignature signature)
         {
             ArgumentNullException.ThrowIfNull(signature);
@@ -110,18 +100,6 @@ namespace Eggnog.Relations
                 termName = EGraph.GetFunctionName(termConstructor);
             }
 
-            var mentioned = new List<Sort>();
-            foreach (var sort in columns)
-                CollectSorts(sort, mentioned);
-
-            foreach (var sort in mentioned)
-                if (sortsByName.TryGetValue(sort.Name, out var existing) && ReferenceEquals(existing, sort) == false)
-                    throw new ArgumentException($"Another sort is already named {sort.Name}.", nameof(signature));
-
-            foreach (var sort in mentioned)
-                if (sortsByName.TryAdd(sort.Name, sort))
-                    sorts.Add(sort);
-
             while (functions.Count <= function.Rep)
                 functions.Add(null);
 
@@ -160,22 +138,6 @@ namespace Eggnog.Relations
                 return functions[function.Rep]!;
 
             throw new ArgumentException($"Function {function} is not declared in this extraction schema.", nameof(function));
-        }
-
-        /// <summary>
-        /// Appends <paramref name="sort"/> and, for a container sort, its inner sorts, depth first, skipping sorts already
-        /// listed.
-        /// </summary>
-        static void CollectSorts(Sort sort, List<Sort> mentioned)
-        {
-            foreach (var listed in mentioned)
-                if (ReferenceEquals(listed, sort))
-                    return;
-
-            mentioned.Add(sort);
-            if (sort is ContainerSort container)
-                foreach (var inner in container.InnerSorts)
-                    CollectSorts(inner ?? throw new ArgumentException($"Container sort {sort.Name} has a null inner sort."), mentioned);
         }
 
     }

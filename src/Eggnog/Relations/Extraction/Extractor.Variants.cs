@@ -33,7 +33,6 @@ namespace Eggnog.Relations
         /// <param name="dag">The DAG to extract into.</param>
         /// <returns>The variants, cheapest first.</returns>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
-        /// <exception cref="ArgumentException">The extractor knows a different sort of the same name.</exception>
         /// <exception cref="InvalidOperationException">The e-graph changed since the extractor was created, or an earlier
         /// query failed.</exception>
         public IReadOnlyList<ExtractionResult> ExtractVariants(Sort sort, Value value, int count, TermDag dag)
@@ -41,7 +40,7 @@ namespace Eggnog.Relations
             ArgumentNullException.ThrowIfNull(sort);
             ArgumentNullException.ThrowIfNull(dag);
             ArgumentOutOfRangeException.ThrowIfNegative(count);
-            using var scope = Enter(sort);
+            using var scope = Enter();
 
             var builder = new TermDagBuilder(this, dag);
             var variants = ExtractVariantsCore<TermDagBuilder, TermId>(sort, value, count, ref builder);
@@ -80,14 +79,13 @@ namespace Eggnog.Relations
         /// <param name="count">The number of variants wanted; at least 0.</param>
         /// <returns>The variants, cheapest first.</returns>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative.</exception>
-        /// <exception cref="ArgumentException">The extractor knows a different sort of the same name.</exception>
         /// <exception cref="InvalidOperationException">The e-graph changed since the extractor was created, or an earlier
         /// query failed.</exception>
         public IReadOnlyList<ExtractedTerm> ExtractVariantTerms(Sort sort, Value value, int count)
         {
             ArgumentNullException.ThrowIfNull(sort);
             ArgumentOutOfRangeException.ThrowIfNegative(count);
-            using var scope = Enter(sort);
+            using var scope = Enter();
 
             var builder = new ExtractedTermBuilder(this);
             var variants = ExtractVariantsCore<ExtractedTermBuilder, ExtractedTerm>(sort, value, count, ref builder);

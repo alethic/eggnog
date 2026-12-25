@@ -130,7 +130,7 @@ namespace Eggnog.Relations
         {
             function = default;
             row = [];
-            using var scope = Enter(sort);
+            using var scope = Enter();
             var found = TryResolve(sort, value, out var index, out var canonical, out _);
             var node = -1;
             if (found)
