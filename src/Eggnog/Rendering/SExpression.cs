@@ -42,7 +42,9 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Renders a rule as written: <c>(rule (body…) (head…) :ruleset name)</c>, with <c>:naive</c> for a naive rule.
+        /// Renders a rule as written: <c>(rule (body…) (head…) :ruleset rules :name "name")</c>, with <c>:naive</c> for
+        /// a naive rule. The options are in the order egglog prints them, and the name is unescaped, as there
+        /// (egglog-ast/src/generic_ast_helpers.rs:63-83).
         /// </summary>
         /// <param name="rule">The rule.</param>
         /// <returns>The rendering.</returns>
@@ -104,7 +106,7 @@ namespace Eggnog
                 }
             }
 
-            builder.Append(") :ruleset ").Append(rule.Ruleset.Name);
+            builder.Append(") :ruleset ").Append(rule.Ruleset.Name).Append(" :name \"").Append(rule.Name).Append('"');
             if (rule.IsNaive)
                 builder.Append(" :naive");
 

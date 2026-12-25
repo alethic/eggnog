@@ -352,7 +352,7 @@ namespace Eggnog.Tests.Values
                 var (l, i) = r.Vars<NodeList, Node>("l", "i");
                 r.Rewrite(multiplyBy.Of(l, i), listMap.Of(l, Primitives.UnstableFn<Node, Node>(mul).Of(i)));
             });
-            Assert.Equal("(rule ((= $rw0 (list-multiply-by l i))) ((union $rw0 (list-map-math l (unstable-fn \"Mul\" i)))) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((= $rw0 (list-multiply-by l i))) ((union $rw0 (list-map-math l (unstable-fn \"Mul\" i)))) :ruleset rules :name \"multiply\")", rule.ToString());
 
             // (let $doubled-x (list-multiply-by $x (Num 2)))
             var doubledX = graph.Root.Make(multiplyBy.Of(x, num.Of(2L)));

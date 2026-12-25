@@ -222,10 +222,13 @@ namespace Eggnog
         /// request keeps the pools flat only by reusing their constants.
         /// </remarks>
         /// <param name="ruleset">The ruleset that schedules it.</param>
-        /// <param name="name">The rule's name.</param>
+        /// <param name="name">The rule's name, unique among the rules of the ruleset that this scope has: its local
+        /// ones, its ancestors', and the global ones, a child having those its parent had when it was made. Otherwise
+        /// as for <see cref="Ruleset.DefineRule"/>.</param>
         /// <param name="define">Collects the rule.</param>
         /// <returns>The rule.</returns>
-        /// <exception cref="ArgumentException">The ruleset belongs to another graph, or the name is empty.</exception>
+        /// <exception cref="ArgumentException">The ruleset belongs to another graph, or the name is empty or
+        /// taken.</exception>
         /// <exception cref="InvalidOperationException">The scope is frozen, faulted, or in use on another thread; or the
         /// call comes from a primitive, lattice, filter or cost function.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
@@ -265,6 +268,7 @@ namespace Eggnog
                 lock (Graph.DefinitionLock)
                 {
                     var rule = RuleCompiler.Compile(Graph, builder.Draft, ruleset, this);
+                    RefuseTakenNames(ruleset, nameof(name), rule);
                     AddLocal(rule);
                     return rule.Rule;
                 }
@@ -287,7 +291,8 @@ namespace Eggnog
         /// <param name="define">Called once for each rule with its builder: declares the variables, adds the conditions
         /// (When and Where) and returns the two sides, each of which must be a pattern.</param>
         /// <returns>The two rules.</returns>
-        /// <exception cref="ArgumentException">The ruleset belongs to another graph, or the name is empty.</exception>
+        /// <exception cref="ArgumentException">The ruleset belongs to another graph, or the name is empty, or one of
+        /// the two rules' names is taken, as for <see cref="DefineRule"/>; neither rule is registered.</exception>
         /// <exception cref="InvalidOperationException">As for <see cref="DefineRule"/>.</exception>
         /// <exception cref="ObjectDisposedException">The scope is disposed.</exception>
         /// <exception cref="RuleDefinitionException">A rule is not valid; nothing is registered.</exception>
@@ -319,6 +324,7 @@ namespace Eggnog
                 lock (Graph.DefinitionLock)
                 {
                     var (first, second) = BiRewrite.Compile(Graph, forward, backward, ruleset, this);
+                    RefuseTakenNames(ruleset, nameof(name), first, second);
                     AddLocal(first);
                     AddLocal(second);
                     return (first.Rule, second.Rule);
@@ -327,6 +333,48 @@ namespace Eggnog
             finally
             {
                 Exit(true);
+            }
+        }
+
+        /// <summary>
+        /// The last check of a definition: refuses its compiled rules, freeing them all, when the name of one is that
+        /// of a rule of their ruleset that this scope has. egglog's <c>add_rule</c> likewise looks a rule's name up in
+        /// its ruleset once the rule is built (src/lib.rs:1143-1163); the text is egglog 3.0.0's (src/lib.rs:2920-2921
+        /// at 8879605c). Called under the graph's definition lock, before the rules are added; for global rules, on the
+        /// root.
+        /// </summary>
+        /// <remarks>
+        /// The scope has the rules that a run in it steps (<see cref="ScheduleExecutor.RulesFor"/>), except, in a
+        /// child, the global ones that its parent did not have when it was made: a child is a copy of its parent as it
+        /// was then, though a run in it steps those too. egglog leaves a refused rule in its backend, and adds a
+        /// birewrite's first rule before it refuses the second; here the refused rules are freed, and a birewrite adds
+        /// both or neither, since its call returns both.
+        /// </remarks>
+        /// <param name="ruleset">The rules' ruleset.</param>
+        /// <param name="parameter">The name of the definition's parameter, for the exception.</param>
+        /// <param name="added">The compiled rules, in the order egglog would add them.</param>
+        /// <exception cref="ArgumentException">A name is taken.</exception>
+        internal void RefuseTakenNames(Ruleset ruleset, string parameter, params CompiledRule[] added)
+        {
+            var rules = ScheduleExecutor.RulesFor([ruleset], this);
+            foreach (var rule in added)
+            {
+                if (rule.IsCallback)
+                    continue;
+
+                foreach (var other in rules)
+                {
+                    if (string.Equals(other.Rule.Name, rule.Rule.Name, StringComparison.Ordinal) == false || other.IsCallback)
+                        continue;
+
+                    if (other.Rule.Owner is null && other.Serial > lastGlobalRule)
+                        continue;
+
+                    foreach (var refused in added)
+                        refused.Variants.Free(Graph);
+
+                    throw new ArgumentException($"Rule already exists: {rule.Rule.Name}", parameter);
+                }
             }
         }
 

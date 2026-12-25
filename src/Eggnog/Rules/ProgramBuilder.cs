@@ -130,8 +130,8 @@ namespace Eggnog
 
         /// <summary>
         /// Checks the draft as <see cref="Build"/> does, short of interning its constants: what a definition of several
-        /// rules runs on a rule before it interns any constant, so that a refused definition registers and interns none.
-        /// The builder is spent afterwards.
+        /// rules runs on a rule before it interns any constant, so that a definition with an invalid rule registers and
+        /// interns none. The builder is spent afterwards.
         /// </summary>
         /// <exception cref="RuleDefinitionException">The draft is not a valid rule.</exception>
         public void Check()

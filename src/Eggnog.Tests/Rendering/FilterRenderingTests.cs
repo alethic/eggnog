@@ -26,7 +26,7 @@ namespace Eggnog.Tests.Rendering
                 r.Then(flag.Of(Int64Primitives.GreaterOrEqual.Of(x, 3L)));
             });
 
-            Assert.Equal("(rule ((num x) (< x 5)) ((flag (bool->= x 3))) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((num x) (< x 5)) ((flag (bool->= x 3))) :ruleset rules :name \"small\")", rule.ToString());
         }
 
         [Fact]
@@ -47,7 +47,7 @@ namespace Eggnog.Tests.Rendering
             });
 
             Assert.Equal(
-                "(rule ((= d (dom p)) (pick p v) (set-contains d v) (set-not-contains d p) (!= p v)) ((pick v p)) :ruleset rules)",
+                "(rule ((= d (dom p)) (pick p v) (set-contains d v) (set-not-contains d p) (!= p v)) ((pick v p)) :ruleset rules :name \"pick\")",
                 rule.ToString());
         }
 
@@ -65,7 +65,7 @@ namespace Eggnog.Tests.Rendering
                 r.Then(t.Num.Of(x));
             });
 
-            Assert.Equal("(rule ((num x) (flag b) (guard b) (guard (and b (bool-= x 1)))) ((num x)) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((num x) (flag b) (guard b) (guard (and b (bool-= x 1)))) ((num x)) :ruleset rules :name \"guards\")", rule.ToString());
         }
 
     }

@@ -49,7 +49,8 @@ namespace Eggnog
 
         /// <summary>
         /// Renders the rule as written, as an s-expression:
-        /// <c>(rule ((= e (UuidEq p v)) (form (Query) p "uuid-lower")) ((union e (StrEq p v))) :ruleset rewrite)</c>.
+        /// <c>(rule ((= e (UuidEq p v)) (form (Query) p "uuid-lower")) ((union e (StrEq p v))) :ruleset rewrite
+        /// :name "lower uuid")</c>.
         /// </summary>
         /// <returns>The rendering.</returns>
         public override string ToString() => SExpression.Render(this);

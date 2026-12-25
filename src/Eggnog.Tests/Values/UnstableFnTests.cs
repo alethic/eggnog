@@ -128,7 +128,7 @@ namespace Eggnog.Tests.Values
                 r.Then(output.Of(0L).Is(Primitives.UnstableApp<long, long>().Of(f, 1L)));
             });
 
-            Assert.Equal("(rule ((= n (Leaf f))) ((set (out 0) (unstable-app f 1))) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((= n (Leaf f))) ((set (out 0) (unstable-app f 1))) :ruleset rules :name \"apply\")", rule.ToString());
 
             // A container costs its elements', as egglog's: repro-738-fn-sort.egg extracts (unstable-fn "fn" (x)) at 1.
             Assert.Equal("(Leaf (unstable-fn \"+\" 2))", graph.Root.Extract(x).ToString());

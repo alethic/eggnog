@@ -96,7 +96,7 @@ namespace Eggnog.Tests.Values
 
             Assert.Equal(new Pair<long, long>(2, 1), graph.Root.Get(swapped.Of(1L)));
             Assert.True(graph.Root.Check(swapped.Of(2L).Is(p.Of(2L))));
-            Assert.Equal("(rule ((= x (p k))) ((set (swapped k) (pair (pair-second x) (pair-first x)))) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((= x (p k))) ((set (swapped k) (pair (pair-second x) (pair-first x)))) :ruleset rules :name \"swap\")", rule.ToString());
         }
 
         [Fact]

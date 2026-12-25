@@ -150,7 +150,7 @@ namespace Eggnog.Tests.Values
             Assert.False(graph.Root.TryGet(got.Of(2L), out _));
             Assert.Equal(Map.Of((7L, 70L), (8L, 70L)), graph.Root.Get(grown.Of(1L)));
             Assert.Equal(
-                "(rule ((= x (m k)) (= v (map-get x 7)) (map-not-contains x 8)) ((set (got k) v) (set (grown k) (map-insert x 8 v))) :ruleset rules)",
+                "(rule ((= x (m k)) (= v (map-get x 7)) (map-not-contains x 8)) ((set (got k) v) (set (grown k) (map-insert x 8 v))) :ruleset rules :name \"get\")",
                 rule.ToString());
         }
 

@@ -204,7 +204,7 @@ namespace Eggnog.Tests.Rules
             var value = BigInteger.Pow(10, 30);
             var c = graph.Root.Make(big.Of(value));
 
-            Assert.Equal("(rule ((num x)) ((mark (from-string \"-5\"))) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((num x)) ((mark (from-string \"-5\"))) :ruleset rules :name \"mark\")", rule.ToString());
             Assert.Equal("(Big (from-string \"1000000000000000000000000000000\"))", graph.Root.Extract(c).ToString());
             Assert.Equal("(from-string \"7\")", graph.Values.TypeOf<BigInteger>().Format(7));
         }
@@ -227,7 +227,7 @@ namespace Eggnog.Tests.Rules
                 r.Then(mark.Of(BigIntegerPrimitives.Add.Of(v, new BigInteger(5))));
             });
 
-            Assert.Equal("(rule ((mark v) (!= v (from-string \"7\")) (< v (from-string \"100\"))) ((mark (+ v (from-string \"5\")))) :ruleset rules)",
+            Assert.Equal("(rule ((mark v) (!= v (from-string \"7\")) (< v (from-string \"100\"))) ((mark (+ v (from-string \"5\")))) :ruleset rules :name \"bump\")",
                 rule.ToString());
             Assert.Equal("(from-string \"5\")", ((Term<BigInteger>)new BigInteger(5)).ToString());
             Assert.Equal("(set-of (from-string \"1\"))", ((Term<Set<BigInteger>>)Set.Of([BigInteger.One])).ToString());

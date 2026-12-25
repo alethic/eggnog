@@ -107,7 +107,7 @@ namespace Eggnog.Tests.Values
                 r.When(x.Is(t.P.Of()), y.Is(t.Q.Of()));
                 r.Then(u.Of().Is(Primitives.VecUnion<Node>().Of(x, y)));
             });
-            Assert.Equal("(rule ((= x (p)) (= y (q))) ((set (u) (vec-union x y))) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((= x (p)) (= y (q))) ((set (u) (vec-union x y))) :ruleset rules :name \"union\")", rule.ToString());
 
             t.Root.Run(Schedule.Run(rules));
 

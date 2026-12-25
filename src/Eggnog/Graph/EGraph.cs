@@ -222,10 +222,17 @@ namespace Eggnog
         internal ScopeOrigin RootOrigin { get; }
 
         /// <summary>
-        /// Gets the next graph-unique serial number, for descriptions.
+        /// Gets the next graph-unique serial number of a rule or query, for descriptions and for the order of
+        /// definitions. Called under the definition lock.
         /// </summary>
         /// <returns>The serial number.</returns>
         internal int NextSerial() => Interlocked.Increment(ref serial);
+
+        /// <summary>
+        /// Gets the last serial number given out: a rule or query defined from now on has a higher one. One volatile
+        /// read, from any thread.
+        /// </summary>
+        internal int LastSerial => Volatile.Read(ref serial);
 
         /// <summary>
         /// Gets the table of an engine function.

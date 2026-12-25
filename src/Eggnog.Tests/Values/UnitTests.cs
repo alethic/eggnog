@@ -53,7 +53,7 @@ namespace Eggnog.Tests.Values
                 r.When(isEven.Of(n).Is(default(ValueTuple)));
                 r.Then(even.Of(n).Is(true));
             });
-            Assert.Equal("(rule ((= (is-even n) ())) ((set (even n) true)) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((= (is-even n) ())) ((set (even n) true)) :ruleset rules :name \"even\")", rule.ToString());
             root.Run(rules);
             Assert.True(root.Get(even.Of(num.Of(2L))));
         }

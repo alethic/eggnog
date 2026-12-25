@@ -115,7 +115,7 @@ namespace Eggnog.Tests.Values
                 r.Then(t.Tag.Of(n));
             });
 
-            Assert.Equal("(rule ((= n (Leaf v)) (vec-contains v 2)) ((tag n)) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((= n (Leaf v)) (vec-contains v 2)) ((tag n)) :ruleset rules :name \"contains\")", rule.ToString());
             Assert.Equal("(Leaf (vec-of 1 2))", t.Root.Extract(x).ToString());
             Assert.Equal<ulong>(3, t.Root.Extract(x).Cost);
             Assert.Equal("(Leaf (vec-empty))", t.Root.Extract(empty).ToString());

@@ -68,7 +68,7 @@ namespace Eggnog.Tests.Definitions
             Assert.Equal(2, graph.Root.CountRows(f));
             Assert.True(graph.Root.Check(bad.Of(3L)));
             Assert.True(graph.Root.Check(g.Of(1L).Is(5L)));
-            Assert.Equal("(rule ((r@x a)) (($f a)) :ruleset rules)", rules.Rules[0].ToString());
+            Assert.Equal("(rule ((r@x a)) (($f a)) :ruleset rules :name \"copy\")", rules.Rules[0].ToString());
         }
 
         /// <summary>

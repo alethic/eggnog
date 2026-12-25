@@ -131,9 +131,9 @@ namespace Eggnog.Tests.Subsumption
             });
 
             Assert.Equal(
-                "(rule ((= $rw0 (Mul a (Num 2)))) ((union $rw0 (Add a a)) (subsume (Mul a (Num 2)))) :ruleset rules)",
+                "(rule ((= $rw0 (Mul a (Num 2)))) ((union $rw0 (Add a a)) (subsume (Mul a (Num 2)))) :ruleset rules :name \"double\")",
                 rewrite.ToString());
-            Assert.Equal("(rule ((fact n)) ((subsume (fact n)) (subsume (Num n))) :ruleset rules)", row.ToString());
+            Assert.Equal("(rule ((fact n)) ((subsume (fact n)) (subsume (Num n))) :ruleset rules :name \"prune\")", row.ToString());
         }
 
         [Fact]
