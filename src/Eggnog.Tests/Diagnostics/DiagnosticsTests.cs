@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using Eggnog.Relations.Tests;
 using Eggnog.Tests.Predicates.Literal;
 using Eggnog.Tests.Support;
 
@@ -478,6 +479,106 @@ namespace Eggnog.Tests.Diagnostics
                 r.Then(plain.Num.Of(Int64Primitives.Add.Of(x, 1L)));
             });
             Assert.Null(plain.Root.Run(Schedule.Saturate(plain.Rules)).Rules[r2].Plan);
+        }
+
+        /// <summary>
+        /// A recorded plan shows each table by its name, a declared variable by its own, a generated one by its label,
+        /// and a variable without a name (a row's timestamp) by egglog's stand-in.
+        /// </summary>
+        [Fact]
+        public void RecordedPlansNameTablesAndVariables()
+        {
+            var t = new NodeTheory(new EGraphOptions { RecordPlans = true });
+            var literals = t.Rules.DefineRule("literals", r =>
+            {
+                var n = r.Var<long>("n");
+                var e = r.Var<Node>("e");
+                r.When(t.Num.Of(n));
+                r.When(t.Lit.Of(n).Is(e));
+                r.Then(t.Tag.Of(e));
+            });
+            var nested = t.Rules.DefineRule("nested", r =>
+            {
+                var x = r.Var<Node>("x");
+                var y = r.Var<Node>("y");
+                var e = r.Var<Node>("e");
+                r.When(t.Add.Of(t.Wrap.Of(x), y).Is(e));
+                r.Then(t.Tag.Of(e));
+            });
+            var numbers = t.Rules.DefineRule("numbers", r =>
+            {
+                var n = r.Var<long>("n");
+                r.When(t.Num.Of(n));
+                r.Make("e", t.Lit.Of(n));
+            });
+            t.Root.Assume(t.Num.Of(1L));
+            t.Root.Make(t.Add.Of(t.Wrap.Of(t.Lit.Of(1L)), t.A.Of()));
+            var rules = t.Root.Run(Schedule.Saturate(t.Rules)).Rules;
+
+            Assert.Equal(
+            [
+                "SinglePlan",
+                "header num{c1 == 0, c3 == 0}",
+                "header Lit{c3 == 0}",
+                "[0] Intersect n [num.c0, Lit.c0]",
+                "[1] FusedIntersect Lit[c1] bind[c1->e]",
+            ], PlanLines.Of(rules[literals].Plan!));
+            Assert.Equal(
+            [
+                "SinglePlan",
+                "header Wrap{c3 == 0}",
+                "header Add{c4 == 0}",
+                "[0] Intersect $Wrap0 [Wrap.c1, Add.c0]",
+                "[1] FusedIntersect Add[c2] bind[c2->e]",
+            ], PlanLines.Of(rules[nested].Plan!));
+            Assert.Equal(
+            [
+                "SinglePlan",
+                "header num{c1 == 0, c3 == 0}",
+                "[0] FusedIntersect num[c0,c2] bind[c0->n, c2->@xVar(1)]",
+            ], PlanLines.Of(rules[numbers].Plan!));
+        }
+
+        /// <summary>
+        /// In a step under a scheduler a rule's plan is that of its head over its worklist. The second rule here takes
+        /// over the worklist of the first, freed with its scheduler, and its plan does not name the first: a worklist
+        /// is named by a number. egglog reports the same scan, of a table it names <c>backend</c>
+        /// (src/scheduler.rs:343).
+        /// </summary>
+        [Fact]
+        public void AScheduledRulesPlanNamesNoOtherRule()
+        {
+            var t = new NodeTheory(new EGraphOptions { RecordPlans = true });
+            var copied = t.Graph.DefineRelation<long>("copied");
+            t.Root.Assume(t.Num.Of(1L));
+
+            string[] PlanOf(string rule, string variable)
+            {
+                var ruleset = t.Graph.DefineRuleset(rule);
+                ruleset.DefineRule(rule, r =>
+                {
+                    var v = r.Var<long>(variable);
+                    r.When(t.Num.Of(v));
+                    r.Then(copied.Of(v));
+                });
+                var scheduler = t.Graph.AddScheduler(new FirstNScheduler(10));
+                var report = t.Root.Run(Schedule.RunWith(scheduler, ruleset), new RunOptions { RecordSteps = true });
+                Assert.True(t.Graph.RemoveScheduler(scheduler));
+                return PlanLines.Of(Assert.Single(Assert.Single(report.Steps).Rules).Plan!);
+            }
+
+            Assert.Equal(
+            [
+                "SinglePlan",
+                "header $worklist 0{c1 == 0}",
+                "[0] FusedIntersect $worklist 0[c0,c2] bind[c0->x, c2->@xVar(1)]",
+            ], PlanOf("first", "x"));
+            Assert.Equal(
+            [
+                "SinglePlan",
+                "header $worklist 0{c1 == 0}",
+                "[0] FusedIntersect $worklist 0[c0,c2] bind[c0->y, c2->@xVar(1)]",
+            ], PlanOf("second", "y"));
         }
 
         [Fact]

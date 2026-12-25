@@ -34,21 +34,15 @@ namespace Eggnog.Relations
         public JoinStage[] Stages { get; }
 
         /// <summary>
-        /// Formats the plan, one header, check or stage per line.
+        /// Appends the plan, one header, check or stage per line.
         /// </summary>
-        /// <returns>The text.</returns>
-        public override string ToString()
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        protected override void AppendTo(StringBuilder b, SymbolMap? symbols)
         {
-            var b = new StringBuilder();
             b.Append("SinglePlan").AppendLine();
-            foreach (var h in Headers)
-                b.Append("  header ").Append(h).AppendLine();
-            foreach (var c in ExistenceChecks)
-                b.Append("  ").Append(c).AppendLine();
-            for (var i = 0; i < Stages.Length; i++)
-                b.Append("  [").Append(i).Append("] ").Append(Stages[i]).AppendLine();
-
-            return b.ToString();
+            AppendHeadersAndChecks(b, symbols);
+            AppendStages(b, "  ", Stages, symbols);
         }
 
     }

@@ -434,7 +434,7 @@ namespace Eggnog.Relations
             for (var i = 0; i < rules.Length; i++)
             {
                 var rule = rules[i];
-                var plan = reportLevel == ReportLevel.TimeOnly ? null : rule.Template.ToString();
+                var plan = reportLevel == ReportLevel.TimeOnly ? null : rule.Template.ToReport(rule.Symbols);
                 var start = Stopwatch.GetTimestamp();
 
                 // After an early stop every later rule would return at its first check.
@@ -467,7 +467,7 @@ namespace Eggnog.Relations
             for (var i = 0; i < rules.Length; i++)
             {
                 var rule = rules[i];
-                var plan = reportLevel == ReportLevel.TimeOnly ? null : rule.Template.ToString();
+                var plan = reportLevel == ReportLevel.TimeOnly ? null : rule.Template.ToReport(rule.Symbols);
                 var buffer = new ActionBuffer(actions, counter, root, scope);
                 scope.Spawn(new RuleWork(this, views, rule, buffer, root.Signals, framePool, plan, reports, i));
             }

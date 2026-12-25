@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace Eggnog.Relations
 {
@@ -191,6 +192,88 @@ namespace Eggnog.Relations
 
             scratch.AddHeader(atom, fast, subset);
             return true;
+        }
+
+        /// <summary>
+        /// Gets what a run records of the plan: its text (<see cref="ToString"/>) with the rule's names in place of
+        /// ids, each atom the name of its table and each variable its own, and egglog's stand-ins, <c>@RAtomId(0)</c>
+        /// and <c>@xVar(0)</c>, for those without one. egglog's <c>Plan::to_report</c>
+        /// (core-relations/src/free_join/plan.rs:231-238, 293-387).
+        /// </summary>
+        /// <remarks>
+        /// egglog's report of a plan is a structured value (egglog-reports/src/lib.rs:25-55), which it writes as JSON
+        /// and only its profiler page lays out for reading (profile-viz/index.html:660-705). The text is no copy of
+        /// that page, which writes a variable's column as if it were the variable's value (<c>edge.y = 1</c>). The
+        /// report lists the stages alone, where the text has the headers and existence checks too, and egglog panics on
+        /// a decomposed plan, where the text has every block. For a probe, egglog takes the key's positions in the
+        /// cover's tuple for columns of the probed atom (plan.rs:349-364); the text gives the probed columns and the
+        /// positions.
+        /// </remarks>
+        /// <param name="symbols">The names of the rule's atoms and variables.</param>
+        /// <returns>The text.</returns>
+        public string ToReport(SymbolMap symbols)
+        {
+            ArgumentNullException.ThrowIfNull(symbols);
+            var b = new StringBuilder();
+            AppendTo(b, symbols);
+            return b.ToString();
+        }
+
+        /// <summary>
+        /// Formats the plan with ids, one header, check, block or stage per line.
+        /// </summary>
+        /// <returns>The text.</returns>
+        public sealed override string ToString()
+        {
+            var b = new StringBuilder();
+            AppendTo(b, null);
+            return b.ToString();
+        }
+
+        /// <summary>
+        /// Appends the plan, with the names of <paramref name="symbols"/> in place of ids (<see cref="PlanText"/>).
+        /// </summary>
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        protected abstract void AppendTo(StringBuilder b, SymbolMap? symbols);
+
+        /// <summary>
+        /// Appends <see cref="Headers"/> and <see cref="ExistenceChecks"/>, one per line.
+        /// </summary>
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        protected void AppendHeadersAndChecks(StringBuilder b, SymbolMap? symbols)
+        {
+            foreach (var header in Headers)
+            {
+                b.Append("  header ");
+                header.AppendTo(b, symbols);
+                b.AppendLine();
+            }
+
+            foreach (var check in ExistenceChecks)
+            {
+                b.Append("  ");
+                check.AppendTo(b, symbols);
+                b.AppendLine();
+            }
+        }
+
+        /// <summary>
+        /// Appends stages, one numbered line each.
+        /// </summary>
+        /// <param name="b">The builder.</param>
+        /// <param name="indent">What each line starts with.</param>
+        /// <param name="stages">The stages.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        protected static void AppendStages(StringBuilder b, string indent, JoinStage[] stages, SymbolMap? symbols)
+        {
+            for (var i = 0; i < stages.Length; i++)
+            {
+                b.Append(indent).Append('[').Append(i).Append("] ");
+                stages[i].AppendTo(b, symbols);
+                b.AppendLine();
+            }
         }
 
     }

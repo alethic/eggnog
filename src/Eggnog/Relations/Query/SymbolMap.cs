@@ -5,8 +5,9 @@ namespace Eggnog.Relations
 {
 
     /// <summary>
-    /// The human-readable names of a rule's atoms (the names of their tables) and variables, for reports and plan
-    /// dumps. egglog's <c>SymbolMap</c> (core-relations/src/query.rs:27-33).
+    /// The human-readable names of a rule's atoms (the names of their tables) and variables, which the rule's recorded
+    /// plan shows (<see cref="PlanTemplate.ToReport"/>). egglog's <c>SymbolMap</c>
+    /// (core-relations/src/query.rs:27-33).
     /// </summary>
     /// <remarks>
     /// Only named tables and named variables appear. Immutable once built, so one instance is shared by a rule, its

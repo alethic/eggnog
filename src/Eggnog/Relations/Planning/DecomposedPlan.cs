@@ -47,30 +47,24 @@ namespace Eggnog.Relations
         public JoinStage[] ResultBlock { get; }
 
         /// <summary>
-        /// Formats the plan, one header, check, block spec or stage per line.
+        /// Appends the plan, one header, check, block spec or stage per line.
         /// </summary>
-        /// <returns>The text.</returns>
-        public override string ToString()
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        protected override void AppendTo(StringBuilder b, SymbolMap? symbols)
         {
-            var b = new StringBuilder();
             b.Append("DecomposedPlan").AppendLine();
-            foreach (var h in Headers)
-                b.Append("  header ").Append(h).AppendLine();
-            foreach (var c in ExistenceChecks)
-                b.Append("  ").Append(c).AppendLine();
+            AppendHeadersAndChecks(b, symbols);
             for (var i = 0; i < Blocks.Length; i++)
             {
-                b.Append("  block ").Append(i).Append(' ').Append(Blocks[i].Spec).AppendLine();
-                var stages = Blocks[i].Stages;
-                for (var j = 0; j < stages.Length; j++)
-                    b.Append("    [").Append(j).Append("] ").Append(stages[j]).AppendLine();
+                b.Append("  block ").Append(i).Append(' ');
+                Blocks[i].Spec.AppendTo(b, symbols);
+                b.AppendLine();
+                AppendStages(b, "    ", Blocks[i].Stages, symbols);
             }
 
             b.Append("  result").AppendLine();
-            for (var j = 0; j < ResultBlock.Length; j++)
-                b.Append("    [").Append(j).Append("] ").Append(ResultBlock[j]).AppendLine();
-
-            return b.ToString();
+            AppendStages(b, "    ", ResultBlock, symbols);
         }
 
     }

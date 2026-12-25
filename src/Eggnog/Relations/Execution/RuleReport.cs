@@ -8,7 +8,8 @@ namespace Eggnog.Relations
     /// </summary>
     /// <remarks>
     /// egglog reports the plan as a structured value and has no report for decomposed plans (its
-    /// <c>Plan::to_report</c> is a <c>todo!()</c> for them); here the plan is the template's text, for both kinds.
+    /// <c>Plan::to_report</c> is a <c>todo!()</c> for them); here the plan is a text with the rule's names, for both
+    /// kinds (<see cref="PlanTemplate.ToReport"/>).
     /// Immutable. <see cref="RuleSetReport"/> holds it; only the engine creates one.
     /// </remarks>
     internal sealed class RuleReport

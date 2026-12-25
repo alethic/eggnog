@@ -50,16 +50,16 @@ namespace Eggnog.Relations
         public Probe[] ToIntersect { get; }
 
         /// <summary>
-        /// Formats as <c>FusedIntersect a1[c0,c1] bind[c0-&gt;v1, c1-&gt;v2] probe[a0[c1] key[0]]</c>.
+        /// Appends <c>FusedIntersect a1[c0,c1] bind[c0-&gt;v1, c1-&gt;v2] probe[a0[c1] key[0]]</c>.
         /// </summary>
-        /// <returns>The text.</returns>
-        public override string ToString()
+        /// <param name="b">The builder.</param>
+        /// <param name="symbols">The rule's names, or <c>null</c> to write ids.</param>
+        public override void AppendTo(StringBuilder b, SymbolMap? symbols)
         {
-            var b = new StringBuilder();
-            b.Append("FusedIntersect ").Append(Cover);
-            PlanText.AppendBind(b, Bind);
-            PlanText.AppendProbes(b, ToIntersect);
-            return b.ToString();
+            b.Append("FusedIntersect ");
+            Cover.AppendTo(b, symbols);
+            PlanText.AppendBind(b, Bind, symbols);
+            PlanText.AppendProbes(b, ToIntersect, symbols);
         }
 
     }
