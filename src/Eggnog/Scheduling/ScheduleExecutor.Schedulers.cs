@@ -121,6 +121,12 @@ namespace Eggnog
                 throw FailRun(scope, panic);
             }
 
+            // Every action rule ran to its end and deleted the rows it fired, so the worklists are empty and the marks
+            // that Choose made are taken back: before the step is accounted for, which calls the run's observer, since
+            // an observer may throw.
+            foreach (var rule in scheduled)
+                rule.UnmarkWorklist();
+
             var changed = Account(scope, actions, iteration, Stopwatch.GetElapsedTime(started));
             if (queried is not null)
                 AccountQueries(rules, queries, queried);
@@ -230,17 +236,13 @@ namespace Eggnog
 
         /// <summary>
         /// After a step failed once its matches were chosen, as egglog's step whose worklist flush or action run
-        /// panics: marks each rule's worklist as one that may hold rows, and records in each rule's state the rows its
-        /// worklist still holds, which the action rule did not reach or whose actions failed. The scope's next step
-        /// applies them from the worklist, as egglog 3.0.0's next step applies its <c>decided</c> rows; a child, whose
-        /// worklists are its own, stages them at its first step, as egglog's <c>push</c> clones the <c>decided</c>
-        /// tables (<see cref="StageDecided"/>).
+        /// panics: records in each rule's state the rows its worklist still holds, which the action rule did not reach
+        /// or whose actions failed. The scope's next step applies them from the worklist, as egglog 3.0.0's next step
+        /// applies its <c>decided</c> rows; a child, whose worklists are its own, stages them at its first step, as
+        /// egglog's <c>push</c> clones the <c>decided</c> tables (<see cref="StageDecided"/>).
         /// </summary>
         static void KeepDecided(Scope scope, SchedulerState state, ScheduledRule[] scheduled)
         {
-            foreach (var rule in scheduled)
-                rule.WorklistMayHoldRows = true;
-
             var engine = scope.Engine;
             foreach (var rule in scheduled)
             {
@@ -259,7 +261,8 @@ namespace Eggnog
         /// <summary>
         /// Stages into this scope's worklists the matches a failed step of the ancestor the state came from chose but did
         /// not apply (<see cref="KeepDecided"/>), with their classes canonical here, and forgets them in the state, whose
-        /// later steps apply them from the worklists. Returns the number of rows staged.
+        /// later steps apply them from the worklists. It marks no worklist, since the failed step's marks stand
+        /// (<see cref="ScheduledRule.MarkWorklist"/>). Returns the number of rows staged.
         /// </summary>
         static int StageDecided(Scope scope, SchedulerState state)
         {
@@ -291,7 +294,6 @@ namespace Eggnog
                     rows++;
                 }
 
-                rule.WorklistMayHoldRows = true;
                 state.Rules[rule] = held with { Decided = null };
             }
 
@@ -318,7 +320,8 @@ namespace Eggnog
         /// <summary>
         /// Lets the scheduler choose among each rule's matches, those it left first and then those its query found, with
         /// their classes canonical; stages the chosen ones into the rule's worklist and keeps the rest, in egglog's order,
-        /// with the query's progress. Returns the number of rows staged.
+        /// with the query's progress. The worklists are marked (<see cref="ScheduledRule.MarkWorklist"/>), and the step
+        /// takes the marks back once the action rules have run. Returns the number of rows staged.
         /// </summary>
         /// <exception cref="RuleEvaluationException">The scheduler threw; the scope is faulted.</exception>
         int Choose(Scope scope, RuleScheduler scheduler, SchedulerState state, Ruleset ruleset, string[] names, ScheduledRule[] scheduled,
@@ -351,6 +354,13 @@ namespace Eggnog
                 chosen[i] = new List<uint[]>();
                 next[i] = new ScheduledRuleState(Instantiate(matches, cells, width, chosen[i]), seek, progress);
             }
+
+            // Marked here, before the first row is staged, and unmarked only once the action rules have run, so that a
+            // step that fails anywhere between, whatever it throws, leaves its marks on the worklists it may have left
+            // rows in. Not earlier: a scheduler that throws has staged nothing, and the worklists can still serve other
+            // rules.
+            foreach (var rule in scheduled)
+                rule.MarkWorklist();
 
             var unit = scope.Graph.Unit.Unit;
             var rows = 0;
