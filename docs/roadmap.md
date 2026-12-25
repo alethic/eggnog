@@ -36,7 +36,7 @@ also passes the root gate ("Benchmarks and timed gates").
   pushed e-graph accepts (architecture 2.12, item 8).
 - **egglog 3.0.0.** The engine follows `5e655cae` until the behaviour items of
   [`egglog-3.0.0-todo.md`](egglog-3.0.0-todo.md) are followed: join-key order, container term forms, escaped string
-  literals, duplicate rule names, the thread count per graph.
+  literals, the thread count per graph.
 - **Proofs.** As in Parked, when upstream's proof API settles in a release.
 
 Kept, not departures to remove: egglog defects the port fixes (decisions rows 6 and 7, and the defect list of

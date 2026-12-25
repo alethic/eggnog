@@ -23,7 +23,19 @@ namespace Eggnog.Tests.Rendering
             var c = new ContextArgumentTheory(new EGraph());
             var rule = c.Rewrite.Rules[0];
             Assert.Equal("lower uuid", rule.Name);
-            Assert.Equal("(rule ((= e (UuidEq p v)) (form (Query) p \"uuid-lower\")) ((union e (StrEq p v))) :ruleset rewrite)", rule.ToString());
+            Assert.Equal("(rule ((= e (UuidEq p v)) (form (Query) p \"uuid-lower\")) ((union e (StrEq p v))) :ruleset rewrite :name \"lower uuid\")", rule.ToString());
+        }
+
+        /// <summary>
+        /// A rule's name prints between quotes as it is, a quote or a backslash in it unescaped, as egglog prints it
+        /// (egglog-ast/src/generic_ast_helpers.rs:68-72).
+        /// </summary>
+        [Fact]
+        public void ARulesNamePrintsUnescaped()
+        {
+            var t = new NodeTheory();
+            var rule = t.Rules.DefineRule("a \"quoted\" \\ name", r => r.Then(t.Num.Of(1L)));
+            Assert.Equal("(rule () ((num 1)) :ruleset rules :name \"a \"quoted\" \\ name\")", rule.ToString());
         }
 
         [Fact]
@@ -38,7 +50,7 @@ namespace Eggnog.Tests.Rendering
                 r.Then(c.Dom.Of(k, p).Is(Primitives.SetRemove<string>().Of(d, v)));
             });
             Assert.Equal(
-                "(rule ((ne c p v) (= d (dom c p)) (set-contains d v)) ((set (dom c p) (set-remove d v))) :ruleset lattice)",
+                "(rule ((ne c p v) (= d (dom c p)) (set-contains d v)) ((set (dom c p) (set-remove d v))) :ruleset lattice :name \"narrow\")",
                 rule.ToString());
             Assert.Equal("(set-length (set-diff d s))", Primitives.SetLength<string>().Of(Primitives.SetDifference<string>().Of(Var<Set<string>>("d"), Var<Set<string>>("s"))).ToString());
             Assert.Equal("(+ n 1)", Int64Primitives.Add.Of(Var<long>("n"), 1L).ToString());
@@ -55,7 +67,7 @@ namespace Eggnog.Tests.Rendering
                 r.Where(x, y, (a, b) => a < b);
                 r.Then(t.Num.Of(Compute.Of(x, y, (a, b) => a + b)));
             });
-            Assert.Equal("(rule ((num x) (num y) (guard (<lambda> x y))) ((num (<lambda> x y))) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((num x) (num y) (guard (<lambda> x y))) ((num (<lambda> x y))) :ruleset rules :name \"lambdas\")", rule.ToString());
         }
 
         [Fact]
@@ -70,21 +82,21 @@ namespace Eggnog.Tests.Rendering
                 var m = r.Make("m", t.Lit.Of(x));
                 r.Then(t.Tag.Of(m));
             });
-            Assert.Equal("(rule ((num x)) ((let m (Lit x)) (tag m)) :ruleset rules)", make.ToString());
+            Assert.Equal("(rule ((num x)) ((let m (Lit x)) (tag m)) :ruleset rules :name \"make\")", make.ToString());
 
             var rewrite = t.Rules.DefineRule("commute", r =>
             {
                 var (a, b) = r.Vars<Node, Node>("a", "b");
                 r.Rewrite(t.Add.Of(a, b), t.Add.Of(b, a));
             });
-            Assert.Equal("(rule ((= $rw0 (Add a b))) ((union $rw0 (Add b a))) :ruleset rules)", rewrite.ToString());
+            Assert.Equal("(rule ((= $rw0 (Add a b))) ((union $rw0 (Add b a))) :ruleset rules :name \"commute\")", rewrite.ToString());
 
             var naive = t.Rules.DefineRule("naive", r =>
             {
                 r.Naive();
                 r.Then(t.Num.Of(1L), flag.Of());
             });
-            Assert.Equal("(rule () ((num 1) (flag)) :ruleset rules :naive)", naive.ToString());
+            Assert.Equal("(rule () ((num 1) (flag)) :ruleset rules :name \"naive\" :naive)", naive.ToString());
         }
 
         [Fact]

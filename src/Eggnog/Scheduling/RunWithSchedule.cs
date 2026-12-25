@@ -60,10 +60,15 @@ namespace Eggnog
                 if (ScheduledRule.HasFreeVariables(compiled.Program) == false)
                     throw new ArgumentException(ScheduledRule.NoFreeVariables(compiled.Rule));
 
+                // The definitions refuse a taken name (Scope.RefuseTakenNames), so two rules of one name are a child's
+                // and a global one that the child's parent did not have when the child was made, or one of them is a
+                // callback rule, whose name is a label. egglog's scheduler knows rules by name as well
+                // (src/scheduler.rs:198-203) and checks no names. It meets neither pair: a pushed copy gets no rule
+                // defined outside it, and each callback rule has a fresh name (src/prelude.rs:496, 598), so it steps
+                // both of two callback rules.
                 if (names.Add(compiled.Rule.Name) == false)
                     throw new ArgumentException($"Ruleset '{Ruleset.Name}' has two rules named '{compiled.Rule.Name}', which "
-                        + $"{Scheduler.Name} cannot tell apart: a scheduler knows rules by name, and egglog at 5e655cae refuses the "
-                        + "second.");
+                        + $"{Scheduler.Name} cannot tell apart: a scheduler knows rules by name.");
             }
         }
 

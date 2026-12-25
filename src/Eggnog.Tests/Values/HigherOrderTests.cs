@@ -83,8 +83,8 @@ namespace Eggnog.Tests.Values
                 });
 
                 Assert.Equal(naive
-                    ? "(rule ((= v (unstable-vec-map (unstable-fn \"dbl\") (vec-of 1 2 3)))) ((set (out) v)) :ruleset rules :naive)"
-                    : "(rule ((= v (unstable-vec-map (unstable-fn \"dbl\") (vec-of 1 2 3)))) ((set (out) v)) :ruleset rules)", rule.ToString());
+                    ? "(rule ((= v (unstable-vec-map (unstable-fn \"dbl\") (vec-of 1 2 3)))) ((set (out) v)) :ruleset rules :name \"map\" :naive)"
+                    : "(rule ((= v (unstable-vec-map (unstable-fn \"dbl\") (vec-of 1 2 3)))) ((set (out) v)) :ruleset rules :name \"map\")", rule.ToString());
                 if (naive)
                 {
                     graph.Root.Run(rules);

@@ -234,7 +234,7 @@ namespace Eggnog.Tests.Values
             Assert.Equal(5L, graph.Root.Get(picked.Of(1L)));
             Assert.False(graph.Root.TryGet(removed.Of(2L), out _));
             Assert.Equal(
-                "(rule ((= x (m k)) (= y (multiset-remove x 5))) ((set (removed k) y) (set (picked k) (multiset-pick x))) :ruleset body)",
+                "(rule ((= x (m k)) (= y (multiset-remove x 5))) ((set (removed k) y) (set (picked k) (multiset-pick x))) :ruleset body :name \"remove\")",
                 rule.ToString());
 
             var head = graph.DefineRuleset("head");

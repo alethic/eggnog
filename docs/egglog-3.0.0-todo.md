@@ -133,9 +133,11 @@ Eggnog follows egglog at 5e655cae in its schedulers (`Schedule.RunWith`, [`archi
 
 ## Errors and diagnostics
 
-- [ ] **Duplicate rule names** (#920, *behaviour*). A second rule of the same name in a ruleset returns
-  `Error::RuleAlreadyExists` instead of panicking. Eggnog's `Ruleset.Add` (`src/Eggnog/Rules/Ruleset.cs`) does not
-  check, and a rule's name serves rendering, statistics and messages. Upstream: `src/lib.rs:1185-1192`.
+- [x] **Duplicate rule names** (#920, *behaviour*). A second rule of the same name in a ruleset returns
+  `Error::RuleAlreadyExists` instead of panicking. Upstream: `src/lib.rs:1184-1192`, `2920-2921`. Settled in
+  [`architecture.md`](architecture.md), section 2.5: the definition of a rule whose name is taken in its ruleset throws
+  `ArgumentException` with 3.0.0's text, "Rule already exists: {name}", once the rule is compiled, as 3.0.0 looks the
+  name up once the rule is built (`Scope.RefuseTakenNames`).
 - [x] **Partial primitives return no result** (#920, *behaviour*). `vec-set` and `vec-remove` out of range,
   `multiset-pick` on an empty multiset, BigInt shifts, a zero BigRat denominator and i64 `log2` now give no result
   instead of panicking. Upstream: `src/sort/vec.rs:196-197`, `src/sort/multiset.rs:190`, `src/sort/bigint.rs:26-27`,

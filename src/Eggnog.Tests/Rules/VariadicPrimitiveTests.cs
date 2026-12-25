@@ -35,7 +35,7 @@ namespace Eggnog.Tests.Rules
 
             Assert.True(graph.Root.Check(joined.Of("xyz")));
             Assert.Equal(Set.Of(["x", "y", "z"]), graph.Root.Get(members.Of("x")));
-            Assert.Equal("(rule ((parts a b c)) ((joined (+ a b c)) (set (members a) (set-of a b c))) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((parts a b c)) ((joined (+ a b c)) (set (members a) (set-of a b c))) :ruleset rules :name \"join\")", rule.ToString());
         }
 
         [Fact]

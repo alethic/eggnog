@@ -257,9 +257,10 @@ deletion and a subsumption intern their keys, as egglog's do, whether or not a r
 its constants when it is defined, in egglog's order of its query and then its head: a variable equated with a literal
 takes the literal where the variable is used, as egglog's `canonicalize` substitutes it, and the literals equated with
 variables that no atom uses intern at the head's start, the last equality's first; an equality of two equal literals
-interns neither. A definition refused interns none: it is checked first by a lowering that interns nothing, as egglog
-typechecks a rule before it lowers it. A `birewrite` interns its left side before its conditions, and its forward rule's
-constants before its backward rule's, as egglog's desugaring orders them.
+interns neither. A definition that is not valid interns none: it is checked first by a lowering that interns nothing, as
+egglog typechecks a rule before it lowers it. A rule refused because its name is taken (section 2.5) leaves its
+constants interned, as in egglog, which looks the name up once the rule is built. A `birewrite` interns its left side
+before its conditions, and its forward rule's constants before its backward rule's, as egglog's desugaring orders them.
 
 There is one pool per type for the whole graph, and every scope interns into it, a child scope included: the engine's
 child databases share their root's base-value registry and container environments by reference, and
@@ -276,7 +277,7 @@ scope:
 | A host write (`Make`, `Assume`, `Union`, `Write`) | each new constant that is not stored inline (strings, doubles, `BigInt`s, `BigRat`s, sets, containers, registered values, and `long`s outside `[0, 2^31)`), each fact's in egglog's order, and then each new result of a computation it writes |
 | A rule's primitive, in its body or head, during a run | each new result, such as a set that `SetUnion` or `SetIntersect` computes |
 | A lattice merge, in a run, a write or a rebuild | each new merged value |
-| `DefineRule` (local or global) and `EGraph.DefineQuery` | each new constant, when the rule or query is defined; none when the definition is refused |
+| `DefineRule` (local or global) and `EGraph.DefineQuery` | each new constant, when the rule or query is defined; none when the definition is refused, unless it is a rule whose name is taken |
 
 Reads, checks and `Until` conditions never intern (`TryEncodeExisting`); a query interns its constants when it is
 defined and, when it runs, the new results of the computations in its body, as a rule does. A host that serves requests
@@ -459,7 +460,10 @@ rules.DefineRule("a singleton domain makes a path present", r =>
 - `Then` adds head facts: relation rows, function outputs, constructor terms (made if absent), and equalities
   between classes (unions). `Make` binds a head variable to a term made by get-or-add. `Rewrite(left, right)` is
   shorthand for "where `t = left`, make `t = right`". `Ruleset.DefineBiRewrite` (and `Scope.DefineBiRewrite` for local
-  rules) is egglog's `birewrite`: the two rewrites `{name}=>` and `{name}<=`, under the same conditions.
+  rules) is egglog's `birewrite`: the two rewrites `{name}=>` and `{name}<=`, under the same conditions. It returns both
+  rules, so it adds both or neither: when the name of one is taken (as described below), neither is added, where egglog,
+  which desugars a `birewrite` into two commands (`src/ast/desugar.rs:359-394`), adds `{name}=>` and then refuses
+  `{name}<=`.
 - **Rule callbacks** are egglog's `rust_rule` and `rust_rule_full` (`src/prelude.rs`): `ThenCall(callback)` puts host
   code in the head, which for each match reads the rule's variables (`RuleCallbackContext.Get`) and writes as a head
   does (`Insert`, `Set`, `Make`, `Union`, `Remove`, `Subsume`; `Make(t.Lit, 1L)` and `Set(f, [k], v)` infer the sort and
@@ -509,6 +513,22 @@ atoms, body steps and head operations, and lowers it (`RuleLowering`) to an engi
 builder. Every primitive, lambda and lattice becomes an engine external function. A `CompiledRule` keeps the program
 and its engine variants: the semi-naive one, and on demand a naive twin that differential tests use.
 
+A rule's name is its own in its ruleset, as in egglog, and a scheduler knows the rule by it (section 2.6); rules of
+different rulesets may share a name. The name is looked up last, once the rule is compiled, as egglog's `add_rule` looks
+it up once the rule is built (`src/lib.rs:1143-1163`). A definition whose name is taken throws `ArgumentException` with
+the text of egglog 3.0.0's error, "Rule already exists: {name}", where 5e655cae panics. The rule's constants stay
+interned, as in egglog, and its engine rule is freed, where egglog leaves it in the backend. The name is compared with
+those of the rules that the definition's scope has in the ruleset:
+
+- for a global rule and for one local to the root, the global rules and those local to the root, which are the rules a
+  run at the root steps;
+- for a rule local to a child, the child's own, its ancestors' local ones, and the global ones that its parent had when
+  the child was made. A child is a copy of its parent as it was then, so a global rule defined later is compared with
+  none of the child's, whichever comes first, though a run in the child steps both (section 2.8).
+
+A rule whose whole head is one callback is compared with none, and none with it: egglog's `rust_rule` and
+`rust_rule_full` give each such rule a fresh name (`src/prelude.rs:496`, `598`), and here its name is a label.
+
 ### 2.6 Schedules and runs
 
 `Scope.Run(schedule, options, cancellationToken)` runs a schedule in a scope:
@@ -548,6 +568,17 @@ Its defect 9 goes too: the matches offered hold classes as the scope's canonical
 keep the ids they were found with. As at 5e655cae, the query matches subsumed rows too, and a rule whose head uses no
 variable of its body cannot be scheduled (egglog panics; 3.0.0 fires it). A scheduler runs on the scope's thread under
 the engine-call marker, so it cannot call into a graph; one that throws faults the scope.
+
+A scheduler tells a ruleset's rules apart by name, as egglog's does (`src/scheduler.rs:198-203`), so a run is refused,
+before any work, when one of its `RunWith` steps would step two rules of one name in its scope. The definitions leave
+two such pairs (section 2.5): a child's rule and a global one that the child's parent did not have when the child was
+made, and a rule that is one callback and any other rule of its label. Only a run's start compares the names: a global
+rule defined while a run is under way joins its next step, and when that makes such a pair, the scheduler is offered the
+matches of both under one name. egglog checks no names when a scheduler steps a ruleset. It meets neither pair: a pushed
+copy gets no rule defined outside it, and each callback rule has a fresh name, so a scheduler there steps both of two
+callback rules. A scheduler's rules are kept by handle, so it steps both of two rulesets' rules of one name; egglog
+keeps them by name alone (`src/scheduler.rs:278-282`), so its scheduler runs the one it stepped first in place of the
+other.
 
 `RunOptions` bounds a run: `IterationLimit` (iterations, a `RunWith` step counting as one), `TimeLimit` and `RowLimit`
 (rows in the scope's own layers). All three are off by default, so a `Saturate` runs until nothing changes, as egglog's
@@ -645,7 +676,10 @@ root              frozen: empty, or a shared theory
   none of them for its children to step over. Results never depend on it, but memory and full scans do.
 - **Local rules.** `Scope.DefineRule(ruleset, name, define)` defines a rule that is active only in that scope and its
   descendants, for the rulesets a schedule runs. Local rules may be added until the scope is frozen, and are freed when
-  it is released. A schema can therefore carry rules compiled from its own declarations.
+  it is released. A schema can therefore carry rules compiled from its own declarations. A global rule takes part in the
+  runs of every scope, those of children made before it was defined included. There a child differs from a copy of its
+  parent: egglog's `push` clones the rulesets with the e-graph (`src/lib.rs:704-709`), and a rule defined outside does
+  not reach the clone.
 - **Subsumption in scopes.** A subsumption is a sticky change of the row's subsumption cell, written in the scope that
   makes it, like any other write (decision 1 in [`engine/decisions.md`](engine/decisions.md)). A child's shadows its
   ancestors' row: the child and its descendants stop matching the row, while the ancestors and the siblings still match

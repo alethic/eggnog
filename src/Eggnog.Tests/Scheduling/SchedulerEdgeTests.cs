@@ -251,7 +251,8 @@ namespace Eggnog.Tests.Scheduling
         }
 
         /// <summary>
-        /// A local rule that cannot be scheduled, and two rules of one name, are refused before any work.
+        /// A local rule that cannot be scheduled, and two rules of one name, a child's and a global one defined after
+        /// the child was made, are refused before any work.
         /// </summary>
         [Fact]
         public void LocalRulesAndSharedNamesAreCheckedBeforeAnyWork()
@@ -268,19 +269,22 @@ namespace Eggnog.Tests.Scheduling
                 rule.Then(flag.Of());
             });
             var other = graph.Root.CreateChild();
-            other.DefineRule(test, "test-rule", rule =>
+            other.DefineRule(test, "late", Late);
+            test.DefineRule("late", Late);
+            void Late(RuleBuilder rule)
             {
                 var x = rule.Var<long>("x");
                 rule.When(r.Of(x));
                 rule.Then(s.Of(x));
-            });
+            }
 
             var free = Assert.Throws<ArgumentException>(() => child.Run(Schedule.Sequence(test, Schedule.RunWith(scheduler, test))));
             var shared = Assert.Throws<ArgumentException>(() => other.Run(Schedule.Sequence(test, Schedule.RunWith(scheduler, test))));
 
             Assert.Contains("cannot be scheduled", free.Message, StringComparison.Ordinal);
-            Assert.Contains("two rules named 'test-rule'", shared.Message, StringComparison.Ordinal);
+            Assert.Contains("two rules named 'late'", shared.Message, StringComparison.Ordinal);
             Assert.Equal(0, child.CountRows(s));
+            Assert.Equal(0, other.CountRows(s));
         }
 
         /// <summary>

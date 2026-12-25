@@ -78,7 +78,7 @@ namespace Eggnog.Tests.Values
             var aa = t.Root.Make(t.Num.Of(100L));
             var zz = t.Root.Make(t.Product.Of(t.Root.Get(t.Xs.Of())));
             var rule = t.DefineFill();
-            Assert.Equal("(rule ((= outer (product inner))) ((unstable-multiset-fill-index inner (unstable-fn \"ms-count\"))) :ruleset rules :naive)", rule.ToString());
+            Assert.Equal("(rule ((= outer (product inner))) ((unstable-multiset-fill-index inner (unstable-fn \"ms-count\"))) :ruleset rules :name \"fill\" :naive)", rule.ToString());
 
             // (run 10) (check (= 2 (ms-count $xs (Num 1)))), and egglog's (print-function ms-count) shows the row of
             // (Num 3) too, at 1.

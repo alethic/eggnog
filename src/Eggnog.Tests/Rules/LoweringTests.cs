@@ -123,7 +123,10 @@ namespace Eggnog.Tests.Rules
             Assert.True(variant.SemiNaive);
             Assert.Same(rule, variant.Rule);
 
-            var other = t.Rules.DefineRule("named", r => r.Then(t.Num.Of(2L)));
+            // A rule that is one callback may have the name of another rule of its ruleset: the serial tells them
+            // apart.
+            var other = t.Rules.DefineRule("named", r => r.ThenCall(_ => { }));
+            Assert.Equal($"rules/named#{other.Compiled.Serial}", other.Compiled.Variants.Default!.Description);
             Assert.NotEqual(variant.Description, other.Compiled.Variants.Default!.Description);
         }
 

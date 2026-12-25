@@ -201,9 +201,9 @@ namespace Eggnog.Tests.Host
         }
 
         [Fact]
-        public void ARefusedRuleInternsNothing()
+        public void ARuleThatIsNotValidInternsNothing()
         {
-            // egglog typechecks a rule before it lowers it, so a rule it refuses interns no literal.
+            // egglog typechecks a rule before it lowers it, so a rule its typechecker refuses interns no literal.
             var graph = new EGraph();
             var r = graph.DefineRelation<string, string>("R");
             var q = graph.DefineRelation<string, string>("Q");

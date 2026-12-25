@@ -219,7 +219,8 @@ namespace Eggnog.Tests.Predicates.Literal
         /// <summary>
         /// Declares a guarded schema rule, in any context: where <paramref name="path"/> is present and holds only
         /// <paramref name="value"/>, <paramref name="formPath"/> has the stored form <paramref name="form"/>:
-        /// <c>(rule ((present c p) (= (dom c p) (set-of v))) ((form c q f)) :ruleset horn)</c>.
+        /// <c>(rule ((present c p) (= (dom c p) (set-of v))) ((form c q f)) :ruleset horn
+        /// :name "p = v declares q f")</c>.
         /// </summary>
         /// <param name="path">The guard's path.</param>
         /// <param name="value">The guard's value.</param>

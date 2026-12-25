@@ -45,6 +45,7 @@ namespace Eggnog
         int calls;
         HostBatch? openBatch;
         readonly ScopeGuard guard;
+        readonly int lastGlobalRule;
 
         /// <summary>
         /// Initializes the root scope of <paramref name="graph"/>.
@@ -57,6 +58,7 @@ namespace Eggnog
             Path = "root";
             Origin = graph.RootOrigin;
             guard = new ScopeGuard();
+            lastGlobalRule = int.MaxValue;
             var engine = new ContextEngineScope(graph, graph.Engine.Root);
             Engine = engine;
             ContainerView = Relations.ContainerView.Of(engine.Context.Context.Database);
@@ -85,6 +87,15 @@ namespace Eggnog
 
             // A child starts from its parent's schedulers as they are now, as egglog's push clones them.
             schedulerSnapshot = parent.CaptureSchedulerStates();
+
+            // And from its parent's rules, as egglog's push clones the rulesets (src/lib.rs:704-709). Of the global
+            // rules, a child of the root has those numbered so far, and a deeper child those its parent has. Another
+            // thread may be defining one now, and no lock is taken here. None is needed: a rule takes its number and is
+            // added or refused in one hold of the definition lock, and a definition on this scope reads the rules under
+            // that lock (RefuseTakenNames), so by then each rule numbered up to here has been added or refused. A rule
+            // whose definition returned before CreateChild was called is among them, and one whose definition begins
+            // after it returned is not. One defined meanwhile may fall on either side, and its number keeps it there.
+            lastGlobalRule = parent.IsRoot ? Graph.LastSerial : parent.lastGlobalRule;
         }
 
         /// <summary>

@@ -55,7 +55,7 @@ namespace Eggnog.Tests.Rules
                 r.When(r3.Of(x));
                 r.Then(Fact.Exists(num.Of(x)));
             });
-            Assert.Equal("(rule ((R x)) ((Num x)) :ruleset rules)", make.ToString());
+            Assert.Equal("(rule ((R x)) ((Num x)) :ruleset rules :name \"make\")", make.ToString());
             math.Root.Run(made);
             Assert.True(math.Root.Check(Fact.Exists(num.Of(3L))));
 
@@ -75,7 +75,7 @@ namespace Eggnog.Tests.Rules
                 r.When(x.Is(p.Of()), y.Is(q.Of()));
                 r.Then(Fact.Exists(Primitives.VecUnion<Node>().Of(x, y)));
             });
-            Assert.Equal("(rule ((= x (p)) (= y (q))) ((vec-union x y)) :ruleset rules)", union.ToString());
+            Assert.Equal("(rule ((= x (p)) (= y (q))) ((vec-union x y)) :ruleset rules :name \"union\")", union.ToString());
             graph.Root.Run(rules);
             Assert.True(graph.Root.AreEqual(graph.Root.Make(a.Of()), b.Of()));
         }
@@ -126,7 +126,7 @@ namespace Eggnog.Tests.Rules
                 r.When(v.Is(vs.Of(k)), Fact.Exists(Primitives.VecGet<long>().Of(v, 1L)));
                 r.Then(isLong.Of(k).Is(true));
             });
-            Assert.Equal("(rule ((= v (vs k)) (vec-get v 1)) ((set (long k) true)) :ruleset rules)", rule.ToString());
+            Assert.Equal("(rule ((= v (vs k)) (vec-get v 1)) ((set (long k) true)) :ruleset rules :name \"long\")", rule.ToString());
             root.Run(rules);
             Assert.False(root.TryGet(isLong.Of(1L), out _));
             Assert.True(root.Get(isLong.Of(2L)));

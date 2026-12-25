@@ -47,11 +47,19 @@ namespace Eggnog
         /// Defines a global rule, compiled immediately. Any thread, any time: the rule takes part from the next iteration of
         /// every run.
         /// </summary>
-        /// <param name="name">The rule's name, for rendering, statistics and messages.</param>
+        /// <remarks>
+        /// The name is looked up once the rule is compiled, as in egglog, so a rule refused for a taken one leaves its
+        /// constants interned and nothing else. A rule whose whole head is one callback
+        /// (<see cref="RuleBuilder.ThenCall"/>, <see cref="RuleBuilder.ThenCallFull"/>) may share its name with other
+        /// rules of the ruleset, since egglog's <c>rust_rule</c> gives each such rule a fresh one; but a scheduler
+        /// cannot step a ruleset in which two rules share a name (<see cref="Schedule.RunWith"/>).
+        /// </remarks>
+        /// <param name="name">The rule's name, unique among the ruleset's global rules and those local to the root. A
+        /// scheduler knows the rule by it, and rendering, statistics and messages show it.</param>
         /// <param name="define">Collects the rule: When/Where make the body, Then/Make/Rewrite the head.</param>
         /// <returns>The rule.</returns>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
+        /// <exception cref="ArgumentException"><paramref name="name"/> is empty or taken.</exception>
         /// <exception cref="RuleDefinitionException">The rule is not valid; nothing is registered.</exception>
         /// <exception cref="InvalidOperationException">Called from a primitive, lattice, filter or cost function.</exception>
         public Rule DefineRule(string name, Action<RuleBuilder> define)
@@ -72,6 +80,7 @@ namespace Eggnog
             lock (Graph.DefinitionLock)
             {
                 var rule = RuleCompiler.Compile(Graph, builder.Draft, this, null);
+                Graph.Root.RefuseTakenNames(this, nameof(name), rule);
                 Add(rule);
                 return rule.Rule;
             }
@@ -89,7 +98,8 @@ namespace Eggnog
         /// (When and Where) and returns the two sides, each of which must be a pattern.</param>
         /// <returns>The two rules.</returns>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
+        /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or one of the two rules' names is
+        /// taken, as for <see cref="DefineRule"/>; neither rule is registered.</exception>
         /// <exception cref="RuleDefinitionException">A rule is not valid; nothing is registered.</exception>
         /// <exception cref="InvalidOperationException">As for <see cref="DefineRule"/>.</exception>
         public (Rule Forward, Rule Backward) DefineBiRewrite<TSort>(string name, Func<RuleBuilder, (Term<TSort> Left, Term<TSort> Right)> define)
@@ -102,6 +112,7 @@ namespace Eggnog
             lock (Graph.DefinitionLock)
             {
                 var (first, second) = BiRewrite.Compile(Graph, forward, backward, this, null);
+                Graph.Root.RefuseTakenNames(this, nameof(name), first, second);
                 Add(first, second);
                 return (first.Rule, second.Rule);
             }
