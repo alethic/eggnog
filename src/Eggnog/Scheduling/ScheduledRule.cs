@@ -20,7 +20,7 @@ namespace Eggnog
     internal sealed class ScheduledRule
     {
 
-        bool worklistMayHoldRows;
+        int worklistMarks;
 
         /// <summary>
         /// Initializes a new instance.
@@ -71,15 +71,25 @@ namespace Eggnog
         public TableHandle Worklist { get; }
 
         /// <summary>
-        /// Gets or sets whether a step of the rule failed after it chose matches, so that a scope's worklist may still
-        /// hold rows: such a worklist is never given to another rule (<see cref="RuleScheduler"/>). Set by any scope's
-        /// step, read when the scheduler is removed.
+        /// Gets whether a scope's worklist may hold rows: a step in some scope marked it (<see cref="MarkWorklist"/>)
+        /// and has not taken its mark back, because it failed or is still under way. Such a worklist is never given to
+        /// another rule (<see cref="RuleScheduler"/>), whose action rule would fire the rows.
         /// </summary>
-        public bool WorklistMayHoldRows
-        {
-            get => Volatile.Read(ref worklistMayHoldRows);
-            set => Volatile.Write(ref worklistMayHoldRows, value);
-        }
+        public bool WorklistMayHoldRows => Volatile.Read(ref worklistMarks) != 0;
+
+        /// <summary>
+        /// Marks the worklist, for a step about to stage rows in it. Only <see cref="UnmarkWorklist"/> takes the mark
+        /// back, so a step that fails, whatever it throws, leaves its mark for good.
+        /// </summary>
+        public void MarkWorklist() => Interlocked.Increment(ref worklistMarks);
+
+        /// <summary>
+        /// Takes back the mark of a step whose action rule ran to its end, which leaves the scope's worklist empty. The
+        /// marks are counted because every scope steps this one scheduled rule, the children of a frozen scope at the
+        /// same time on their own threads: a step that completes in one leaves the mark of a step that failed in
+        /// another.
+        /// </summary>
+        public void UnmarkWorklist() => Interlocked.Decrement(ref worklistMarks);
 
         /// <summary>
         /// Gets the query rule's variants, of which the semi-naive one runs.

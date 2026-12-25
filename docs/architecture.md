@@ -549,6 +549,14 @@ keep the ids they were found with. As at 5e655cae, the query matches subsumed ro
 variable of its body cannot be scheduled (egglog panics; 3.0.0 fires it). A scheduler runs on the scope's thread under
 the engine-call marker, so it cannot call into a graph; one that throws faults the scope.
 
+A worklist outlives its rule, since an engine table is never freed. When the scheduler is removed, or the scope of a
+local rule is released, the worklist waits for the next scheduled rule of the same columns, provided it is empty in
+every scope: the action rule of the next rule would fire whatever rows it holds. A step that completes leaves its
+worklists empty. A step that fails once it has begun to stage the chosen matches may leave some there, whatever ended
+it, so its worklists never go to another rule, even when the steps of the same rule in other scopes complete. egglog
+reuses no worklist: each stays with the scheduler and the rule name it was made for (`src/scheduler.rs:196-203`), and
+`remove_scheduler` drops only the scheduler's record (`src/scheduler.rs:161-164`).
+
 `RunOptions` bounds a run: `IterationLimit` (iterations, a `RunWith` step counting as one), `TimeLimit` and `RowLimit`
 (rows in the scope's own layers). All three are off by default, so a `Saturate` runs until nothing changes, as egglog's
 does. Limits and cancellation are checked before every iteration; an iteration cannot be interrupted, so a run
