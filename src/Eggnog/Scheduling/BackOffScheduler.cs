@@ -6,7 +6,7 @@ namespace Eggnog
 
     /// <summary>
     /// egglog-experimental's back-off scheduler (<c>(back-off :match-limit 1000 :ban-length 5)</c>,
-    /// <c>src/scheduling.rs</c> of egglog-experimental 1.0.0, the release for egglog 3.0.0): egg's back-off. A step fires
+    /// <c>src/scheduling.rs</c> of its release 3.0.0, the one for egglog 3.0.0): egg's back-off. A step fires
     /// all of a rule's matches unless there are more than its limit; then it bans the rule for a number of steps and doubles
     /// both, so that a rule that keeps matching too much is held back longer each time while the others run.
     /// </summary>
@@ -19,7 +19,9 @@ namespace Eggnog
     /// rules that are not banned, as egglog-experimental's does.
     /// </para>
     /// <para>
-    /// The counts are by rule name. A ban shift past 63 doublings throws, where egglog-experimental panics.
+    /// The counts are by rule name, and <see cref="CanStop"/> skips the second listing of a name, where
+    /// egglog-experimental panics (<c>src/scheduling.rs:555</c>). A ban shift past 63 doublings throws, where it panics
+    /// too.
     /// </para>
     /// </remarks>
     public sealed class BackOffScheduler : IRuleScheduler

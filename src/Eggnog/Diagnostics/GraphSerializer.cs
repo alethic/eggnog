@@ -227,8 +227,10 @@ namespace Eggnog
 
         /// <summary>
         /// Names a relation's sort as egglog's symbol generator does: <c>@</c>, the name without dashes, then
-        /// <c>Sort</c>, with a count from the second use of the same hint on. egglog reserves <c>@</c>, so its names never
-        /// meet a user's; a sort or value type here may hold one, and its name is skipped as a used one.
+        /// <c>Sort</c>, with a count from the second use of the same hint on. egglog makes the name once, when the
+        /// relation is declared (src/ast/desugar.rs:404-405), and refuses the later of the relation and a sort of that
+        /// name (src/typechecking.rs:257-269). Here each serialization makes it, skipping a name a sort or value type
+        /// holds, so it can change between two serializations, when a type takes the name in between.
         /// </summary>
         string RelationSort(string relation)
         {
