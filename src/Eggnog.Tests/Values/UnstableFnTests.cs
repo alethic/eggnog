@@ -96,13 +96,14 @@ namespace Eggnog.Tests.Values
         [Fact]
         public void ARelationIsNoTarget()
         {
-            // egglog desugars (relation R (i64)) to a constructor of the reserved sort @RSort, which no function sort names.
-            // The public overloads take a function or a constructor, so a relation does not compile; the untyped path
-            // underneath still refuses one.
+            // egglog's (relation R (i64)) outputs a sort of its own, @RSort, so a function sort into Unit does not take
+            // it; here a relation is a unit-valued function, without that sort. The public overloads take a function or
+            // a constructor, so a relation does not compile; the untyped path underneath still refuses one.
             var graph = new EGraph();
             var rel = graph.DefineRelation<long>("R");
             var refused = Assert.Throws<ArgumentException>(() => FnValue.Create(rel, [], [typeof(long)], typeof(ValueTuple)));
             Assert.Contains("'R' is a relation", refused.Message, StringComparison.Ordinal);
+            Assert.Contains("a sort of its own, not Unit", refused.Message, StringComparison.Ordinal);
         }
 
         [Fact]

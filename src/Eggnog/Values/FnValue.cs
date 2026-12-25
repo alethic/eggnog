@@ -117,14 +117,15 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Makes the error for a relation as a function value's target: egglog desugars a relation to a constructor of
-        /// the fresh sort <c>@{relation}Sort</c> (src/ast/desugar.rs:398-425), a name reserved there, so no function sort
-        /// names its output and <c>unstable-fn</c> never resolves to one.
+        /// Makes the error for a relation as a function value's target. egglog's relation is a constructor of a sort of
+        /// its own (src/ast/desugar.rs:398-427), so a function sort into <c>Unit</c> does not take it. One that outputs
+        /// that sort does, but only the Rust API can declare it: the parser refuses the sort's <c>@</c>
+        /// (src/ast/parse.rs:277-280, 906). A relation here is a unit-valued function, without such a sort.
         /// </summary>
         /// <param name="relation">The relation.</param>
         /// <returns>The error.</returns>
         internal static ArgumentException RelationIsNoTarget(TableHandle relation) =>
-            new($"'{relation.Name}' is a relation, which a function value does not apply: egglog's relation outputs a sort of its own that no function sort names.", "target");
+            new($"'{relation.Name}' is a relation, which a function value does not apply: egglog's relation outputs a sort of its own, not Unit, and a relation here has no such sort.", "target");
 
         /// <summary>
         /// Gets a target's name.

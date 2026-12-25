@@ -370,8 +370,8 @@ namespace Eggnog.Tests.Diagnostics
         }
 
         /// <summary>
-        /// egglog reserves <c>@</c>, so its relation sorts never meet a user's sort; here a sort may be named
-        /// <c>@abSort</c>, and the relation <c>ab</c>'s sort takes the next name.
+        /// egglog refuses the relation <c>ab</c> when a sort is named <c>@abSort</c> (src/typechecking.rs:257-269);
+        /// here the relation's sort takes the next name.
         /// </summary>
         [Fact]
         public void ARelationsSortSkipsAUsersSortName()

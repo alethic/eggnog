@@ -5,7 +5,7 @@ namespace Eggnog.Tests.Scheduling
 
     /// <summary>
     /// <see cref="BackOffScheduler"/>, egglog-experimental's back-off: its tests of the scheduler, ported
-    /// (egglog-experimental 1.0.0, <c>tests/integration_test.rs</c>), where a <c>push</c> is a child of the frozen root
+    /// (egglog-experimental 3.0.0, <c>tests/integration_test.rs</c>), where a <c>push</c> is a child of the frozen root
     /// and an e-graph's clone a child too, and the commands after a <c>pop</c>, or the original's after a clone, run in
     /// another child of the frozen root and at the root of a fresh graph that runs the commands before it again; a
     /// saturation after <c>tests/repro-scheduler-scopes.egg</c>; and its bans.

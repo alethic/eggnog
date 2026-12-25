@@ -203,7 +203,8 @@ A column holds either a class or a value.
     included.
   - The target's parameters must end with the sort's inputs and its result be the sort's output, as egglog's type
     checker requires; a table's result is its handle's type, so a wrong one does not compile. A relation is no target:
-    egglog's relation outputs a sort of its own that no function sort names, and no overload takes one.
+    egglog's outputs a sort of its own, which a function sort into `Unit` does not take, and here it has no such sort
+    (section 2.12, item 4); no overload takes one.
   - `Primitives.UnstableApp<…>()` is egglog's `unstable-app`. It applies the value to the inputs where the call site's
     context allows the target, as egglog's `FunctionContainer::apply` dispatches (decisions row 12): a constructor
     makes its term where the context writes, a function reads its row where the context reads, and a primitive runs
@@ -410,7 +411,8 @@ before the whole body. It is an ordinary fact, and the scope that holds it stays
 A table's name is any non-empty string unique among the user's tables, `@` and a leading `$` included, as in egglog. The
 tables the library makes for itself take no name of the user's: a scheduler's worklist is named `$worklist ...`, a name
 with a space, which no egglog symbol holds. Since the C# API takes any non-empty name, a user's table may carry the same
-name; the two are still two tables, told apart by reference.
+name; the two are still two tables, told apart by reference. A table may also share its name with a sort or value type,
+a primitive or a ruleset, which egglog's front end refuses (decisions row 22).
 
 ### 2.4 Terms and facts
 
@@ -536,7 +538,7 @@ the scheduler can stop (`CanStop`; `RunReport.CanStop`), as egglog-experimental'
 scheduler steps, stops on `can_stop`, and so do the passes of a `Repeat`, as core egglog's `Repeat` stops on `can_stop`.
 Upstream never combines the two: egglog-experimental's `repeat` always runs its passes, and core egglog's schedules have
 no scheduler steps; a `Repeat` of `RunWith` steps is this library's. `BackOffScheduler` is egglog-experimental's
-back-off scheduler (release 1.0.0, for egglog 3.0.0), without the node limit of its later versions. Each scope steps its
+back-off scheduler (release 3.0.0, for egglog 3.0.0), without the node limit of its later versions. Each scope steps its
 own clone of the scheduler, with its own matches left and its own worklists, which are context-private tables
 (`FunctionConfig.ContextPrivate`): bookkeeping that descendants never read and that moves no `Version`. A child starts
 from what its parent held when the child was made, as egglog's `push` clones the e-graph with its schedulers: the
@@ -762,7 +764,15 @@ lists:
 2. Rule heads never read tables, except a full rule callback's (`ThenCallFull`) or a full primitive's, a function
    value's application among them, in its naive rule, and functions have no defaults: a lookup without a row fails.
 3. No proofs or explanations.
-4. Relations are unit-valued functions rather than constructors over a fresh sort; this is invisible to users.
+4. Relations are unit-valued functions rather than constructors over a fresh sort, kept so by choice. A relation's row
+   is therefore no term: nothing binds, stores or extracts one, and no function value applies a relation (in egglog one
+   can, through the Rust API only). Nor does a row take an id from the graph's counter, as each of egglog's does:
+   serialization names and numbers the rows' classes its own way (decision 23(a) of
+   [`engine/decisions.md`](engine/decisions.md)), and a class made after a row has another number than in egglog. And
+   when a union moves a row onto another, egglog writes the other again, at the table's end, if the moved row's id is
+   the smaller (`egglog-bridge/src/lib.rs:1087-1097`, `1193-1199`): there a semi-naive rule matches that row again, and
+   later matches can come in another order. What depends on either can differ, such as the result of a merge that adds
+   up or keeps the last value, the ids of the terms made, and extraction ties.
 5. A rule or a merge expression may not hold a constant container of classes, which egglog's global may be and egglog
    lowers as it lowers a class global (`(let $v (vec-of (A)))` read by a rule or by `:merge $v`); it builds the
    container from terms and class constants with its primitives, such as `Primitives.VecOf`, which gives the same.
