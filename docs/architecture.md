@@ -535,7 +535,8 @@ report counts as one. A step changes the scope when a head does; one that change
 the scheduler can stop (`CanStop`; `RunReport.CanStop`), as egglog-experimental's `saturate`, the only saturation over
 scheduler steps, stops on `can_stop`, and so do the passes of a `Repeat`, as core egglog's `Repeat` stops on `can_stop`.
 Upstream never combines the two: egglog-experimental's `repeat` always runs its passes, and core egglog's schedules have
-no scheduler steps; a `Repeat` of `RunWith` steps is this library's. `BackOffScheduler` is egglog-experimental's
+no scheduler steps; a `Repeat` of `RunWith` steps is this library's. `CanStop` is `true` by default, as egglog's is, so
+that only a scheduler that holds work back has to answer for itself. `BackOffScheduler` is egglog-experimental's
 back-off scheduler (release 1.0.0, for egglog 3.0.0), without the node limit of its later versions. Each scope steps its
 own clone of the scheduler, with its own matches left and its own worklists, which are context-private tables
 (`FunctionConfig.ContextPrivate`): bookkeeping that descendants never read and that moves no `Version`. A child starts

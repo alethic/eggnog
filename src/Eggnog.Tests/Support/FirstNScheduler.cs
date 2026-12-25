@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 
 namespace Eggnog.Tests.Support
@@ -6,8 +5,9 @@ namespace Eggnog.Tests.Support
 
     /// <summary>
     /// egglog's <c>FirstNScheduler</c> (<c>src/scheduler.rs</c>, its tests): fires every match when there are at most
-    /// <c>n</c>, else the first <c>n</c>, and asks for new matches once fewer than <c>2n</c> are offered. Logs, across its
-    /// clones, how many matches each call was offered, and the first value of each, for the tests to read.
+    /// <c>n</c>, else the first <c>n</c>, and asks for new matches once fewer than <c>2n</c> are offered. Like
+    /// egglog's, it has no <see cref="IRuleScheduler.CanStop"/> of its own. Logs, across its clones, how many matches
+    /// each call was offered, and the first value of each, for the tests to read.
     /// </summary>
     public sealed class FirstNScheduler : IRuleScheduler
     {
@@ -40,9 +40,6 @@ namespace Eggnog.Tests.Support
         /// Gets the value of the first variable of the first match each call was offered, <c>null</c> for none.
         /// </summary>
         public List<object?> Firsts { get; }
-
-        /// <inheritdoc />
-        public bool CanStop(ReadOnlySpan<string> rules, string ruleset) => true;
 
         /// <inheritdoc />
         public bool FilterMatches(string rule, string ruleset, RuleMatches matches)

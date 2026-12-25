@@ -19,14 +19,16 @@ namespace Eggnog
     {
 
         /// <summary>
-        /// Gets whether a step that changed nothing may be taken as the end: egglog's <c>can_stop</c>, which a
-        /// <see cref="Schedule.Repeat"/> stops on. Called only after a step that changed nothing. Every scheduler declares
-        /// it, where egglog defaults it: <c>true</c> is egglog's default, a scheduler that never holds work back.
+        /// Gets whether the rules can be considered saturated once a step changed nothing: egglog's <c>can_stop</c>,
+        /// which a <see cref="Schedule.Repeat"/> and a <see cref="Schedule.Saturate"/> stop on. Called only after a
+        /// step that changed nothing. The default returns <c>true</c>, as egglog's does. A scheduler that holds work
+        /// back for later steps, as <see cref="BackOffScheduler"/> does, has to answer for itself, or a run may end
+        /// before that work is done.
         /// </summary>
         /// <param name="rules">The names of the ruleset's rules, valid only during the call.</param>
         /// <param name="ruleset">The ruleset's name.</param>
         /// <returns>Whether nothing is left that another step would do.</returns>
-        bool CanStop(ReadOnlySpan<string> rules, string ruleset);
+        bool CanStop(ReadOnlySpan<string> rules, string ruleset) => true;
 
         /// <summary>
         /// Chooses which of a rule's matches fire: egglog's <c>filter_matches</c>. The matches are those it left
