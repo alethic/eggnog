@@ -287,9 +287,9 @@ struct Eggnog.GraphUsage : IEquatable<GraphUsage>
     static Boolean op_Equality(GraphUsage left, GraphUsage right)
     static Boolean op_Inequality(GraphUsage left, GraphUsage right)
 interface Eggnog.IRuleScheduler
-    abstract Boolean CanStop(ReadOnlySpan<String> rules, String ruleset)
     abstract Boolean FilterMatches(String rule, String ruleset, RuleMatches matches)
     abstract IRuleScheduler Clone()
+    virtual Boolean CanStop(ReadOnlySpan<String> rules, String ruleset)
 interface Eggnog.ISort<TSort>
     ClassId Id { get }
     static abstract TSort FromId(ClassId id)

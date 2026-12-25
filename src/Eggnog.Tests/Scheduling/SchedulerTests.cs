@@ -51,6 +51,42 @@ namespace Eggnog.Tests.Scheduling
         }
 
         /// <summary>
+        /// A scheduler with no <see cref="IRuleScheduler.CanStop"/> of its own, as egglog's <c>FirstNScheduler</c>, has
+        /// egglog's default, <c>true</c> (<c>src/scheduler.rs:23-26</c>): a step of it that changes nothing can stop,
+        /// and the first such step ends a <c>Saturate</c> and a <c>Repeat</c>, as under a scheduler that answers
+        /// <c>true</c>.
+        /// </summary>
+        /// <param name="answers">Whether the scheduler has a <c>CanStop</c> of its own, answering <c>true</c>.</param>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ASchedulerWithoutCanStopStopsAsOneThatAnswersTrue(bool answers)
+        {
+            var first = new FirstNScheduler(10);
+            IRuleScheduler prototype = answers
+                ? new DelegateScheduler((rule, matches) => first.FilterMatches(rule, "test", matches), () => true)
+                : first;
+
+            Stops(step => Schedule.Saturate(step));
+            Stops(step => Schedule.Repeat(20, step));
+
+            // Eleven steps fire the 101 matches and the twelfth none; the limit ends a run that does not stop there.
+            void Stops(Func<Schedule, Schedule> over)
+            {
+                var (graph, test, s, _) = Hundred();
+                var step = Schedule.RunWith(graph.AddScheduler(prototype), test);
+
+                var run = graph.Root.Run(over(step), new RunOptions { IterationLimit = 20 });
+                var next = graph.Root.Run(step);
+
+                Assert.Equal(12, run.Iterations);
+                Assert.Equal(101, graph.Root.CountRows(s));
+                Assert.False(next.Changed);
+                Assert.True(next.CanStop);
+            }
+        }
+
+        /// <summary>
         /// A <c>Saturate</c> of steps fires every match, ten a step, and saturates once a step fires none.
         /// </summary>
         [Fact]
