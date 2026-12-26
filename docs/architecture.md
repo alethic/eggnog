@@ -216,6 +216,11 @@ A column holds either a class or a value.
     reason the type counts as one of classes, so a set, a vector, a pair, a map or a multiset of function values is a
     container of classes, made as above, and rebuilds the values it holds, which egglog's leaves stale when the sort's
     inputs hold no classes, a lasting departure (decisions row 9).
+  - The type's element types are those of the arguments its values have held so far, as egglog's `partial_arcsorts`, so
+    the type is one of its own once a value holds another of it. A value only formatted or compared adds its types too,
+    where egglog's list grows as `unstable-fn` makes a value (`src/sort/fn.rs:442-467`). A host batch's check of its
+    merges (section 2.7) finds the tables it follows through the element types and walks each type once, as egglog's
+    extraction walks its sorts (`src/extract.rs:246-286`).
   - It serializes as a node of its target's name, its arguments the children, and extracts as
     `(unstable-fn "name" args)`, costing what its arguments cost.
   - egglog's higher-order container primitives apply one: `Primitives.UnstableVecMap` (`unstable-vec-map`, an element
@@ -596,16 +601,15 @@ program stops at an error, and the facts before stand; a `Write` callback may ca
 planned first, reading only: it validates the facts, checks class origins, interns constants, evaluates primitives and
 reads function values as egglog's top-level actions do (a read sees the batch's earlier writes, merged by the function's
 lattice, as egglog's next command sees the last; the batch stages its unions after its writes, so a call that needs what
-a union makes, such as a read of a function whose keys are classes, or in a child a constant container of classes its
-view does not hold yet, which its container pass may make by rebuilding its copy of a container the union reaches,
-comes after the batch flushes and rebuilds its earlier calls, as egglog's next command comes after the last one's
-rebuild), resolves existing terms, mints ids for new ones, keeps only the rows, subsumptions and unions that do not
-already hold, checks every conflict of a write of a function without a lattice, finds those a union in the batch
-causes through congruence, and below the root refuses every merge that would rewrite a row of a function whose merge
-is not a lattice (section 2.3). A fact that throws, for a function read with no value, a primitive with no result
-or that throws, or a conflict, fails without faulting the scope. The batch is then staged and flushed: merged, rebuilt,
-and visible when the call returns. A batch whose facts all hold already stages nothing, so it moves neither the scope's
-`Version` nor any extractor.
+a union makes, such as a read of a function whose keys are classes, or a constant container of classes the scope does
+not hold yet, which the rebuild may make of a container the union reaches, comes after the batch flushes and rebuilds
+its earlier calls, as egglog's next command comes after the last one's rebuild), resolves existing terms, mints ids for
+new ones, keeps only the rows, subsumptions and unions that do not already hold, checks every conflict of a write of a
+function without a lattice, finds those a union in the batch causes through congruence, and below the root refuses every
+merge that would rewrite a row of a function whose merge is not a lattice (section 2.3). A fact that throws, for a
+function read with no value, a primitive with no result or that throws, or a conflict, fails without faulting the scope.
+The batch is then staged and flushed: merged, rebuilt, and visible when the call returns. A batch whose facts all hold
+already stages nothing, so it moves neither the scope's `Version` nor any extractor.
 
 Reads never fail for want of a rebuild: `Check(facts)`, `Get(term)`, `TryGet(term, out value)`, `Find(class)`,
 `AreEqual(a, b)`, `CountRows(table)` and `Rows(table)`. They see subsumed rows, as egglog's `check` and lookups do, and
@@ -772,7 +776,16 @@ lists:
    id in a class column, so only a union of such an element reaches it: with `:merge (vec-push old $g)`, `(h)` set
    twice to `(vec-of (B))` and `(h3)` twice to `(h)`, `(union (vec-get (h) 1) (vec-get (h3) 2))` makes
    `(vec-length (h))` 1 here and 2 in egglog. egglog's choice follows its hash tables' iteration order when two of
-   the containers are renamed, and leaves the other container under the id out of its id-to-container map.
+   the containers are renamed, and leaves the other container under the id out of its id-to-container map. When one
+   of the two holds the other, a function value in a function value, the one read can hold itself, in either engine.
+   And a function value whose nested one holds no classes does not rebuild it, so it keeps an id that no container has
+   once such a union gives the nested one another, in either engine. Rebuilds go on, and so does a host batch's check of
+   its merges (section 2.7), which walks each container once and passes over an id that no container has. A conflict
+   whose key or values are such a value or hold one, which no CLR value can, fails its fact with egglog's panic, a
+   `RuleEvaluationException` that names the function, in place of a `FactConflictException`; any other message, such as
+   that of a read that finds no value, tells the id in place of the value. Reading a value out that holds itself, or
+   serializing it, overflows the stack, as printing it does in egglog, and an extractor refuses it; reading one out that
+   holds an id no container has throws.
 7. A rule's run whose write fails, or whose call panics, and a host fact that fails where it runs (a primitive that
    throws or has no result) or for a write its primitives made, rebuild the unions they made, so a later read sees
    them, where egglog's run and command return at the failure before their rebuild (`egglog-bridge/src/lib.rs:597-599`)

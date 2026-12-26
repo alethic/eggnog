@@ -673,7 +673,7 @@ namespace Eggnog
                     return;
 
                 if (table.Lattice is null)
-                    throw new FactConflictException(table, DecodeKeys(table, keys), Decode(table.Output!, earlier), Decode(table.Output!, cell));
+                    throw ConflictAt(table, keys, earlier, cell, null);
             }
             else if (existing && TryStored(table, keys, out var stored))
             {
@@ -682,7 +682,7 @@ namespace Eggnog
                     if (stored == cell)
                         return;
 
-                    throw new FactConflictException(table, DecodeKeys(table, keys), Decode(table.Output!, stored), Decode(table.Output!, cell));
+                    throw ConflictAt(table, keys, stored, cell, null);
                 }
 
                 if (Absorbs(table, stored, cell))
@@ -1096,6 +1096,36 @@ namespace Eggnog
         /// Gets the canonical cell of a class the batch plans: a fresh one as it is.
         /// </summary>
         uint Canonical(uint cell) => fresh.Contains(cell) ? cell : engine.Find(cell);
+
+        /// <summary>
+        /// Gets the failure of a fact that gives a function without a lattice a second value for a key: one that tells
+        /// the key and both values, or, where one of them has no CLR value to tell
+        /// (<see cref="ContainerClassCells.HasNoValue"/>), the panic of egglog's command, which names only the function
+        /// (egglog-bridge/src/lib.rs:1186-1192).
+        /// </summary>
+        /// <param name="table">The function.</param>
+        /// <param name="keys">The key's cells.</param>
+        /// <param name="stored">The value the function holds there, or the batch's earlier one.</param>
+        /// <param name="incoming">The other value.</param>
+        /// <param name="panic">The rebuild's failure, for two rows that merges of classes made meet; <c>null</c> for a
+        /// write.</param>
+        /// <returns>The exception, to throw.</returns>
+        Exception ConflictAt(TableHandle table, uint[] keys, uint stored, uint incoming, RuleEvaluationException? panic)
+        {
+            var output = table.Output!;
+            var view = scope.ContainerView;
+            var untold = ContainerClassCells.HasNoValue(output, stored, view) || ContainerClassCells.HasNoValue(output, incoming, view);
+            for (var i = 0; i < keys.Length && untold == false; i++)
+                untold = ContainerClassCells.HasNoValue(table.KeyArray[i], keys[i], view);
+
+            if (untold)
+                return panic ?? new RuleEvaluationException(null, null, Relations.EGraph.IllegalMergeMessage(table.Name), null);
+
+            var key = DecodeKeys(table, keys);
+            return panic is null
+                ? new FactConflictException(table, key, Decode(output, stored), Decode(output, incoming))
+                : new FactConflictException(table, key, Decode(output, stored), Decode(output, incoming), panic);
+        }
 
         /// <summary>
         /// Decodes key cells for an exception.

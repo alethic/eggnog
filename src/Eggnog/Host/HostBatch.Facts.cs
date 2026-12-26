@@ -163,7 +163,8 @@ namespace Eggnog
         /// <returns><c>false</c> when the fact is to be planned again.</returns>
         /// <exception cref="FactConflictException">A held write conflicted, or the fact's merges made rows conflict, and
         /// the fact stands.</exception>
-        /// <exception cref="RuleEvaluationException">A held write's merge failed; or the flush of the facts before failed,
+        /// <exception cref="RuleEvaluationException">A held write's merge failed, or a conflict is of a key or a value
+        /// that holds itself (<see cref="ConflictAt"/>), and the fact stands; or the flush of the facts before failed,
         /// as egglog's command whose merge panics, and the fact is not written.</exception>
         bool EndFact()
         {
@@ -208,6 +209,8 @@ namespace Eggnog
         /// egglog's command fails at its flush before its rebuild.</param>
         /// <exception cref="FactConflictException">The rebuild failed: the row it kept holds the stored value, the other
         /// row the new one, and the engine's failure is the inner exception.</exception>
+        /// <exception cref="RuleEvaluationException">The rebuild failed, and the rows' key or a value of theirs holds
+        /// itself (<see cref="ConflictAt"/>): the engine's failure.</exception>
         void FlushConflict(List<(TableHandle Table, uint[] Key, uint Held, uint Incoming)> conflicts, Exception? failure)
         {
             try
@@ -231,7 +234,7 @@ namespace Eggnog
         /// their keys and the value the table holds at the keys' canonical cells, which the rebuild kept, and the other
         /// row's value, as the rebuild left them canonical.
         /// </summary>
-        FactConflictException DescribeConflict(List<(TableHandle Table, uint[] Key, uint Held, uint Incoming)> conflicts, RuleEvaluationException panic)
+        Exception DescribeConflict(List<(TableHandle Table, uint[] Key, uint Held, uint Incoming)> conflicts, RuleEvaluationException panic)
         {
             var message = panic.InnerException is Relations.PanicException inner ? inner.PanicMessage : panic.Message;
             var conflict = conflicts[0];
@@ -256,8 +259,7 @@ namespace Eggnog
             if (engine.TryLookup(table.Function, keys, out var kept) == false)
                 kept = held;
 
-            var other = kept == incoming ? held : incoming;
-            return new FactConflictException(table, DecodeKeys(table, keys), Decode(output, kept), Decode(output, other), panic);
+            return ConflictAt(table, keys, kept, kept == incoming ? held : incoming, panic);
         }
 
         /// <summary>

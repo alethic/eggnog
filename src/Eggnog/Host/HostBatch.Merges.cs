@@ -25,11 +25,15 @@ namespace Eggnog
         // one); otherwise no merge can conflict, and none of this state exists. It then reads every row of the tables
         // whose keys a merge can change (those functions, and the constructors whose outputs can reach their keys or
         // the classes they hold): an O(rows of those tables) scan, once per flushed part of a batch that merges, and
-        // again when a fact fails after it (UndoFact). Two rows of a function of a sort that meet are checked at the end
-        // of each fact instead (CheckClassOutputs), since whether their classes are one when the rebuild compares them
-        // depends on the rebuild's passes: a replay of the passes over the rows of the check, O(passes × rows) at the
-        // end of every fact that changes the check once some rows meet, and, below the root, once a class that loses is
-        // held by a container of a kind that a row of a function whose merge only the root writes holds (below).
+        // again when a fact fails after it (UndoFact). It finds the tables through the types of the columns and those
+        // their containers hold, which for a function sort are the types its values have held so far. After a merge, a
+        // fact with a new value that holds classes comes after a rebuild (Needs), and the next merge finds the tables
+        // again; a new value that holds none may add a type too, but no merge changes that value. Two rows of a
+        // function of a sort that meet are checked at the end of each fact instead (CheckClassOutputs), since whether
+        // their classes are one when the rebuild compares them depends on the rebuild's passes: a replay of the passes
+        // over the rows of the check, O(passes × rows) at the end of every fact that changes the check once some rows
+        // meet, and, below the root, once a class that loses is held by a container of a kind that a row of a function
+        // whose merge only the root writes holds (below).
         //
         // The check is the same in every scope. A container of classes is read through the scope's container view, so
         // in a child its contents are those of the child's own copy where the child's container pass claimed and
@@ -60,6 +64,7 @@ namespace Eggnog
 
         List<(TableHandle Table, uint[] Key, uint Output, bool Stored)>? mergeRows;
         HashSet<TableHandle>? congruent;
+        HashSet<TableHandle>? rebuiltInOrder;
         Dictionary<string, int>? signatures;
         Dictionary<uint, uint>? overlay;
         Dictionary<uint, List<int>>? uses;
@@ -96,6 +101,7 @@ namespace Eggnog
         {
             mergeRows = null;
             congruent = null;
+            rebuiltInOrder = null;
             signatures = null;
             overlay = null;
             uses = null;
@@ -184,9 +190,16 @@ namespace Eggnog
 
             // Rows of a function of a sort, or keyed by a map of classes, are compared as the rebuild's passes make them
             // meet: two merges in one rebuild can conflict where egglog's two commands, each rebuilt, do not.
+            rebuiltInOrder = new HashSet<TableHandle>(ReferenceEqualityComparer.Instance);
             foreach (var table in tables)
-                if ((table is FunctionHandle && table.Output!.InvolvesClasses) || RebuildsInOrder(table))
+            {
+                if (RebuildsInOrder(table))
+                    rebuiltInOrder.Add(table);
+
+                if ((table is FunctionHandle && table.Output!.InvolvesClasses) || rebuiltInOrder.Contains(table))
                     passSensitive = true;
+            }
+
             signatures = new Dictionary<string, int>(System.StringComparer.Ordinal);
             overlay = new Dictionary<uint, uint>();
             direct = new Dictionary<uint, uint>();
@@ -234,18 +247,18 @@ namespace Eggnog
         {
             var tables = graph.Tables;
             var result = new List<TableHandle>();
-            var sorts = new HashSet<ColumnType>(ReferenceEqualityComparer.Instance);
+            var types = new HashSet<ColumnType>(ReferenceEqualityComparer.Instance);
             foreach (var table in tables)
             {
                 if (table is FunctionHandle { Lattice: null } function && (function.Merge is null || scope.IsRoot == false)
                     && (HasSortKey(table) || (function.Merge is not null && table.Output!.InvolvesClasses)))
                 {
                     result.Add(table);
-                    AddSortKeys(table, sorts);
+                    AddKeyTypes(table, types);
 
                     // Classes a function holds become equal through the constructors that reach their sort, which the
                     // check of meeting rows (CheckClassOutputs) and the refusal below the root follow.
-                    ContainerClassCells.AddSorts(table.Output!, sorts);
+                    ContainerClassCells.AddTypes(table.Output!, types);
                 }
             }
 
@@ -259,11 +272,11 @@ namespace Eggnog
                 grown = false;
                 foreach (var table in tables)
                 {
-                    if (table.Kind != TableKind.Constructor || sorts.Contains(table.Output!) == false || HasSortKey(table) == false || added.Add(table) == false)
+                    if (table.Kind != TableKind.Constructor || types.Contains(table.Output!) == false || HasSortKey(table) == false || added.Add(table) == false)
                         continue;
 
                     result.Add(table);
-                    AddSortKeys(table, sorts);
+                    AddKeyTypes(table, types);
                     grown = true;
                 }
             }
@@ -285,12 +298,13 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Adds the sorts of a table's key columns, and the sorts their containers hold, to <paramref name="sorts"/>.
+        /// Adds the types of a table's key columns, and those their containers of classes hold, to
+        /// <paramref name="types"/>.
         /// </summary>
-        static void AddSortKeys(TableHandle table, HashSet<ColumnType> sorts)
+        static void AddKeyTypes(TableHandle table, HashSet<ColumnType> types)
         {
             foreach (var column in table.KeyArray)
-                ContainerClassCells.AddSorts(column, sorts);
+                ContainerClassCells.AddTypes(column, types);
         }
 
         /// <summary>
@@ -345,7 +359,7 @@ namespace Eggnog
 
             // A map of classes keeps the later of two keys that become one, which depends on the order of the rebuild's
             // passes, so only their replay (CheckClassOutputs) tells where its rows meet and with what.
-            if (RebuildsInOrder(table))
+            if (rebuiltInOrder!.Contains(table))
                 rowsRebuildInOrder = true;
 
             // Below the root, a merge of a class a row of such a function outputs would rewrite the row too, and so would
@@ -380,7 +394,7 @@ namespace Eggnog
         /// </summary>
         void AddRootOnlyContainers(ColumnType type, uint cell, TableHandle table)
         {
-            if (type.Kind == ColumnKind.Sort || type.HoldsClasses == false)
+            if (ContainerClassCells.IsContainer(type, cell, scope.ContainerView) == false)
                 return;
 
             // A container noted already was walked then.
@@ -450,7 +464,7 @@ namespace Eggnog
             {
                 // Rows keyed by a map of classes meet as the rebuild's passes make the map, which the closure does not
                 // follow: their merge is the replay's (CheckClassOutputs).
-                if (RebuildsInOrder(a.Table))
+                if (rebuiltInOrder!.Contains(a.Table))
                 {
                     (classOutputs ??= new List<(int, int)>()).Add((first, second));
                     return;
@@ -778,13 +792,18 @@ namespace Eggnog
         }
 
         /// <summary>
-        /// Gets whether a table has a key or an output whose rebuild depends on the order of the passes: a map of classes
-        /// (<see cref="IContainerColumnType.RebuildsInOrder"/>).
+        /// Gets whether a table has a key or an output whose rebuild depends on the order of the passes: a map whose
+        /// keys are classes, or hold them (<see cref="IContainerColumnType.RebuildsInOrder"/>), or a container that
+        /// holds such a map, at any depth.
         /// </summary>
         static bool RebuildsInOrder(TableHandle table)
         {
+            var types = new HashSet<ColumnType>(ReferenceEqualityComparer.Instance);
             foreach (var column in table.Columns)
-                if (column is IContainerColumnType { RebuildsInOrder: true })
+                ContainerClassCells.AddTypes(column, types);
+
+            foreach (var type in types)
+                if (type is IContainerColumnType { RebuildsInOrder: true })
                     return true;
 
             return false;
@@ -815,7 +834,7 @@ namespace Eggnog
             while (pending.Count > 0)
             {
                 var (type, cell) = pending.Pop();
-                if (seen.Add(cell) == false)
+                if (ContainerClassCells.IsContainer(type, cell, scope.ContainerView) == false || seen.Add(cell) == false)
                     continue;
 
                 var container = (IContainerColumnType)type;

@@ -68,9 +68,10 @@ namespace Eggnog
         void AppendDistinctElements(uint cell, Relations.ContainerView view, List<(ColumnType Type, uint Cell)> destination);
 
         /// <summary>
-        /// Gets whether the type's rebuild depends on the order in which its classes merge: a map whose keys are classes,
-        /// or hold them, keeps the later of two keys that become one, and which is later depends on what the rebuild
-        /// passes before made of them; or a container of such maps.
+        /// Gets whether the type's own rebuild depends on the order in which its classes merge: a map whose keys are
+        /// classes, or hold them, keeps the later of two keys that become one, and which is later depends on what the
+        /// rebuild passes before made of them. Not for a container of such maps, whose element types answer for
+        /// themselves (<see cref="ContainerClassCells.AddTypes"/>).
         /// </summary>
         bool RebuildsInOrder { get; }
 
