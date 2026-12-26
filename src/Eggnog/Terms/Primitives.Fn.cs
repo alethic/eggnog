@@ -54,8 +54,9 @@ namespace Eggnog
         /// parameters after the value. Pure itself, it applies the value's function where the call site's context allows
         /// it, as egglog's <c>FunctionContainer::apply</c> dispatches: a constructor gets or makes its term where the context
         /// writes (a rule's head, a host write, a merge); a function reads its row where the context reads
-        /// (a naive rule, a host read or write), none when there is no row; a primitive runs where its access is allowed
-        /// (decisions row 12). Anywhere else the application fails: in a rule, make it naive (<c>Naive()</c>).
+        /// (a naive rule, any rule's head at a scheduler's step, a host read or write), none when there is no row; a
+        /// primitive runs where its access is allowed (decisions row 12). Anywhere else the application fails: in a
+        /// rule, make it naive (<c>Naive()</c>).
         /// </summary>
         /// <typeparam name="TResult">The type of the output.</typeparam>
         /// <returns>The primitive.</returns>
@@ -117,8 +118,9 @@ namespace Eggnog
         /// parameters after the value. Pure itself, it applies the value's function where the call site's context allows
         /// it, as egglog's <c>FunctionContainer::apply</c> dispatches: a constructor gets or makes its term where the context
         /// writes (a rule's head, a host write, a merge); a function reads its row where the context reads
-        /// (a naive rule, a host read or write), none when there is no row; a primitive runs where its access is allowed
-        /// (decisions row 12). Anywhere else the application fails: in a rule, make it naive (<c>Naive()</c>).
+        /// (a naive rule, any rule's head at a scheduler's step, a host read or write), none when there is no row; a
+        /// primitive runs where its access is allowed (decisions row 12). Anywhere else the application fails: in a
+        /// rule, make it naive (<c>Naive()</c>).
         /// </summary>
         /// <typeparam name="T1">The type of input 1.</typeparam>
         /// <typeparam name="TResult">The type of the output.</typeparam>
@@ -188,8 +190,9 @@ namespace Eggnog
         /// parameters after the value. Pure itself, it applies the value's function where the call site's context allows
         /// it, as egglog's <c>FunctionContainer::apply</c> dispatches: a constructor gets or makes its term where the context
         /// writes (a rule's head, a host write, a merge); a function reads its row where the context reads
-        /// (a naive rule, a host read or write), none when there is no row; a primitive runs where its access is allowed
-        /// (decisions row 12). Anywhere else the application fails: in a rule, make it naive (<c>Naive()</c>).
+        /// (a naive rule, any rule's head at a scheduler's step, a host read or write), none when there is no row; a
+        /// primitive runs where its access is allowed (decisions row 12). Anywhere else the application fails: in a
+        /// rule, make it naive (<c>Naive()</c>).
         /// </summary>
         /// <typeparam name="T1">The type of input 1.</typeparam>
         /// <typeparam name="T2">The type of input 2.</typeparam>
@@ -267,8 +270,9 @@ namespace Eggnog
         /// parameters after the value. Pure itself, it applies the value's function where the call site's context allows
         /// it, as egglog's <c>FunctionContainer::apply</c> dispatches: a constructor gets or makes its term where the context
         /// writes (a rule's head, a host write, a merge); a function reads its row where the context reads
-        /// (a naive rule, a host read or write), none when there is no row; a primitive runs where its access is allowed
-        /// (decisions row 12). Anywhere else the application fails: in a rule, make it naive (<c>Naive()</c>).
+        /// (a naive rule, any rule's head at a scheduler's step, a host read or write), none when there is no row; a
+        /// primitive runs where its access is allowed (decisions row 12). Anywhere else the application fails: in a
+        /// rule, make it naive (<c>Naive()</c>).
         /// </summary>
         /// <typeparam name="T1">The type of input 1.</typeparam>
         /// <typeparam name="T2">The type of input 2.</typeparam>
@@ -354,8 +358,9 @@ namespace Eggnog
         /// parameters after the value. Pure itself, it applies the value's function where the call site's context allows
         /// it, as egglog's <c>FunctionContainer::apply</c> dispatches: a constructor gets or makes its term where the context
         /// writes (a rule's head, a host write, a merge); a function reads its row where the context reads
-        /// (a naive rule, a host read or write), none when there is no row; a primitive runs where its access is allowed
-        /// (decisions row 12). Anywhere else the application fails: in a rule, make it naive (<c>Naive()</c>).
+        /// (a naive rule, any rule's head at a scheduler's step, a host read or write), none when there is no row; a
+        /// primitive runs where its access is allowed (decisions row 12). Anywhere else the application fails: in a
+        /// rule, make it naive (<c>Naive()</c>).
         /// </summary>
         /// <typeparam name="T1">The type of input 1.</typeparam>
         /// <typeparam name="T2">The type of input 2.</typeparam>

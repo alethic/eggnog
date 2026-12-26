@@ -71,9 +71,10 @@ namespace Eggnog
         /// its distinct elements to the element's count, in cell order, stopping at the first such row there is, as
         /// egglog's does (multiset.rs:411-479); returns <c>()</c>, so it is an action run for its effect alone
         /// (<see cref="Fact.Exists"/>). A full primitive, as egglog's: it reads the rows, so it runs in a naive rule's head
-        /// (<see cref="RuleBuilder.Naive"/>) or a host write. The function value's function must be a function, keyed by
-        /// the multiset and an element, of an <c>i64</c> output, with no partially applied arguments; for a primitive's
-        /// there is no result, as egglog 3.0.0's, where the pin panics.
+        /// (<see cref="RuleBuilder.Naive"/>), a host write or, applied by <see cref="UnstableApp{T1, T2, TResult}"/>,
+        /// any rule's head at a scheduler's step (<see cref="Schedule.RunWith"/>). The function value's function must
+        /// be a function, keyed by the multiset and an element, of an <c>i64</c> output, with no partially applied
+        /// arguments; for a primitive's there is no result, as egglog 3.0.0's, where the pin panics.
         /// </summary>
         /// <typeparam name="T">The multiset's element type.</typeparam>
         /// <returns>The primitive, of the multiset and the function value.</returns>

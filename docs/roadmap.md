@@ -17,9 +17,10 @@ descendants, behaves as egglog does; restrictions apply only in child scopes, wh
 lands when egglog's own tests of the feature, ported to the C# API, pass; an item that touches the engine's root paths
 also passes the root gate ("Benchmarks and timed gates").
 
-- **Table reads in rule heads.** egglog 3.0.0 allows lookups in the heads of `:naive` and `:unsafe-seminaive` rules; here
-  heads never read but in a full rule callback, egglog's `rust_rule_full`, or a primitive of full access, a function
-  value's application among them (architecture 2.12, item 2). Such a rule inherits no progress in a child.
+- **Table reads in rule heads.** egglog 3.0.0 allows lookups in the heads of `:naive` and `:unsafe-seminaive` rules;
+  here heads never read, except in a naive rule through a full rule callback (egglog's `rust_rule_full`), a primitive
+  that reads or a function value's application, and at a scheduler's step through a function value's application in any
+  rule (architecture 2.12, item 2). A run of a naive rule inherits no progress in a child.
 - **Constant containers of classes.** egglog's global may be a container of classes, which a rule or a `:merge` reads as
   it reads a class global; here a rule or a merge expression builds it with its primitives (architecture 2.12, item 5).
 - **Containers under one id.** When a rebuild leaves two different containers under one id, egglog's read of the id

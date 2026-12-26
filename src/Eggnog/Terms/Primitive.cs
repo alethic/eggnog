@@ -200,9 +200,11 @@ namespace Eggnog
 
         /// <summary>
         /// Creates a named primitive that reads tables, egglog's read primitive (<c>add_read_primitive</c>): it runs
-        /// where reads are allowed, a naive rule's body and head, a host read and a host write, and is refused elsewhere
-        /// when the call is defined (<see cref="PrimitiveAccess.Read"/>). <paramref name="function"/> gets the tables
-        /// and the arguments, and returns <c>false</c> where there is no result, as egglog's returns <c>None</c>.
+        /// where reads are allowed, a naive rule's body and head, a host read, a host write and, through a function
+        /// value, any rule's head at a scheduler's step (<see cref="Schedule.RunWith"/>); a direct call is refused
+        /// elsewhere when it is defined (<see cref="PrimitiveAccess.Read"/>). <paramref name="function"/> gets the
+        /// tables and the arguments, and returns <c>false</c> where there is no result, as egglog's returns
+        /// <c>None</c>.
         /// </summary>
         /// <typeparam name="TResult">The result type.</typeparam>
         /// <param name="name">The name it renders as.</param>
@@ -231,8 +233,9 @@ namespace Eggnog
 
         /// <summary>
         /// Creates a named primitive that reads and writes tables, egglog's full primitive (<c>add_full_primitive</c>):
-        /// it runs only where both are allowed, a naive rule's head and a host write, and is refused elsewhere when the call
-        /// is defined (<see cref="PrimitiveAccess.Full"/>).
+        /// it runs only where both are allowed, a naive rule's head, a host write and, through a function value, any
+        /// rule's head at a scheduler's step (<see cref="Schedule.RunWith"/>); a direct call is refused elsewhere when
+        /// it is defined (<see cref="PrimitiveAccess.Full"/>).
         /// </summary>
         /// <typeparam name="TResult">The result type.</typeparam>
         /// <param name="name">The name it renders as.</param>
