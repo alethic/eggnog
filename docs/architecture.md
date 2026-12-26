@@ -207,7 +207,8 @@ A column holds either a class or a value.
   - `Primitives.UnstableApp<…>()` is egglog's `unstable-app`. It applies the value to the inputs where the call site's
     context allows the target, as egglog's `FunctionContainer::apply` dispatches (decisions row 12): a constructor
     makes its term where the context writes, a function reads its row where the context reads, and a primitive runs
-    where its access is allowed. Anywhere else the application fails, egglog's panic: in a rule, it needs `Naive()`
+    where its access is allowed; at a scheduler's step all three do in any rule's head (section 2.6). Anywhere else
+    the application fails, egglog's panic: in a rule, it needs `Naive()`
     to read a function.
   - Its cell is a container id. Its arguments may hold classes whatever the sort's inputs, so a value that holds
     classes is a container of classes, as above, rebuilt when they merge and made at a writable root or in a writable
@@ -229,9 +230,9 @@ A column holds either a class or a value.
   - `UnstableMultiSetFillIndex` and `UnstableMultiSetClearIndex` are egglog's `-fill-index` and `-clear-index`, actions
     for their effect (`Fact.Exists`) over a function value's function, keyed by the multiset and an element: the fill
     sets each element's row to its count, in cell order, stopping at the first row there is, a full primitive that
-    runs in a naive rule's head or a host write; the clear deletes the rows, a write primitive. A primitive's function
-    value has no rows, for which both have no result, as egglog 3.0.0's, where the pin panics; one with partially
-    applied arguments is refused.
+    runs in a naive rule's head, a host write or, applied by `unstable-app`, any rule's head at a scheduler's step
+    (section 2.6); the clear deletes the rows, a write primitive. A primitive's function value has no rows, for which
+    both have no result, as egglog 3.0.0's, where the pin panics; one with partially applied arguments is refused.
   - A function into `Unit` applies a function of `Unit` output, which has a result where it has a row, or a primitive
     of `Unit`: `Primitives.Fallible(filter)` is egglog's fallible form of a filter primitive, `<` of `bool-<`,
     `set-contains`, `multiset-contains-swapped`, `!=` and so on, with a result where the filter holds; egglog's other
@@ -431,8 +432,9 @@ egglog's `(guard …)`. `or`, string `+` and `set-of` take any number of argumen
 `Primitive.CreateVariadic`, whose `VariadicFunc` takes them as a span valid only during the call). Each call site has
 one of egglog's capability contexts (decisions row 12), and a primitive whose access (`Primitive.Access`) it does not
 allow is refused there: a semi-naive rule's body neither reads nor writes, its head writes, a naive rule's body reads
-and its head does both, a merge writes, a host write does both, a host check and a query read. What is not yet followed
-is in decision 22 of [`engine/decisions.md`](engine/decisions.md).
+and its head does both, a merge writes, a host write does both, a host check and a query read. A scheduler's step runs
+every rule's head where both are allowed, so a function value's application reads there (section 2.6). What is not yet
+followed is in decision 22 of [`engine/decisions.md`](engine/decisions.md).
 `Fact` is a statement: a relation row (`r.Of(a, b)`), an equality (`t.Is(u)`, which for a function application sets
 or matches its output), a disequality (`t.IsNot(u)`), an existence (`Fact.Exists(term)`, egglog's bare call: in a
 body or a check, that an application has a row or a primitive's call a result; in a head or a host write, an action
@@ -492,10 +494,10 @@ rules.DefineRule("a singleton domain makes a path present", r =>
   deletes a row and writes it back settles. Every writable scope may delete, as egglog's e-graph may, but below the
   root not from a function whose merge is not a lattice (section 2.3): no deletion can hide a row from a descendant,
   since only a frozen scope has children, and a frozen scope is never written.
-- **Heads never read tables**, but in a full rule callback (`ThenCallFull`) or a primitive of full access, a function
-  value's application among them, whose rule is naive. A function's output used
-  in a head must be matched in the body. This keeps every match a function of the body alone, which is what lets a
-  child scope inherit its ancestors' progress (section 3.8).
+- **Heads never read tables**, except in a naive rule through a full rule callback (`ThenCallFull`), a primitive that
+  reads or a function value's application, and at a scheduler's step through a function value's application in any rule
+  (section 2.6). A function's output used in a head must be matched in the body. This keeps every match a function of
+  the body alone, which is what lets a child scope inherit its ancestors' progress (section 3.8).
 - `Naive()` makes a rule match in full every time instead of semi-naively.
 - A primitive or lambda that throws fails the rule: the run throws `RuleEvaluationException` naming the rule and the
   bindings, and the scope stays usable (section 2.11). A primitive may be partial, as egglog's `-?>` primitives are
@@ -548,6 +550,16 @@ Its defect 9 goes too: the matches offered hold classes as the scope's canonical
 keep the ids they were found with. As at 5e655cae, the query matches subsumed rows too, and a rule whose head uses no
 variable of its body cannot be scheduled (egglog panics; 3.0.0 fires it). A scheduler runs on the scope's thread under
 the engine-call marker, so it cannot call into a graph; one that throws faults the scope.
+
+The query rule and the action rule have contexts of their own (decisions row 12). The action's head has the full one,
+whatever the rule is, as egglog builds every action (`src/scheduler.rs:368-373`). So at a step the head of a semi-naive
+rule may apply a function value that reads (`Primitives.UnstableApp`), where a run of the rule fails and asks for
+`Naive()`; a primitive that the head calls directly is checked when the rule is defined, in the rule's own contexts.
+What a head read is not read again when its row changes, even when the rule is naive, since every query is semi-naive
+(`src/scheduler.rs:349`). The query has the context of the rule's body. That is the one difference from egglog in the
+contexts: egglog gives every query the pure one (`src/scheduler.rs:348-354`), so there a naive rule whose body reads is
+accepted and then panics at its first step, or fails when it reads through a function value. No program that egglog runs
+is affected.
 
 `RunOptions` bounds a run: `IterationLimit` (iterations, a `RunWith` step counting as one), `TimeLimit` and `RowLimit`
 (rows in the scope's own layers). All three are off by default, so a `Saturate` runs until nothing changes, as egglog's
@@ -759,8 +771,9 @@ lists:
 
 1. Queries skip subsumed rows as rule bodies do, where egglog's `check` sees them; the other departures of subsumption
    are listed in decision 20 of [`engine/decisions.md`](engine/decisions.md).
-2. Rule heads never read tables, except a full rule callback's (`ThenCallFull`) or a full primitive's, a function
-   value's application among them, in its naive rule, and functions have no defaults: a lookup without a row fails.
+2. Rule heads never read tables, except in a naive rule through a full rule callback (`ThenCallFull`), a primitive that
+   reads or a function value's application, and at a scheduler's step through a function value's application in any rule
+   (section 2.6). Functions have no defaults: a lookup without a row fails.
 3. No proofs or explanations.
 4. Relations are unit-valued functions rather than constructors over a fresh sort; this is invisible to users.
 5. A rule or a merge expression may not hold a constant container of classes, which egglog's global may be and egglog

@@ -14,6 +14,8 @@ namespace Eggnog
     /// </summary>
     /// <remarks>
     /// As egglog at 5e655cae builds it, the query matches subsumed rows too (<see cref="RuleProgram.IncludeSubsumed"/>).
+    /// The action runs every rule's head in the full context, as egglog's does (<see cref="RuleProgram.HeadContext"/>);
+    /// the query has the context of the rule's body, where egglog's is always the pure one.
     /// The worklist is context-private, so a child's is its own; its rows are canonical when staged and deleted by the
     /// bits the action rule matched.
     /// </remarks>
@@ -132,6 +134,10 @@ namespace Eggnog
                 free.ToArray())
             {
                 IncludeSubsumed = true,
+                // The rule's own contexts. egglog compiles every rule's query for its pure context
+                // (src/scheduler.rs:348-354), so there a naive rule whose body reads is accepted and then panics at its
+                // first step (src/core.rs:67-74), or fails when it reads through a function value
+                // (src/sort/fn.rs:588-633). That is the one difference, and no program that egglog runs is affected.
                 BodyContext = program.BodyContext,
                 HeadContext = program.HeadContext,
             };
@@ -142,8 +148,12 @@ namespace Eggnog
             var action = new RuleProgram(program.Name, program.Registers, [new ProgramAtom(worklist, operands)], [], head,
                 program.WrittenIdConstants, program.IdConstantOrigins, program.NamedRegisters)
             {
-                BodyContext = program.BodyContext,
-                HeadContext = program.HeadContext,
+                // A naive rule's contexts, whatever the rule is, as egglog builds every action
+                // (src/scheduler.rs:368-373). So a semi-naive rule's head may apply a function value that reads, where
+                // a run of the rule fails. As in egglog, a value that the head read is not read again when its row
+                // changes, since the query is semi-naive.
+                BodyContext = PrimitiveAccess.Read,
+                HeadContext = PrimitiveAccess.Full,
             };
             return new ScheduledRule(compiled, slot, Array.AsReadOnly(names), types, classColumns.ToArray(), worklist,
                 new RuleVariants(query, null, description + ":query", false),

@@ -105,12 +105,29 @@ are fixed as above, and #885 does not fix row 9.
 ## Scheduling
 
 Eggnog follows egglog at 5e655cae in its schedulers (`Schedule.RunWith`, [`architecture.md`](architecture.md), section
-2.6), except that the matches it offers hold canonical classes (defect 9) and each scope holds its own state
-(defect 10).
+2.6), except that the matches it offers hold canonical classes (defect 9), each scope holds its own state (defect 10),
+and a rule's query has the context of the rule's body: egglog gives every query the pure one, so there a step of a naive
+rule whose body reads fails.
 
 - [ ] **Scheduler queries skip subsumed rows** (#885). A custom scheduler's query no longer offers subsumed rows as
   fresh matches; at 5e655cae it does, and so does Eggnog's (`RuleProgram.IncludeSubsumed`). Upstream:
   `src/scheduler.rs:398-400`. The scheduler's non-canonical residual ids (defect 9) stay; Eggnog canonicalizes them.
+- [ ] **A scheduled rule keeps its mode, contexts and options** (#1005, `ea9f1fa9` from #1007, *behaviour*). On upstream
+  `main` only, so following 3.0.0 does not wait for it: it is to be evaluated once a release contains it. A scheduler's
+  query takes the rule's mode, its contexts and its option for subsumed rows, and the action takes the rule's contexts;
+  at 5e655cae and in 3.0.0 every query is semi-naive and pure, and every action may read and write. What the scheduler
+  left is dropped when a naive rule's query is to run again, since the query finds it again. Upstream at `04249aea`:
+  `src/scheduler.rs:340-348`, `506-516`, `536-542`; its tests, `683-801`. Eggnog has the query's contexts already. The
+  rest, together with the item above:
+  - `ScheduledRule.Create` gives the query's `RuleVariants` the rule's mode (`Rule.IsNaive`) in place of `false`, and
+    the action the two contexts of the rule's program.
+  - `ScheduleExecutor.Choose` drops what the scheduler left of a naive rule's matches when it asks for new ones;
+    otherwise the next offer holds them twice, and the offers grow at every step.
+  - `ScheduleExecutor.KeepFound` passes over a naive rule, whose next query finds the matches of the failed one again;
+    upstream offers them twice.
+  - `BackOffScheduler.CanStop` keeps a naive rule's counts, by a flag that `RuleMatches` carries to `BackOffRuleStats`.
+    egglog-experimental's `can_stop` forgets the counts of every rule that is not banned, so two naive rules that need
+    bans, but not equally many, would ban each other for ever.
 - [ ] **Variable-free scheduled rules** (#920). A scheduled rule whose head has no free variables now fires; before,
   its match size divided by zero. Upstream: `src/scheduler.rs:40-161`, `402-411`. Eggnog refuses such a rule before a
   run (`ScheduledRule.NoFreeVariables`).
@@ -209,9 +226,10 @@ Eggnog follows egglog at 5e655cae in its schedulers (`Schedule.RunWith`, [`archi
   the database, like `:naive`; it can depend on evaluation order, the term encoding rejects it, and it excludes
   `:naive`. Function lookups in rule heads, refused for every rule at the pin, are now allowed in `:naive` and
   `:unsafe-seminaive` rules. Upstream: `egglog-ast/src/generic_ast.rs:83-121`, `src/typechecking.rs:889-950`. Eggnog:
-  rule heads never read tables but in a full callback (`ThenCallFull`, egglog's `rust_rule_full`, at the pin already)
-  ([`architecture.md`](architecture.md), section 2.12, item 2), and `RuleBuilder.Naive()`
-  (`src/Eggnog/Rules/RuleBuilder.cs`).
+  rule heads never read tables, except as at the pin already: in a naive rule (`RuleBuilder.Naive()`,
+  `src/Eggnog/Rules/RuleBuilder.cs`) through a full callback (`ThenCallFull`, egglog's `rust_rule_full`), a primitive
+  that reads or a function value's application, and at a scheduler's step through a function value's application in any
+  rule ([`architecture.md`](architecture.md), section 2.12, item 2).
 
 ## Nothing to evaluate
 

@@ -21,7 +21,8 @@ namespace Eggnog
         /// <c>unstable-multiset-fill-index</c>: sets the function's row at the multiset and each distinct element, in cell
         /// order, to the element's count, and stops at the first such row there is, as egglog's does, since it writes all
         /// of a multiset's rows in one pass. A full primitive: it reads the rows it skips, so it runs only where reads and
-        /// writes are, a naive rule's head or a host write.
+        /// writes are, a naive rule's head, a host write or, applied by <c>unstable-app</c>, any rule's head at a
+        /// scheduler's step.
         /// </summary>
         public static bool Fill(ITables tables, ReadOnlySpan<object> arguments, out ValueTuple result)
         {

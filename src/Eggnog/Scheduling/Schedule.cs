@@ -104,6 +104,12 @@ namespace Eggnog
         /// body cannot be scheduled. The matches offered hold classes as their canonical members in the scope, where
         /// egglog's left matches keep the ids they were found with.
         /// </para>
+        /// <para>
+        /// A step runs every rule's head in the full context (<see cref="PrimitiveAccess.Full"/>), as egglog's does. So
+        /// the head of a semi-naive rule may apply a function value that reads
+        /// (<see cref="Primitives.UnstableApp{T1, TResult}"/>), where <see cref="Run"/> of the rule fails. What a head
+        /// read, a naive rule's too, is not read again when its row changes.
+        /// </para>
         /// </remarks>
         /// <param name="scheduler">The scheduler, of the ruleset's graph.</param>
         /// <param name="ruleset">The ruleset.</param>

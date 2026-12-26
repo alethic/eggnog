@@ -7,7 +7,9 @@ namespace Eggnog
     /// valid in. A semi-naive rule's body is <see cref="Pure"/> and its head <see cref="Write"/>; a naive rule's body
     /// (<see cref="RuleBuilder.Naive"/>) is <see cref="Read"/> and its head <see cref="Full"/>; a merge expression is
     /// <see cref="Write"/>; a host write is <see cref="Full"/>; a host read, a query and a schedule's condition are
-    /// <see cref="Read"/>.
+    /// <see cref="Read"/>. A rule's definition is checked in these contexts. A scheduler's step
+    /// (<see cref="Schedule.RunWith"/>) runs every rule's head in <see cref="Full"/>, as egglog's does, so that the
+    /// application of a function value may read there, in the head of a semi-naive rule too.
     /// </summary>
     public enum PrimitiveAccess
     {
@@ -19,8 +21,8 @@ namespace Eggnog
 
         /// <summary>
         /// Reads tables (<see cref="ITableReader"/>): egglog's <c>ReadPrim</c>, valid where reads are, a naive rule's body
-        /// and head, a host read and a host write. A semi-naive rule cannot read, since it would not run again when the row
-        /// it read changed.
+        /// and head, a host read, a host write and, through a function value, any rule's head at a scheduler's step. A
+        /// semi-naive rule may not call one directly, since it would not run again when the row it read changed.
         /// </summary>
         Read,
 
@@ -32,7 +34,7 @@ namespace Eggnog
 
         /// <summary>
         /// Reads and writes tables (<see cref="ITables"/>): egglog's <c>FullPrim</c>, valid only where both are, a naive
-        /// rule's head and a host write.
+        /// rule's head, a host write and, through a function value, any rule's head at a scheduler's step.
         /// </summary>
         Full,
 

@@ -103,7 +103,8 @@ namespace Eggnog
 
         /// <summary>
         /// Gets the context of the head's primitives, egglog's: <see cref="PrimitiveAccess.Write"/> for a semi-naive rule's
-        /// head, <see cref="PrimitiveAccess.Full"/> for a naive rule's.
+        /// head, <see cref="PrimitiveAccess.Full"/> for a naive rule's and, under a scheduler, for every rule's
+        /// (<see cref="ScheduledRule"/>).
         /// </summary>
         public PrimitiveAccess HeadContext { get; init; } = PrimitiveAccess.Write;
 
