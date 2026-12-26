@@ -279,6 +279,51 @@ namespace Eggnog.Tests.Values
             Assert.True(root.Check(g.Of(of.Of(num.Of(2L))).Is(10L)));
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RowsWhoseKeysHoldOneVectorTwiceConflict(bool child)
+        {
+            // (sort MV (Vec Math)) (sort MVV (Vec MV)) (function g (MVV) i64 :no-merge) (set (g (vec-of (vec-of (Num
+            // 1)) (vec-of (Num 1)))) 10), the same of (Num 2) and 20, then 30 for the first key, and (union (Num 1)
+            // (Num 2)): each of the last two panics in egglog, "Illegal merge attempted for function g". The write
+            // changes nothing, and the union stands, with the row of 10; when a push holds the two, the pop puts both
+            // rows back.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterVec<Node>();
+            graph.Values.RegisterVec<Vec<Node>>();
+            var g = graph.DefineFunction<Vec<Vec<Node>>, long>("g");
+            var root = graph.Root;
+            var (one, two) = (root.Make(num.Of(1L)), root.Make(num.Of(2L)));
+            root.Assume(g.Of(Twice(one)).Is(10L), g.Of(Twice(two)).Is(20L));
+            if (child)
+                root.Freeze();
+
+            var scope = child ? root.CreateChild() : root;
+            var write = Assert.Throws<FactConflictException>(() => scope.Assume(g.Of(Twice(one)).Is(30L)));
+            Assert.Equal(10L, write.StoredValue);
+            Assert.Equal(30L, write.NewValue);
+            Assert.Equal(2, scope.CountRows(g));
+
+            var union = Assert.Throws<FactConflictException>(() => scope.Union(one, two));
+            Assert.Equal(10L, union.StoredValue);
+            Assert.Equal(20L, union.NewValue);
+            Assert.False(scope.IsFaulted);
+            Assert.True(scope.AreEqual(one, two));
+            Assert.Equal(1, scope.CountRows(g));
+            Assert.Equal(10L, scope.Get(g.Of(Twice(two))));
+            scope.Engine.Context.CheckInvariants();
+            if (child == false)
+                return;
+
+            scope.Dispose();
+            Assert.Equal(2, root.CountRows(g));
+
+            static Vec<Vec<Node>> Twice(Node x) => Vec.Of([Vec.Of([x]), Vec.Of([x])]);
+        }
+
         [Fact]
         public void RowsThatMeetWithDifferentVectorsOfClassesConflict()
         {
@@ -420,6 +465,31 @@ namespace Eggnog.Tests.Values
             });
             Assert.True(root.AreEqual(one, two));
             Assert.Equal(Vec.Of([root.Find(two)]), root.Get(f.Of()));
+        }
+
+        [Fact]
+        public void AConstantVectorAfterAMergeOfItsBatchIsTheOneTheRebuildMakes()
+        {
+            // (sort VM (Vec Math)) (sort T) (function held () VM :no-merge) (constructor wrap (VM) T) (Num 2) (Num 1)
+            // (set (held) (vec-of (Num 1))) (union (Num 1) (Num 2)) (wrap (vec-of (Num 2))), the last two in one call:
+            // the union's rebuild makes the held vector that of (Num 2), which egglog's last command then finds and
+            // mints no id for, so its term's class is T-3 in the serialized e-graph, after the classes 0 and 1 and the
+            // vector 2.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            graph.DefineSort<NodeList>("T");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterVec<Node>();
+            var held = graph.DefineFunction<Vec<Node>>("held");
+            var wrap = graph.DefineConstructor<Vec<Node>, NodeList>("wrap");
+            var root = graph.Root;
+            var (two, one) = (root.Make(num.Of(2L)), root.Make(num.Of(1L)));
+            root.Assume(held.Of().Is(Vec.Of([one])));
+
+            root.Assume(num.Of(1L).Is(num.Of(2L)), Fact.Exists(wrap.Of(Vec.Of([two]))));
+
+            Assert.True(root.Check(Fact.Exists(wrap.Of(held.Of()))));
+            Assert.Equal("T-3", Assert.Single(root.Serialize().Nodes, n => n.Op == "wrap").Class);
         }
 
         /// <summary>

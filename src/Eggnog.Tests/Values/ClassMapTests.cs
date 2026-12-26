@@ -519,6 +519,29 @@ namespace Eggnog.Tests.Values
         }
 
         [Fact]
+        public void AConstantMapWhoseContainerKeysAMergeOfItsCallMadeOneIsRefused()
+        {
+            // The term over the map comes after the rebuild of the union before it, as egglog's next command does, so
+            // the map's keys are one by then, as in a later call. The union stands.
+            var graph = new EGraph();
+            graph.DefineSort<Node>("Math");
+            graph.DefineSort<NodeList>("T");
+            var num = graph.DefineConstructor<long, Node>("Num");
+            graph.Values.RegisterVec<Node>();
+            graph.Values.RegisterMap<Vec<Node>, long>();
+            var hold = graph.DefineConstructor<Map<Vec<Node>, long>, NodeList>("hold");
+            var root = graph.Root;
+            var (one, two) = (root.Make(num.Of(1L)), root.Make(num.Of(2L)));
+            var before = Map.Of((Vec.Of([one]), 10L), (Vec.Of([two]), 20L));
+
+            var refused = Assert.Throws<ArgumentException>(() => root.Assume(num.Of(1L).Is(num.Of(2L)), Fact.Exists(hold.Of(before))));
+
+            Assert.Contains("one now", refused.Message, StringComparison.Ordinal);
+            Assert.True(root.AreEqual(one, two));
+            Assert.Equal(0, root.CountRows(hold));
+        }
+
+        [Fact]
         public void ClassesOfTwoGraphsAreTwoKeys()
         {
             var first = new Theory();

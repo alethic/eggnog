@@ -215,8 +215,9 @@ namespace Eggnog
 
         /// <summary>
         /// Formats a cell: its decoded value's literal, or <c>#17</c> for a class, a container read through
-        /// <paramref name="view"/>, and a container's cell that no container of the type has in the view as a class's,
-        /// <c>#17</c> (<see cref="FormatUnresolvedCell"/>), so that a message naming the cell still forms.
+        /// <paramref name="view"/>, and a container's cell that no container of the type has in the view, or a function
+        /// value's that holds itself, as a class's, <c>#17</c> (<see cref="FormatUnresolvedCell"/>), so that a message
+        /// naming the cell still forms.
         /// </summary>
         /// <param name="cell">The cell.</param>
         /// <param name="view">The containers of the scope the cell belongs to; the root's by default.</param>
@@ -224,8 +225,9 @@ namespace Eggnog
         internal abstract string FormatCell(uint cell, Relations.ContainerView view);
 
         /// <summary>
-        /// Formats a container's cell that no container of its type has in the view it is read through as a class's cell
-        /// formats, <c>#17</c>: what a container type's <see cref="FormatCell"/> falls back to.
+        /// Formats a container's cell that no container of its type has in the view it is read through, or whose value
+        /// holds itself, as a class's cell formats, <c>#17</c>: what a container type's <see cref="FormatCell"/> falls
+        /// back to.
         /// </summary>
         /// <param name="cell">The cell.</param>
         /// <returns>The text.</returns>

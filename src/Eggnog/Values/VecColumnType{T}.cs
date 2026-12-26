@@ -309,7 +309,7 @@ namespace Eggnog
         }
 
         /// <inheritdoc />
-        public bool RebuildsInOrder => element is IContainerColumnType { RebuildsInOrder: true };
+        public bool RebuildsInOrder => false;
 
         /// <inheritdoc />
         public long[] Content(uint cell, Relations.ContainerView view)

@@ -82,7 +82,8 @@ namespace Eggnog
 
         /// <inheritdoc />
         /// <remarks>The types of the partially applied arguments of the values made so far, as egglog's
-        /// <c>inner_sorts</c>.</remarks>
+        /// <c>inner_sorts</c>: the type itself is one of them once a value holds another, so a walk over element types
+        /// keeps those it has met.</remarks>
         public IReadOnlyList<ColumnType> ElementTypes => Volatile.Read(ref partialTypes);
 
         /// <inheritdoc />
@@ -282,15 +283,16 @@ namespace Eggnog
 
         /// <summary>
         /// Formats a function value's cell as <see cref="FormatValue"/> formats the value, through its arguments' cells, so
-        /// that a value of classes formats without a scope; a cell no function value has in <paramref name="view"/> as
-        /// <c>#17</c>.
+        /// that a value of classes formats without a scope; as <c>#17</c>, a cell no function value has in
+        /// <paramref name="view"/>, and one whose value has no literal, since it holds itself or one that does
+        /// (<see cref="ContainerClassCells.HoldsItself"/>).
         /// </summary>
         /// <param name="cell">The cell.</param>
         /// <param name="view">The containers of the scope the cell belongs to.</param>
         /// <returns>The literal.</returns>
         internal override string FormatCell(uint cell, Relations.ContainerView view)
         {
-            if (view.TryGetContainer(env, cell, out var fn) == false)
+            if (view.TryGetContainer(env, cell, out var fn) == false || ContainerClassCells.HoldsItself(this, cell, view))
                 return FormatUnresolvedCell(cell);
 
             var target = targets[fn.Target];
@@ -385,17 +387,7 @@ namespace Eggnog
         }
 
         /// <inheritdoc />
-        public bool RebuildsInOrder
-        {
-            get
-            {
-                foreach (var type in Volatile.Read(ref partialTypes))
-                    if (type is IContainerColumnType { RebuildsInOrder: true })
-                        return true;
-
-                return false;
-            }
-        }
+        public bool RebuildsInOrder => false;
 
         /// <inheritdoc />
         /// <remarks>The target's id, the number of words of the rebuild flags and those words, then the arguments'
